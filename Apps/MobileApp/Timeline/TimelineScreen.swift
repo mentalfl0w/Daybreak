@@ -374,7 +374,8 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
             sourceDate: content.date,
             title: content.title,
             copyright: content.copyright,
-            sourcePageURL: content.sourcePageURL
+            sourcePageURL: content.sourcePageURL,
+            assetUseLease: content.assetUseLease
         )
         previewPresentation = WallpaperPreviewPresentation(
             request: request,

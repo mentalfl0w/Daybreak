@@ -425,6 +425,9 @@ public actor WallpaperRepository {
     private let initialLoadState: RepositoryLoadState
     private let now: @Sendable () -> Date
     let store: RepositoryFileStore
+    /// Token-scoped transient leases keep assets readable while a consumer
+    /// copies them. They are intentionally process-local and not persisted.
+    private var activeAssetUses: [UUID: WallpaperID] = [:]
 
     /// Opens or creates the repository at the requested directory.
     ///
@@ -865,6 +868,24 @@ public actor WallpaperRepository {
         return true
     }
 
+    /// Begins a short-lived use of any variant for `wallpaperID`. Separate
+    /// tokens ensure concurrent consumers release only their own protection.
+    public func beginAssetUse(for wallpaperID: WallpaperID) throws -> UUID {
+        try RepositoryValidation.validate(wallpaperID)
+        let token = UUID()
+        activeAssetUses[token] = wallpaperID
+        return token
+    }
+
+    /// Ends a prior asset-use lease. Releasing an unknown token is harmless.
+    public func endAssetUse(_ token: UUID) {
+        activeAssetUses[token] = nil
+    }
+
+    private var activeAssetUseIDs: Set<WallpaperID> {
+        Set(activeAssetUses.values)
+    }
+
     /// Explicit asset deletion must not race with a wallpaper write. Protection
     /// is checked in the same actor turn as the deletion, so a concurrent
     /// reservation cannot be lost between a UI check and this call.
@@ -874,7 +895,7 @@ public actor WallpaperRepository {
             favorites: index.favorites,
             pinned: index.pinned,
             applied: index.applied,
-            reservations: Set(index.reservations.keys)
+            reservations: Set(index.reservations.keys).union(activeAssetUseIDs)
         )
         guard !protected else {
             throw RepositoryError.protectedAsset(wallpaperID)
@@ -926,11 +947,14 @@ public actor WallpaperRepository {
         return count
     }
 
-    /// Explicit user action. Removal ignores protection because the user asked
-    /// to discard thumbnails; originals, metadata, stories and favorites stay.
+    /// Explicit user cleanup removes thumbnails except those with active
+    /// file-use leases; those remain eligible for eviction after release.
     @discardableResult
     public func clearThumbnails() throws -> Int {
-        let thumbnails = index.assets.values.filter { $0.kind == .thumbnail }
+        let activeImageIDs = activeAssetUseIDs
+        let thumbnails = index.assets.values.filter {
+            $0.kind == .thumbnail && !activeImageIDs.contains($0.wallpaperID)
+        }
         guard !thumbnails.isEmpty else { return 0 }
 
         var next = index
@@ -1034,7 +1058,7 @@ public actor WallpaperRepository {
     }
 
     /// Per-kind byte limits plus LRU. Favorites, pinned dates, currently
-    /// accessible desktop images and in-flight write reservations are never
+    /// accessible desktop images, write reservations and active file-use leases are never
     /// victims. Files are deleted after the index commit; a crash can leave
     /// only repairable orphans.
     @discardableResult
@@ -1047,7 +1071,7 @@ public actor WallpaperRepository {
             favorites: index.favorites,
             pinned: index.pinned,
             applied: index.applied,
-            reservations: Set(index.reservations.keys)
+            reservations: Set(index.reservations.keys).union(activeAssetUseIDs)
         )
         var next = index
         var victims: [CachedImageAsset] = []

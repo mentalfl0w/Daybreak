@@ -101,7 +101,34 @@ struct MobileIntentDataTests {
         #expect(current.isOriginal)
         #expect(current.wallpaperID == today.wallpaperID)
         #expect(current.fileURL.path != original.fileURL.path)
+        let concurrentCopies = try await withThrowingTaskGroup(of: MobileIntentImage.self) { group in
+            for _ in 0..<2 {
+                group.addTask {
+                    try await service.prepareIntentImage(
+                        .today(market: .zhCN),
+                        variant: .original,
+                        allowNetwork: false
+                    )
+                }
+            }
+            var images: [MobileIntentImage] = []
+            for try await image in group {
+                images.append(image)
+            }
+            return images
+        }
+        defer {
+            for image in concurrentCopies {
+                try? FileManager.default.removeItem(at: image.fileURL)
+            }
+        }
+        #expect(Set(concurrentCopies.map(\.fileURL)).count == 2)
+        #expect(concurrentCopies.allSatisfy {
+            $0.wallpaperID == today.wallpaperID
+                && FileManager.default.fileExists(atPath: $0.fileURL.path)
+        })
     }
+
 
     @Test("favorites and market-specific today use the shared repository")
     func favoritesAndMarketToday() async throws {

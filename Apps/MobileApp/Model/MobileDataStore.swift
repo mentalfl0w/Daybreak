@@ -55,6 +55,8 @@ public actor MobileDataStore: RepositorySnapshotProviding {
     }
 
     var inFlightImages: [ImageRequestKey: InFlightImageRequest] = [:]
+    var automaticCacheEvictionTask: Task<Void, Never>?
+    var automaticCacheEvictionRequested = false
 
     public init(
         directory: URL = MobileDataStore.defaultDirectory,
@@ -129,6 +131,18 @@ public actor MobileDataStore: RepositorySnapshotProviding {
     func processRepository() async throws -> WallpaperRepository {
         try await repositoryOrThrow()
     }
+    func acquireAssetUse(for wallpaperID: WallpaperID) async throws -> MobileAssetUseLease {
+        let repository = try await repositoryOrThrow()
+        let token = try await repository.beginAssetUse(for: wallpaperID)
+        return MobileAssetUseLease(
+            repository: repository,
+            token: token,
+            onRelease: { [weak self] in
+                await self?.evictCacheAutomatically()
+            }
+        )
+    }
+
 
     private nonisolated static func openRepository(at directory: URL) throws -> OpenedRepository {
         let lease = try MobileRepositoryLease.acquire(directory: directory)
@@ -267,10 +281,26 @@ public actor MobileDataStore: RepositorySnapshotProviding {
         kind: AssetKind,
         for wallpaperID: WallpaperID
     ) async throws -> Data? {
-        guard let url = try await cachedImageURL(kind: kind, for: wallpaperID) else {
+        let repository = try await repositoryOrThrow()
+        let useToken: UUID
+        do {
+            useToken = try await repository.beginAssetUse(for: wallpaperID)
+        } catch {
             return nil
         }
-        return try? Data(contentsOf: url, options: [.mappedIfSafe])
+
+        do {
+            guard let url = try await cachedImageURL(kind: kind, for: wallpaperID) else {
+                await repository.endAssetUse(useToken)
+                return nil
+            }
+            let data = try? Data(contentsOf: url, options: [.mappedIfSafe])
+            await repository.endAssetUse(useToken)
+            return data
+        } catch {
+            await repository.endAssetUse(useToken)
+            throw error
+        }
     }
 
     public func wallpaperRecord(_ wallpaperID: WallpaperID) async throws -> WallpaperRecord? {
@@ -473,5 +503,59 @@ public actor MobileDataStore: RepositorySnapshotProviding {
         case "webp": return "image/webp"
         default: return "image/jpeg"
         }
+    }
+}
+
+/// Idempotent lifetime token for a file consumer. Releasing or dropping it
+/// removes only this token, so overlapping reads keep one another protected.
+public final class MobileAssetUseLease: Hashable, @unchecked Sendable {
+    public let id: UUID
+
+    private let repository: WallpaperRepository
+    private let onRelease: @Sendable () async -> Void
+    private let lock = NSLock()
+    private var released = false
+
+    init(
+        repository: WallpaperRepository,
+        token: UUID,
+        onRelease: @escaping @Sendable () async -> Void
+    ) {
+        self.repository = repository
+        self.id = token
+        self.onRelease = onRelease
+    }
+
+    public func release() async {
+        guard claimRelease() else { return }
+        await repository.endAssetUse(id)
+        await onRelease()
+    }
+
+    private func claimRelease() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !released else { return false }
+        released = true
+        return true
+    }
+
+    deinit {
+        guard claimRelease() else { return }
+        let repository = self.repository
+        let id = self.id
+        let onRelease = self.onRelease
+        Task {
+            await repository.endAssetUse(id)
+            await onRelease()
+        }
+    }
+
+    public static func == (lhs: MobileAssetUseLease, rhs: MobileAssetUseLease) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
     }
 }

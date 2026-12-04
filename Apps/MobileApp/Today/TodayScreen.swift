@@ -371,18 +371,32 @@ struct TodayScreen: View {
             heroImageKey = snapshot.key
         }
 
-        guard let url = snapshot.originalURL ?? snapshot.thumbnailURL else {
+        guard snapshot.originalURL != nil || snapshot.thumbnailURL != nil else {
             heroImage = nil
             isLoadingHeroImage = false
             return
         }
 
         isLoadingHeroImage = true
-        var cgImage = await TodayImageDecoder.downsample(at: url, maxPixelSize: 2600)
+        var cgImage: CGImage?
+        if let data = await store.imageData(
+            for: snapshot.wallpaperID,
+            variant: .original
+        ) {
+            cgImage = await TodayImageDecoder.downsample(
+                data: data,
+                maxPixelSize: 2600
+            )
+        }
         if cgImage == nil,
-           let thumbnailURL = snapshot.thumbnailURL,
-           thumbnailURL != url {
-            cgImage = await TodayImageDecoder.downsample(at: thumbnailURL, maxPixelSize: 2600)
+           let data = await store.imageData(
+               for: snapshot.wallpaperID,
+               variant: .thumbnail
+           ) {
+            cgImage = await TodayImageDecoder.downsample(
+                data: data,
+                maxPixelSize: 2600
+            )
         }
         guard generation == imageGeneration, !Task.isCancelled else { return }
 
@@ -418,6 +432,18 @@ struct TodayScreen: View {
             return
         }
 
+        let assetUseLease: MobileAssetUseLease
+        do {
+            assetUseLease = try await store.acquireAssetUse(for: snapshot.wallpaperID)
+        } catch {
+            previewAlert = .failed(MobileLocalizedString.resolve("图片正在整理，暂时无法打开预览。", locale: locale))
+            return
+        }
+        guard !Task.isCancelled else {
+            await assetUseLease.release()
+            return
+        }
+
         // Share/export must not silently substitute the thumbnail for the
         // original. Ask the single store to fetch the original on demand; if
         // that fails offline, the alert states that export cannot be the
@@ -425,15 +451,22 @@ struct TodayScreen: View {
         var originalURL = snapshot.originalURL
         if originalURL == nil {
             originalURL = await store.loadTodayOriginal()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else {
+                await assetUseLease.release()
+                return
+            }
         }
 
         var displayURL = originalURL ?? snapshot.thumbnailURL
         if displayURL == nil {
             displayURL = await store.displayImageFileURL(for: snapshot.wallpaperID)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else {
+                await assetUseLease.release()
+                return
+            }
         }
         guard let displayURL else {
+            await assetUseLease.release()
             previewAlert = .failed(MobileLocalizedString.resolve("图片尚未缓存。请刷新或下载图片后再预览。", locale: locale))
             return
         }
@@ -447,7 +480,8 @@ struct TodayScreen: View {
             sourceDate: snapshot.sourceDate,
             title: snapshot.title,
             copyright: snapshot.copyright,
-            sourcePageURL: snapshot.sourceURL
+            sourcePageURL: snapshot.sourceURL,
+            assetUseLease: assetUseLease
         )
 
         if originalURL == nil {

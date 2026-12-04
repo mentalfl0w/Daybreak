@@ -224,4 +224,100 @@ struct MobileCachePolicyTests {
             ) != nil
         )
     }
+
+    @Test("automatic eviction preserves favorites, pins, applied images and write reservations")
+    func automaticEvictionPreservesAllProtections() async throws {
+        let environment = MobileTestDefaults()
+        let directory = MobileSyntheticFixture.temporaryDirectory("AutomaticProtection")
+        defer {
+            environment.cleanUp()
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let transport = MobileSyntheticTransport(
+            archive: MobileSyntheticFixture.archiveData,
+            stories: MobileSyntheticFixture.storyData,
+            image: MobileSyntheticFixture.syntheticPNG
+        )
+        let store = MobileSyntheticFixture.makeDataStore(
+            directory: directory,
+            settingsStore: environment.settingsStore,
+            selectionStore: environment.selectionStore,
+            transport: transport
+        )
+        _ = try await store.refreshToday(market: .zhCN)
+        let beforeCleanup = try await store.repositorySnapshot()
+        let fern = try #require(
+            beforeCleanup.occurrences.first {
+                $0.wallpaperID == MobileSyntheticFixture.fernID
+            }
+        )
+        let owl = try #require(
+            beforeCleanup.occurrences.first {
+                $0.wallpaperID == MobileSyntheticFixture.owlID
+            }
+        )
+        _ = try await store.ensureImage(kind: .original, for: fern, allowNetwork: true)
+        _ = try await store.ensureImage(kind: .original, for: owl, allowNetwork: true)
+
+        let repository = try await store.processRepository()
+        let appliedID = WallpaperID(source: .bing, sourceImageID: "SyntheticApplied")
+        let reservedID = WallpaperID(source: .bing, sourceImageID: "SyntheticReserved")
+        let disposableID = WallpaperID(source: .bing, sourceImageID: "SyntheticDisposable")
+        _ = try await repository.setFavorite(owl.wallpaperID, isFavorite: true)
+        _ = try await repository.setPinned(fern, isPinned: true)
+        _ = try await repository.replaceAppliedWallpapers([appliedID])
+        _ = try await repository.storeAsset(
+            Data([1]),
+            kind: .original,
+            for: appliedID,
+            fileExtension: "png"
+        )
+        let reservedAsset = try await repository.storeAsset(
+            Data([2]),
+            kind: .original,
+            for: reservedID,
+            fileExtension: "png"
+        )
+        _ = try await repository.storeAsset(
+            Data([3]),
+            kind: .original,
+            for: disposableID,
+            fileExtension: "png"
+        )
+        let reservationURL = try #require(await repository.assetURL(for: reservedAsset))
+        #expect(
+            try await repository.reserveAppliedProtection(forImageURL: reservationURL)
+                == reservedID
+        )
+
+        var settings = environment.settingsStore.load()
+        settings.thumbnailCacheLimitBytes = 0
+        settings.originalCacheLimitBytes = 0
+        environment.settingsStore.save(settings)
+        _ = try await store.refreshToday(market: .zhCN)
+
+        let afterCleanup = try await store.repositorySnapshot()
+        let protectedIDs: Set<WallpaperID> = [
+            owl.wallpaperID,
+            fern.wallpaperID,
+            appliedID,
+            reservedID
+        ]
+        #expect(
+            protectedIDs.isSubset(
+                of: Set(afterCleanup.assets.map(\.wallpaperID))
+            )
+        )
+        #expect(!afterCleanup.assets.contains { $0.wallpaperID == disposableID })
+        #expect(afterCleanup.favoriteWallpaperIDs.contains(owl.wallpaperID))
+        #expect(
+            afterCleanup.pinnedOccurrences.contains {
+                $0.key == fern.id && $0.wallpaperID == fern.wallpaperID
+            }
+        )
+        #expect(afterCleanup.appliedWallpapers.contains(appliedID))
+        #expect(afterCleanup.occurrences.count == 2)
+        #expect(afterCleanup.stories.count == 1)
+    }
 }

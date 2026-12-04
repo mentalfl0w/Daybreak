@@ -26,6 +26,7 @@ public struct WallpaperPreviewRequest: Identifiable, Hashable, Sendable {
     public let copyright: String?
     public let sourcePageURL: URL?
     public let initialSettings: WallpaperCropSettings
+    public let assetUseLease: MobileAssetUseLease?
 
     public init(
         id: String,
@@ -37,7 +38,8 @@ public struct WallpaperPreviewRequest: Identifiable, Hashable, Sendable {
         title: String? = nil,
         copyright: String? = nil,
         sourcePageURL: URL? = nil,
-        initialSettings: WallpaperCropSettings = .default
+        initialSettings: WallpaperCropSettings = .default,
+        assetUseLease: MobileAssetUseLease? = nil
     ) {
         self.id = id
         self.displayImageURL = displayImageURL
@@ -49,6 +51,7 @@ public struct WallpaperPreviewRequest: Identifiable, Hashable, Sendable {
         self.copyright = copyright
         self.sourcePageURL = sourcePageURL
         self.initialSettings = initialSettings
+        self.assetUseLease = assetUseLease
     }
 
     /// Builds a request from the authoritative occurrence and its matching
@@ -58,7 +61,8 @@ public struct WallpaperPreviewRequest: Identifiable, Hashable, Sendable {
         metadata: WallpaperMetadataRecord?,
         displayImageURL: URL,
         originalImageURL: URL? = nil,
-        initialSettings: WallpaperCropSettings = .default
+        initialSettings: WallpaperCropSettings = .default,
+        assetUseLease: MobileAssetUseLease? = nil
     ) {
         let matchingMetadata = metadata?.key == occurrence.id ? metadata : nil
         self.init(
@@ -71,7 +75,8 @@ public struct WallpaperPreviewRequest: Identifiable, Hashable, Sendable {
             title: matchingMetadata?.title,
             copyright: matchingMetadata?.copyright,
             sourcePageURL: matchingMetadata?.sourceURL,
-            initialSettings: initialSettings
+            initialSettings: initialSettings,
+            assetUseLease: assetUseLease
         )
     }
 

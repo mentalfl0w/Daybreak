@@ -4,7 +4,17 @@
 
 This changelog consolidates development records. Test and build entries reflect evidence recorded on the dates shown; they do not establish that later edits or every device scenario were verified.
 
-## Current status — 2026-11-26
+## 1.3.3 — 2026-12-04
+
+- Hardened folder-sync publication and limit handling, cache-use protection and Shortcut temporary-file ownership; indexed gallery lookups without changing the wire protocol or storage backend.
+- Full independent suites passed: 272 DaybreakCore and 79 MacIntegration tests. Unsigned macOS and iOS Release builds passed; both Release test targets compiled with `ENABLE_TESTABILITY=YES`. Hosted tests were not run.
+- The user reported that their acceptance testing found no problems and felt fast; device-specific scenarios were not enumerated.
+- The synthetic Release sync probe imported 2,000 favorite operations. Encoded operation files averaged 392 bytes; this fixture's local sync state was 231 bytes and repository index 227,309 bytes. These figures are not representative limits or measured user growth.
+- Shared operation history remains append-only. Scanning fails closed above 20,000 files per device or 50,000 total. Publication still verifies retained history on each pass; its long-term iCloud cost is unmeasured. Delivered Shortcut files rely on Shortcuts and system temporary-file cleanup.
+- Capacity example, not a user measurement: three devices each independently authoring four operations per day would produce about 4,380, 13,140 and 21,900 files in 1, 3 and 5 years. Real rates, initial history, repeated updates and assets vary. Each local sync checkpoint also has a 4 MiB limit; the sparse probe above does not estimate when it is reached.
+- Real-device folder synchronization, delayed downloads, free-account signing, mobile Shortcut and preview behavior, and complete multi-display / Space acceptance remain **Not tested**.
+
+## 2026-11-26 — composition and responsibility boundaries
 
 - Refactored the application and infrastructure boundaries without changing product entry points. macOS display protection now lives in `WallpaperDisplayCoordinator`; repository storage, validation and protection calculations have focused files; Bing transport execution and image validation are separated from the public provider façade.
 - Added `scripts/check-import-boundaries.sh` and CI enforcement for Core, platform, mobile, SwiftPM and XcodeGen dependency direction.

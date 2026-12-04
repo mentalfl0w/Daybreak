@@ -66,6 +66,29 @@ struct ApplicationProtectionTests {
         #expect(removed == nil)
     }
 
+    @Test("Concurrent asset users protect the image until the last lease ends")
+    func concurrentAssetUsesProtectUntilLastRelease() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = try WallpaperRepository(directory: directory)
+        let image = imageID("active-use")
+        _ = try await repository.storeAsset(
+            Data([0x01, 0x02, 0x03]),
+            kind: .original,
+            for: image,
+            fileExtension: "png"
+        )
+        let first = try await repository.beginAssetUse(for: image)
+        let second = try await repository.beginAssetUse(for: image)
+        let limits = CacheLimits(thumbnailBytes: 0, originalBytes: 0)
+        await repository.endAssetUse(first)
+        _ = try await repository.evictLeastRecentlyUsed(limits: limits)
+        #expect(await repository.asset(kind: .original, for: image) != nil)
+        await repository.endAssetUse(second)
+        _ = try await repository.evictLeastRecentlyUsed(limits: limits)
+        #expect(await repository.asset(kind: .original, for: image) == nil)
+    }
+
     @Test("A successful write keeps only the just-written image protected")
     func successfulWritePromotesReservation() async throws {
         let directory = temporaryDirectory()

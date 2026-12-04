@@ -1717,6 +1717,82 @@ struct AuthorizedFolderTests {
         let state = await store.state()
         #expect(state == .notLoaded)
     }
+    @Test("A bounded directory query reports truncation")
+    func boundedDirectoryListingReportsTruncation() async throws {
+        let container = try makeContainer()
+        defer { try? FileManager.default.removeItem(at: container) }
+        let folder = try makeDirectory(container.appendingPathComponent("Shared", isDirectory: true))
+        let files = try makeDirectory(folder.appendingPathComponent("operations", isDirectory: true))
+        for index in 0..<4 {
+            try Data("file-\(index)".utf8).write(
+                to: files.appendingPathComponent("\(index).json")
+            )
+        }
+        let store = makeStore(
+            bookmarkDirectory: container.appendingPathComponent("Bookmarks", isDirectory: true),
+            coding: TestBookmarkCoding(resolvedURL: folder),
+            scoping: TestScoping()
+        )
+        _ = try await store.authorize(folder)
+
+        let truncated = try await store.directoryEntries(
+            relativePath: "operations",
+            matching: .file,
+            maximumCount: 2
+        )
+        let complete = try await store.directoryEntries(
+            relativePath: "operations",
+            matching: .file,
+            maximumCount: 4
+        )
+
+        #expect(truncated.entries.count == 2)
+        #expect(truncated.isComplete == false)
+        #expect(complete.entries.count == 4)
+        #expect(complete.isComplete)
+    }
+
+    @Test("A concurrent valid publication is checked inside the coordinated writer")
+    func publicationCompareAndReplaceDoesNotClobberConcurrentConflict() async throws {
+        let container = try makeContainer()
+        defer { try? FileManager.default.removeItem(at: container) }
+        let folder = try makeDirectory(container.appendingPathComponent("Shared", isDirectory: true))
+        let target = folder.appendingPathComponent("published.json")
+        let corrupt = Data("{corrupt".utf8)
+        let expected = Data("{\"version\":1}".utf8)
+        let conflict = Data("{\"version\":2}".utf8)
+        try corrupt.write(to: target)
+        let coordinating = TestCoordinating(gateWrites: true)
+        let store = makeStore(
+            bookmarkDirectory: container.appendingPathComponent("Bookmarks", isDirectory: true),
+            coding: TestBookmarkCoding(resolvedURL: folder),
+            scoping: TestScoping(),
+            coordinating: coordinating
+        )
+        _ = try await store.authorize(folder)
+
+        let write = Task {
+            try await store.writePublicationFile(
+                expected,
+                relativePath: "published.json"
+            ) { url in
+                guard let data = try? Data(contentsOf: url) else { return .unavailable }
+                if data == expected { return .exactMatch }
+                if data == conflict { return .validConflict }
+                return .corrupt
+            }
+        }
+        var events = coordinating.startedStream.makeAsyncIterator()
+        let started = await events.next()
+        #expect(started == .some(.writeStarted))
+        try conflict.write(to: target, options: .atomic)
+        coordinating.release()
+
+        let result = try await write.value
+        #expect(result == .conflict)
+        #expect(try Data(contentsOf: target) == conflict)
+    }
+
 }
 
 /// The sync layer only sees `CloudSyncFolderAccessError`; these mappings are

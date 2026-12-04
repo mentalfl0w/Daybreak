@@ -33,6 +33,29 @@ enum TodayImageDecoder {
         }.value
     }
 
+    nonisolated static func downsample(
+        data: Data,
+        maxPixelSize: Int
+    ) async -> CGImage? {
+        let clampedSize = max(64, min(maxPixelSize, 4096))
+        return await Task.detached(priority: .userInitiated) { () -> CGImage? in
+            guard let source = CGImageSourceCreateWithData(data as CFData, [
+                kCGImageSourceShouldCache: false
+            ] as CFDictionary) else {
+                return nil
+            }
+
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: clampedSize
+            ]
+
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        }.value
+    }
+
     @MainActor
     static func image(from cgImage: CGImage?) -> UIImage? {
         guard let cgImage else { return nil }

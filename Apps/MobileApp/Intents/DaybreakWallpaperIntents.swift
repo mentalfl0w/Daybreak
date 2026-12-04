@@ -9,6 +9,15 @@ private enum DaybreakIntentResult {
     static func make(
         for prepared: DaybreakPreparedWallpaper
     ) throws -> IntentResultContainer<IntentFile, Never, Never, IntentDialog> {
+        var handoffURL = prepared.export.fileURL
+        var handedOff = false
+        defer {
+            if !handedOff && prepared.export.removeOnCompletion {
+                try? FileManager.default.removeItem(at: handoffURL)
+            }
+        }
+
+        try Task.checkCancellation()
         let reference = DaybreakShortcutNotificationReference(
             wallpaperID: prepared.image.wallpaperID,
             sourceDate: prepared.image.sourceDate,
@@ -17,18 +26,24 @@ private enum DaybreakIntentResult {
         let fileName = try reference.fileName(
             withExtension: URL(fileURLWithPath: prepared.export.filename).pathExtension
         )
-        var file = IntentFile(
-            fileURL: prepared.export.fileURL,
-            filename: fileName,
-            type: prepared.export.contentType
+        let export = try DaybreakIntentFileDelivery.moveOwnedExportForHandoff(
+            prepared.export
         )
-        // Both files are intent-owned temporary copies. System removal after
-        // the shortcut finishes is safe; the repository original is untouched.
-        file.removedOnCompletion = prepared.export.removeOnCompletion
-        return .result(
+        handoffURL = export.fileURL
+        var file = IntentFile(
+            fileURL: export.fileURL,
+            filename: fileName,
+            type: export.contentType
+        )
+        // Once returned, the IntentFile owns this temporary copy and Shortcuts
+        // removes it after use. Failures before return are cleaned up locally.
+        file.removedOnCompletion = export.removeOnCompletion
+        let result: IntentResultContainer<IntentFile, Never, Never, IntentDialog> = .result(
             value: file,
             dialog: IntentDialog(stringLiteral: DaybreakShortcutService.live.dialog(for: prepared))
         )
+        handedOff = true
+        return result
     }
 
     static func resolvedDate(from date: Date) throws -> LocalDate {

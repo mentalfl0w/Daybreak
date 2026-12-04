@@ -60,15 +60,15 @@
 
 新增决策记录时，应包含日期、状态、决策、替代方案、证据、风险、后果和测试。
 
-## ADR-010：单进程文件仓库
+## ADR-010：单写入者文件仓库
 
-- 日期：2026-11-23。状态：当前应用已接受，不代表多进程存储方案已确定。
-- 决策：使用版本化本地索引和独立图片资源，由 Swift actor 串行化访问，并保留和迁移现有文件缓存格式。
+- 日期：2026-11-23；2026-12-03 更新。状态：当前应用已接受，仍不定义通用多进程存储方案。
+- 决策：本地版本化索引和独立图片资源由进程内 actor 串行化。macOS 只有 Daybreak 应用目标；正常启动时，`DaybreakMacApp` 的一个 `AppModel` 同时提供给主 `Window` 与 `MenuBarExtra`，没有 helper 或 extension 写入者。iOS/iPadOS 的 `WindowGroup` 窗口共享 `MobileStore.shared`；App Intents 通过 `MobileIntentService.shared` 访问其进程内 `MobileDataStore.shared`，若运行在另一进程，则 `.process-lease` 会在写入前失败关闭。
 - 替代方案：SwiftData 或 SQLite 加文件。两者尚未完成基准测试和迁移测试，因此不排除未来用于多进程场景。
-- 证据：仓库迁移、恢复、保留策略和离线测试。
-- 风险：actor 隔离不能协调独立进程；崩溃恢复和未来 schema 迁移仍需验证。
-- 后果：扩展或其他进程不能在没有新协调方案的情况下并发写入仓库。
-- 测试：`swift test --package-path Packages/DaybreakCore`。
+- 证据：`Apps/MacApp/DaybreakMacApp.swift`、`Apps/MacApp/project.yml`、`Apps/MacApp/Core/AppModel.swift`、`Apps/MobileApp/App/DaybreakMobileApp.swift`、`Apps/MobileApp/Model/MobileDataStore.swift`、`Apps/MobileApp/Model/MobileIntentService.swift`、`Apps/MobileApp/Model/MobileRepositoryLease.swift`。
+- 风险：actor 隔离不能协调独立进程。macOS 当前没有 helper、extension 或其他应用自有写入进程；用户若用 `open -n` 或从另一份拷贝独立启动应用并共用默认仓库目录，属于不受支持且未协调的多进程访问。
+- 后果：产品入口始终复用所属进程的 repository owner；新增任何独立进程写入入口前，必须复用同一 owner，或先增加跨进程协调。不要为每个窗口或 App Intent 新建 repository。
+- 测试：`MobileRepositoryLeaseTests` 覆盖同一进程重复取得租约时失败关闭，以及释放后重新取得；未启动第二个操作系统进程测试该锁。macOS 独立进程共用仓库不属于当前支持场景。
 
 ## ADR-011：不提供系统壁纸备份与恢复
 

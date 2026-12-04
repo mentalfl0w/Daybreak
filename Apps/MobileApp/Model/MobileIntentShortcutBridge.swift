@@ -36,17 +36,26 @@ struct LiveDaybreakShortcutDataSource: DaybreakShortcutDataSource {
                 variant: .original,
                 allowNetwork: true
             )
-            return DaybreakShortcutImage(
-                wallpaperID: image.wallpaperID,
-                fileURL: image.fileURL,
-                mimeType: image.mimeType,
-                fileExtension: image.fileExtension,
-                sourceDate: image.sourceDate,
-                market: image.market,
-                title: image.title,
-                sourceURL: image.sourceURL,
-                isOriginal: image.isOriginal
-            )
+            do {
+                try Task.checkCancellation()
+                return DaybreakShortcutImage(
+                    wallpaperID: image.wallpaperID,
+                    fileURL: image.fileURL,
+                    mimeType: image.mimeType,
+                    fileExtension: image.fileExtension,
+                    sourceDate: image.sourceDate,
+                    market: image.market,
+                    title: image.title,
+                    sourceURL: image.sourceURL,
+                    isOriginal: image.isOriginal,
+                    ownsTemporaryFile: true
+                )
+            } catch {
+                try? FileManager.default.removeItem(at: image.fileURL)
+                throw error
+            }
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let error as MobileStoreError {
             let mapped = await map(error, target: target)
             throw mapped

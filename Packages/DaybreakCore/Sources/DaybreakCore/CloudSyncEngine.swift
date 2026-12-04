@@ -214,7 +214,9 @@ public actor CloudSyncEngine {
             }
         }
 
-        var requestBudget = CloudSyncFolderLayout.maxDownloadRequestsPerPass
+        var operationRequestBudget = CloudSyncFolderLayout.maxDownloadRequestsPerPass
+        var blobRequestBudget = CloudSyncFolderLayout.maxDownloadRequestsPerPass
+        var materializationRequestBudget = CloudSyncFolderLayout.maxDownloadRequestsPerPass
         let localAssets = await localAssetReferences(snapshot: snapshot, scope: scope, state: &state)
         let fullLocal = SyncLocalSnapshot(
             favorites: snapshot.favoriteWallpaperIDs,
@@ -254,9 +256,26 @@ public actor CloudSyncEngine {
         }
 
         passStage = "publish-journal"
-        let initialPublish = try await publishJournal(deviceID: deviceID)
+        let initialPublish = try await publishJournal(
+            deviceID: deviceID,
+            requestBudget: &operationRequestBudget
+        )
+        if initialPublish.backlog {
+            lastFailureDetail = "publish-journal/unverified=\(initialPublish.unverifiedCount)"
+                + "/conflicts=\(initialPublish.conflictCount)"
+                + "/deferred=\(initialPublish.deferredCount)"
+                + "/unsupported=\(initialPublish.unsupportedCount)"
+            return CloudSyncPassResult(
+                status: .pending,
+                issue: initialPublish.pendingDownloadCount > 0
+                    ? .pendingDownloads
+                    : .journalBacklog,
+                uploadedOperationCount: initialPublish.written,
+                folderName: displayName
+            )
+        }
         passStage = "scan"
-        let scan = try await scanOperations(requestBudget: &requestBudget)
+        let scan = try await scanOperations(requestBudget: &operationRequestBudget)
         try Task.checkCancellation()
 
         let planLocal: SyncLocalSnapshot
@@ -290,6 +309,18 @@ public actor CloudSyncEngine {
         } catch {
             throw CloudSyncAbort(status: .failed, issue: .planningFailure)
         }
+        if plan.mergeOutcome.rejectedOperations.contains(where: {
+            if case .concurrentVersionLimit = $0.reason { return true }
+            return false
+        }) {
+            throw CloudSyncAbort(
+                status: .failed,
+                issue: .planningFailure,
+                detail: "planning/protocol-limit=maxConcurrentVersionsPerKey="
+                    + "\(SyncWireProtocol.maxConcurrentVersionsPerKey)"
+            )
+        }
+
         try Task.checkCancellation()
 
         let incrementalChanges = needsBootstrap
@@ -384,16 +415,31 @@ public actor CloudSyncEngine {
         try Task.checkCancellation()
 
         passStage = "final-publish"
-        let finalPublish = try await publishJournal(deviceID: deviceID)
+        let finalPublish = try await publishJournal(
+            deviceID: deviceID,
+            requestBudget: &operationRequestBudget
+        )
+        if finalPublish.unverifiedCount > 0 {
+            let detail = "publish-journal/unverified=\(finalPublish.unverifiedCount)"
+                + "/conflicts=\(finalPublish.conflictCount)"
+                + "/deferred=\(finalPublish.deferredCount)"
+                + "/unsupported=\(finalPublish.unsupportedCount)"
+            lastFailureDetail = [lastFailureDetail, detail]
+                .compactMap { $0 }
+                .joined(separator: ";")
+        }
         try Task.checkCancellation()
         passStage = "blobs"
-        let blobPublish = try await publishBlobs(localAssets: localAssets)
+        let blobPublish = try await publishBlobs(
+            localAssets: localAssets,
+            requestBudget: &blobRequestBudget
+        )
         try Task.checkCancellation()
         passStage = "materialize"
         let materialized = try await materializeAssets(
             plan.assetsMissingLocally,
             state: &state,
-            requestBudget: &requestBudget
+            requestBudget: &materializationRequestBudget
         )
         try Task.checkCancellation()
 
@@ -411,7 +457,12 @@ public actor CloudSyncEngine {
         let issue = Self.issue(
             scan: scan,
             pendingCount: pendingCount,
-            pendingDownloads: scan.pendingDownloadCount,
+            pendingDownloads: initialPublish.pendingDownloadCount
+                + scan.pendingDownloadCount
+                + finalPublish.pendingDownloadCount
+                + blobPublish.pendingDownloadCount
+                + materialized.pendingDownloadCount,
+            journalBacklog: initialPublish.backlog || finalPublish.backlog,
             rejectedRecords: importResult.rejectedRecords,
             rejectedAssets: materialized.rejectedCount
         )
@@ -457,52 +508,73 @@ public actor CloudSyncEngine {
     }
 
     private func ensureMarker() async throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data: Data
         do {
-            let data = try await folder.readFile(
-                relativePath: CloudSyncFolderLayout.markerFileName,
-                maxBytes: CloudSyncFolderLayout.maxMarkerBytes
-            )
-            let marker: CloudSyncFolderMarker
-            do {
-                marker = try JSONDecoder().decode(CloudSyncFolderMarker.self, from: data)
-            } catch {
-                throw CloudSyncAbort(status: .failed, issue: .incompatibleFolder)
-            }
-            guard marker.isCompatible else {
-                throw CloudSyncAbort(status: .failed, issue: .incompatibleFolder)
+            data = try encoder.encode(CloudSyncFolderMarker.current)
+        } catch {
+            throw CloudSyncAbort(status: .failed, issue: .incompatibleFolder)
+        }
+        let result: CloudSyncPublicationWriteResult
+        do {
+            result = try await folder.writePublicationFile(
+                data,
+                relativePath: CloudSyncFolderLayout.markerFileName
+            ) { url in
+                let markerData: Data
+                do {
+                    markerData = try AuthorizedFolderPath.readBounded(
+                        url,
+                        maxBytes: CloudSyncFolderLayout.maxMarkerBytes,
+                        relativePath: CloudSyncFolderLayout.markerFileName
+                    )
+                } catch let error as AuthorizedFolderError {
+                    if case .fileTooLarge = error { return .validConflict }
+                    return .unavailable
+                } catch {
+                    return .unavailable
+                }
+                guard let marker = try? JSONDecoder().decode(
+                    CloudSyncFolderMarker.self,
+                    from: markerData
+                ) else {
+                    return .corrupt
+                }
+                return marker.isCompatible ? .exactMatch : .validConflict
             }
         } catch let error as CloudSyncFolderAccessError {
-            guard case .notFound = error else {
-                throw error
-            }
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            let data: Data
-            do {
-                data = try encoder.encode(CloudSyncFolderMarker.current)
-            } catch {
-                throw CloudSyncAbort(status: .failed, issue: .incompatibleFolder)
-            }
-            do {
-                try await folder.writeFile(
-                    data,
+            if case .notDownloaded = error {
+                try? await folder.requestFileDownload(
                     relativePath: CloudSyncFolderLayout.markerFileName
                 )
-            } catch let writeError as CloudSyncFolderAccessError {
-                throw writeError
-            } catch {
-                throw CloudSyncAbort(status: .pending, issue: .folderAccess)
             }
-        } catch let abort as CloudSyncAbort {
-            throw abort
-        } catch {
+            throw error
+        }
+        switch result {
+        case .written, .matched:
+            return
+        case .conflict:
             throw CloudSyncAbort(
                 status: .failed,
+                issue: .incompatibleFolder,
+                detail: "marker/valid-conflict"
+            )
+        case .deferred:
+            throw CloudSyncAbort(
+                status: .pending,
                 issue: .folderAccess,
-                detail: "marker-read:\(error)"
+                detail: "marker/transient-read"
+            )
+        case .unsupported:
+            throw CloudSyncAbort(
+                status: .pending,
+                issue: .folderAccess,
+                detail: "marker/conditional-write-unavailable"
             )
         }
     }
+
 
     // MARK: Folder listing
 
@@ -515,63 +587,161 @@ public actor CloudSyncEngine {
         }
     }
 
-    private func fileEntries(_ relativePath: String) async throws -> [CloudSyncFolderEntry] {
-        let all = try await entries(relativePath) ?? []
-        return all
-            .filter { $0.kind == .file && CloudSyncFolderLayout.isSafeLeafName($0.name) }
-            .sorted { $0.name < $1.name }
-    }
+
 
     // MARK: Journal publication
 
+    private struct JournalPublishResult: Sendable {
+        let written: Int
+        let backlog: Bool
+        let unverifiedCount: Int
+        let conflictCount: Int
+        let deferredCount: Int
+        let unsupportedCount: Int
+        let pendingDownloadCount: Int
+    }
+
     private func publishJournal(
-        deviceID: SyncDeviceID
-    ) async throws -> (written: Int, backlog: Bool) {
+        deviceID: SyncDeviceID,
+        requestBudget: inout Int
+    ) async throws -> JournalPublishResult {
         let journal = await repository.syncLocalOperations()
-        guard !journal.isEmpty else { return (0, false) }
+        guard !journal.isEmpty else {
+            return JournalPublishResult(
+                written: 0,
+                backlog: false,
+                unverifiedCount: 0,
+                conflictCount: 0,
+                deferredCount: 0,
+                unsupportedCount: 0,
+                pendingDownloadCount: 0
+            )
+        }
         let pending = await repository.pendingSyncOperations()
-        let directory = CloudSyncFolderLayout.deviceDirectory(deviceID)
-        var existing = Set(try await fileEntries(directory).map(\.name))
+        var verifiedOperations: Set<SyncOperationID> = []
         var written = 0
+        var unverifiedCount = 0
+        var conflictCount = 0
+        var deferredCount = 0
+        var unsupportedCount = 0
+        var pendingDownloadCount = 0
+
         for operation in journal.sorted(by: { $0.sequence < $1.sequence }) {
             try Task.checkCancellation()
             let file = SyncOperationFile(operation: operation)
             guard CloudSyncFolderLayout.isSafeLeafName(file.fileName) else {
                 throw CloudSyncAbort(status: .failed, issue: .invalidOperationFiles)
             }
-            if existing.contains(file.fileName) { continue }
             let data: Data
             do {
                 data = try file.encoded()
             } catch {
                 throw CloudSyncAbort(status: .failed, issue: .invalidOperationFiles)
             }
-            try await folder.writeFile(
-                data,
-                relativePath: CloudSyncFolderLayout.operationPath(
-                    deviceID: deviceID,
-                    fileName: file.fileName
-                )
+            let relativePath = CloudSyncFolderLayout.operationPath(
+                deviceID: deviceID,
+                fileName: file.fileName
             )
-            existing.insert(file.fileName)
-            written += 1
+            let writeResult: CloudSyncPublicationWriteResult
+            do {
+                writeResult = try await folder.writePublicationFile(
+                    data,
+                    relativePath: relativePath
+                ) { url in
+                    let existingData: Data
+                    do {
+                        existingData = try AuthorizedFolderPath.readBounded(
+                            url,
+                            maxBytes: SyncWireProtocol.maxOperationFileBytes,
+                            relativePath: relativePath
+                        )
+                    } catch let error as AuthorizedFolderError {
+                        if case .fileTooLarge = error { return .corrupt }
+                        return .unavailable
+                    } catch {
+                        return .unavailable
+                    }
+                    do {
+                        let existing = try SyncOperationFile.decode(existingData)
+                        return existing.operation == operation
+                            && existing.fileName == file.fileName
+                            ? .exactMatch
+                            : .validConflict
+                    } catch let error as SyncProtocolError {
+                        switch error {
+                        case .unsupportedFormat, .unsupportedProtocolVersion:
+                            return .validConflict
+                        default:
+                            return .corrupt
+                        }
+                    } catch {
+                        return .corrupt
+                    }
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as CloudSyncFolderAccessError {
+                switch error {
+                case .notAuthorized, .unauthorized:
+                    throw error
+                case .notDownloaded:
+                    await requestDownload(
+                        relativePath: relativePath,
+                        requestBudget: &requestBudget
+                    )
+                    pendingDownloadCount += 1
+                default:
+                    break
+                }
+                unverifiedCount += 1
+                deferredCount += 1
+                continue
+            } catch {
+                unverifiedCount += 1
+                deferredCount += 1
+                continue
+            }
+
+            switch writeResult {
+            case .written:
+                written += 1
+                verifiedOperations.insert(operation.id)
+            case .matched:
+                verifiedOperations.insert(operation.id)
+            case .conflict:
+                unverifiedCount += 1
+                conflictCount += 1
+            case .deferred:
+                unverifiedCount += 1
+                deferredCount += 1
+            case .unsupported:
+                unverifiedCount += 1
+                unsupportedCount += 1
+            }
         }
-        guard let lastPending = pending.last?.sequence else {
-            return (written, false)
+
+        if let lastPending = pending.last?.sequence,
+           pending.allSatisfy({ verifiedOperations.contains($0.id) }) {
+            do {
+                try await repository.acknowledgeSyncOperationsPublished(through: lastPending)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw CloudSyncAbort(status: .failed, issue: .repositoryFailure)
+            }
         }
-        let expected = Set(pending.map { SyncOperationFile(operation: $0).fileName })
-        guard expected.isSubset(of: existing) else {
-            return (written, true)
-        }
-        do {
-            try await repository.acknowledgeSyncOperationsPublished(through: lastPending)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw CloudSyncAbort(status: .failed, issue: .repositoryFailure)
-        }
-        return (written, false)
+
+        return JournalPublishResult(
+            written: written,
+            backlog: unverifiedCount > 0 || verifiedOperations.count < pending.count,
+            unverifiedCount: unverifiedCount,
+            conflictCount: conflictCount,
+            deferredCount: deferredCount,
+            unsupportedCount: unsupportedCount,
+            pendingDownloadCount: pendingDownloadCount
+        )
     }
+
 
     // MARK: Operation scan
 
@@ -580,35 +750,48 @@ public actor CloudSyncEngine {
         let invalidFileCount: Int
         let pendingDownloadCount: Int
         let retryableReadFailures: Int
-        let tooManyDevices: Bool
-        let tooManyFiles: Bool
+    }
+
+    private struct OperationDirectoryListing: Sendable {
+        let deviceID: SyncDeviceID
+        let name: String
+        let files: [CloudSyncFolderEntry]
     }
 
     private func scanOperations(
         requestBudget: inout Int
     ) async throws -> ScanResult {
-        guard let deviceEntries = try await entries(CloudSyncFolderLayout.operationsDirectory)
+        let directoryListing: CloudSyncFolderDirectoryListing
+        do {
+            directoryListing = try await folder.directoryEntries(
+                relativePath: CloudSyncFolderLayout.operationsDirectory,
+                matching: .directory,
+                maximumCount: CloudSyncFolderLayout.maxDeviceDirectories
+            )
+        } catch let error as CloudSyncFolderAccessError {
+            if case .notFound = error {
+                return ScanResult(
+                    operations: [],
+                    invalidFileCount: 0,
+                    pendingDownloadCount: 0,
+                    retryableReadFailures: 0
+                )
+            }
+            throw error
+        }
+        guard directoryListing.isComplete,
+              directoryListing.entries.count <= CloudSyncFolderLayout.maxDeviceDirectories
         else {
-            return ScanResult(
-                operations: [],
-                invalidFileCount: 0,
-                pendingDownloadCount: 0,
-                retryableReadFailures: 0,
-                tooManyDevices: false,
-                tooManyFiles: false
+            throw CloudSyncAbort(
+                status: .failed,
+                issue: .tooManyDevices,
+                detail: "scan/device-directory-limit="
+                    + "\(CloudSyncFolderLayout.maxDeviceDirectories)"
+                    + " observedAtLeast=\(CloudSyncFolderLayout.maxDeviceDirectories + 1)"
             )
         }
 
-        var operations: [SyncOperation] = []
-        var invalidFileCount = 0
-        var pendingDownloadCount = 0
-        var retryableReadFailures = 0
-        var tooManyDevices = false
-        var tooManyFiles = false
-        var scannedFiles = 0
-
-        let devices = deviceEntries
-            .filter { $0.kind == .directory }
+        let devices = directoryListing.entries
             .compactMap { entry -> (SyncDeviceID, String)? in
                 guard CloudSyncFolderLayout.isSafeLeafName(entry.name),
                       let identifier = SyncDeviceID(entry.name)
@@ -619,32 +802,71 @@ public actor CloudSyncEngine {
             }
             .sorted { $0.1 < $1.1 }
 
-        if devices.count > CloudSyncFolderLayout.maxDeviceDirectories {
-            tooManyDevices = true
+        var totalFiles = 0
+        var directories: [OperationDirectoryListing] = []
+        directories.reserveCapacity(devices.count)
+        for (identifier, name) in devices {
+            try Task.checkCancellation()
+            let remaining = CloudSyncFolderLayout.maxTotalOperationFiles - totalFiles
+            let maximumCount = min(
+                CloudSyncFolderLayout.maxOperationFilesPerDevice,
+                remaining
+            )
+            let relativePath = "\(CloudSyncFolderLayout.operationsDirectory)/\(name)"
+            let listing = try await folder.directoryEntries(
+                relativePath: relativePath,
+                matching: .file,
+                maximumCount: maximumCount
+            )
+            guard listing.isComplete, listing.entries.count <= maximumCount else {
+                let detail: String
+                if remaining < CloudSyncFolderLayout.maxOperationFilesPerDevice {
+                    detail = "scan/total-operation-file-limit="
+                        + "\(CloudSyncFolderLayout.maxTotalOperationFiles)"
+                        + " observedAtLeast=\(CloudSyncFolderLayout.maxTotalOperationFiles + 1)"
+                } else {
+                    detail = "scan/per-device-operation-file-limit="
+                        + "\(CloudSyncFolderLayout.maxOperationFilesPerDevice)"
+                        + " device=\(name)"
+                        + " observedAtLeast=\(CloudSyncFolderLayout.maxOperationFilesPerDevice + 1)"
+                }
+                throw CloudSyncAbort(
+                    status: .failed,
+                    issue: .tooManyOperationFiles,
+                    detail: detail
+                )
+            }
+            totalFiles += listing.entries.count
+            directories.append(
+                OperationDirectoryListing(
+                    deviceID: identifier,
+                    name: name,
+                    files: listing.entries.sorted { $0.name < $1.name }
+                )
+            )
         }
 
-        for (identifier, name) in devices.prefix(CloudSyncFolderLayout.maxDeviceDirectories) {
+        var operations: [SyncOperation] = []
+        var invalidFileCount = 0
+        var pendingDownloadCount = 0
+        var retryableReadFailures = 0
+        for directory in directories {
             try Task.checkCancellation()
-            let directory = "\(CloudSyncFolderLayout.operationsDirectory)/\(name)"
-            let files = try await fileEntries(directory)
-            for entry in files {
+            let relativeDirectory = "\(CloudSyncFolderLayout.operationsDirectory)/\(directory.name)"
+            for entry in directory.files {
                 try Task.checkCancellation()
-                if scannedFiles >= CloudSyncFolderLayout.maxTotalOperationFiles {
-                    tooManyFiles = true
-                    break
-                }
-                scannedFiles += 1
                 guard CloudSyncFolderLayout.isSafeLeafName(entry.name),
                       let parsed = SyncOperationFile.parseFileName(entry.name),
-                      parsed.deviceID == identifier
+                      parsed.deviceID == directory.deviceID
                 else {
                     invalidFileCount += 1
                     continue
                 }
-                if entry.isDownloaded == false {
+                let relativePath = "\(relativeDirectory)/\(entry.name)"
+                if !entry.isDownloaded {
                     pendingDownloadCount += 1
                     await requestDownload(
-                        relativePath: "\(directory)/\(entry.name)",
+                        relativePath: relativePath,
                         requestBudget: &requestBudget
                     )
                     continue
@@ -657,36 +879,58 @@ public actor CloudSyncEngine {
                 let data: Data
                 do {
                     data = try await folder.readFile(
-                        relativePath: "\(directory)/\(entry.name)",
-                        maxBytes: SyncWireProtocol.maxOperationFileBytes + 1
+                        relativePath: relativePath,
+                        maxBytes: SyncWireProtocol.maxOperationFileBytes
                     )
+                } catch is CancellationError {
+                    throw CancellationError()
                 } catch let error as CloudSyncFolderAccessError {
                     switch error {
-                    case .notFound, .tooLarge, .invalidPath:
+                    case .tooLarge, .invalidPath:
                         invalidFileCount += 1
                     case .notDownloaded:
                         pendingDownloadCount += 1
                         await requestDownload(
-                            relativePath: "\(directory)/\(entry.name)",
+                            relativePath: relativePath,
                             requestBudget: &requestBudget
                         )
-                    case .retryable:
-                        retryableReadFailures += 1
                     case .notAuthorized, .unauthorized:
                         throw error
-                    case .other:
-                        invalidFileCount += 1
+                    case .notFound, .retryable, .other:
+                        retryableReadFailures += 1
                     }
+                    continue
+                } catch {
+                    retryableReadFailures += 1
                     continue
                 }
                 do {
                     let file = try SyncOperationFile.decode(data, fileName: entry.name)
                     operations.append(file.operation)
+                } catch let error as SyncProtocolError {
+                    switch error {
+                    case .invalidVersionVector(let detail)
+                        where detail == "more than \(SyncWireProtocol.maxVersionVectorDevices) devices":
+                        throw CloudSyncAbort(
+                            status: .failed,
+                            issue: .tooManyDevices,
+                            detail: "scan/version-vector-device-limit="
+                                + "\(SyncWireProtocol.maxVersionVectorDevices)"
+                        )
+                    case .limitExceeded:
+                        throw CloudSyncAbort(
+                            status: .failed,
+                            issue: .invalidOperationFiles,
+                            detail: "scan/protocol-limit=maxAssetReferencesPerOperation="
+                                + "\(SyncWireProtocol.maxAssetReferencesPerOperation)"
+                        )
+                    default:
+                        invalidFileCount += 1
+                    }
                 } catch {
                     invalidFileCount += 1
                 }
             }
-            if tooManyFiles { break }
         }
 
         operations.sort { lhs, rhs in
@@ -694,14 +938,11 @@ public actor CloudSyncEngine {
             if lhs.sequence != rhs.sequence { return lhs.sequence < rhs.sequence }
             return lhs.id < rhs.id
         }
-
         return ScanResult(
             operations: operations,
             invalidFileCount: invalidFileCount,
             pendingDownloadCount: pendingDownloadCount,
-            retryableReadFailures: retryableReadFailures,
-            tooManyDevices: tooManyDevices,
-            tooManyFiles: tooManyFiles
+            retryableReadFailures: retryableReadFailures
         )
     }
 
@@ -885,21 +1126,19 @@ public actor CloudSyncEngine {
     // MARK: Blob publication
 
     private func publishBlobs(
-        localAssets: [LocalAsset]
-    ) async throws -> (writtenCount: Int, pendingCount: Int) {
-        guard !localAssets.isEmpty else { return (0, 0) }
-        let blobEntries = try await entries(CloudSyncFolderLayout.blobsDirectory)
-        var existing = Set(
-            (blobEntries ?? [])
-                .filter { $0.kind == .file }
-                .map(\.name)
-        )
+        localAssets: [LocalAsset],
+        requestBudget: inout Int
+    ) async throws -> (
+        writtenCount: Int,
+        pendingCount: Int,
+        pendingDownloadCount: Int
+    ) {
+        guard !localAssets.isEmpty else { return (0, 0, 0) }
         var written = 0
         var pending = 0
+        var pendingDownloadCount = 0
         for asset in localAssets {
             try Task.checkCancellation()
-            let name = SyncAssetBlobNaming.fileName(for: asset.reference.contentSHA256)
-            if existing.contains(name) { continue }
             guard let hashed = try? CloudSyncContentHashing.digest(ofFileAt: asset.fileURL),
                   hashed.digest == asset.reference.contentSHA256,
                   hashed.byteCount == asset.reference.byteCount,
@@ -908,28 +1147,73 @@ public actor CloudSyncEngine {
                 pending += 1
                 continue
             }
+            let relativePath = CloudSyncFolderLayout.blobPath(
+                asset.reference.contentSHA256
+            )
+            let writeResult: CloudSyncPublicationWriteResult
             do {
-                try await folder.writeFile(
+                writeResult = try await folder.writePublicationFile(
                     data,
-                    relativePath: CloudSyncFolderLayout.blobPath(
-                        asset.reference.contentSHA256
-                    )
-                )
-                existing.insert(name)
-                written += 1
+                    relativePath: relativePath
+                ) { url in
+                    let values: URLResourceValues
+                    do {
+                        values = try url.resourceValues(forKeys: [.fileSizeKey])
+                    } catch {
+                        return .unavailable
+                    }
+                    guard let size = values.fileSize else { return .unavailable }
+                    guard size == asset.reference.byteCount else { return .corrupt }
+                    let existing: (digest: SyncContentDigest, byteCount: Int)
+                    do {
+                        guard let hashed = try CloudSyncContentHashing.digest(ofFileAt: url)
+                        else {
+                            return .unavailable
+                        }
+                        existing = hashed
+                    } catch {
+                        return .unavailable
+                    }
+                    guard existing.digest == asset.reference.contentSHA256,
+                          existing.byteCount == asset.reference.byteCount
+                    else {
+                        return .corrupt
+                    }
+                    return .exactMatch
+                }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch let error as CloudSyncFolderAccessError {
                 switch error {
                 case .notAuthorized, .unauthorized:
                     throw error
+                case .notDownloaded:
+                    await requestDownload(
+                        relativePath: relativePath,
+                        requestBudget: &requestBudget
+                    )
+                    pendingDownloadCount += 1
                 default:
-                    pending += 1
+                    break
                 }
+                pending += 1
+                continue
             } catch {
+                pending += 1
+                continue
+            }
+            switch writeResult {
+            case .written:
+                written += 1
+            case .matched:
+                break
+            case .conflict, .deferred, .unsupported:
                 pending += 1
             }
         }
-        return (written, pending)
+        return (written, pending, pendingDownloadCount)
     }
+
 
     // MARK: Asset materialization
 
@@ -937,6 +1221,7 @@ public actor CloudSyncEngine {
         let storedCount: Int
         let pendingCount: Int
         let rejectedCount: Int
+        let pendingDownloadCount: Int
     }
 
     private func materializeAssets(
@@ -945,45 +1230,65 @@ public actor CloudSyncEngine {
         requestBudget: inout Int
     ) async throws -> MaterializationResult {
         guard !references.isEmpty else {
-            return MaterializationResult(storedCount: 0, pendingCount: 0, rejectedCount: 0)
+            return MaterializationResult(
+                storedCount: 0,
+                pendingCount: 0,
+                rejectedCount: 0,
+                pendingDownloadCount: 0
+            )
+        }
+        let blobEntries = try await entries(CloudSyncFolderLayout.blobsDirectory) ?? []
+        var blobsByName: [String: CloudSyncFolderEntry] = [:]
+        for entry in blobEntries where entry.kind == .file {
+            blobsByName[entry.name] = entry
         }
         let ordered = references.sorted {
-            if $0.id != $1.id { return $0.id < $1.id }
-            return $0.contentSHA256 < $1.contentSHA256
+            Self.materializationCursorKey($0) < Self.materializationCursorKey($1)
         }
-        var existing = Set(
-            (try await entries(CloudSyncFolderLayout.blobsDirectory) ?? [])
-                .filter { $0.kind == .file }
-                .map(\.name)
+        let startIndex: Int
+        if let cursor = state.assetMaterializationCursor,
+           let nextIndex = ordered.firstIndex(where: {
+               Self.materializationCursorKey($0) > cursor
+           }) {
+            startIndex = nextIndex
+        } else {
+            startIndex = 0
+        }
+        let attemptCount = min(
+            CloudSyncFolderLayout.maxAssetMaterializationsPerPass,
+            ordered.count
         )
         var rejected = Set(state.rejectedAssetKeys)
         var stored = 0
         var pending = 0
         var rejectedCount = 0
+        var pendingDownloadCount = 0
 
-        for reference in ordered {
+        for offset in 0..<attemptCount {
             try Task.checkCancellation()
+            let reference = ordered[(startIndex + offset) % ordered.count]
+            let cursorKey = Self.materializationCursorKey(reference)
+            state.assetMaterializationCursor = cursorKey
             let rejectionKey = "\(reference.id)|\(reference.contentSHA256.hex)"
             if rejected.contains(rejectionKey) {
                 rejectedCount += 1
                 continue
             }
             let name = SyncAssetBlobNaming.fileName(for: reference.contentSHA256)
-            guard existing.contains(name) else {
+            guard let entry = blobsByName[name] else {
                 pending += 1
                 continue
             }
             let relativePath = CloudSyncFolderLayout.blobPath(reference.contentSHA256)
-            if let entry = try await blobEntry(named: name) {
-                if entry.isDownloaded == false {
-                    await requestDownload(relativePath: relativePath, requestBudget: &requestBudget)
-                    pending += 1
-                    continue
-                }
-                if let size = entry.byteCount, size != reference.byteCount {
-                    pending += 1
-                    continue
-                }
+            if !entry.isDownloaded {
+                await requestDownload(relativePath: relativePath, requestBudget: &requestBudget)
+                pendingDownloadCount += 1
+                pending += 1
+                continue
+            }
+            if let size = entry.byteCount, size != reference.byteCount {
+                pending += 1
+                continue
             }
             let data: Data
             do {
@@ -991,27 +1296,25 @@ public actor CloudSyncEngine {
                     relativePath: relativePath,
                     maxBytes: max(reference.byteCount, 1)
                 )
+            } catch is CancellationError {
+                throw CancellationError()
             } catch let error as CloudSyncFolderAccessError {
                 switch error {
-                case .notFound:
-                    existing.remove(name)
+                case .notFound, .retryable, .other:
                     pending += 1
                 case .notDownloaded:
                     await requestDownload(relativePath: relativePath, requestBudget: &requestBudget)
+                    pendingDownloadCount += 1
                     pending += 1
-                case .retryable:
-                    pending += 1
-                case .tooLarge:
-                    rejected.insert(rejectionKey)
-                    rejectedCount += 1
-                case .invalidPath:
+                case .tooLarge, .invalidPath:
                     rejected.insert(rejectionKey)
                     rejectedCount += 1
                 case .notAuthorized, .unauthorized:
                     throw error
-                case .other:
-                    pending += 1
                 }
+                continue
+            } catch {
+                pending += 1
                 continue
             }
             let validated: CloudSyncValidatedAsset
@@ -1020,8 +1323,6 @@ public actor CloudSyncEngine {
             } catch let error as CloudSyncAssetValidationError {
                 switch error {
                 case .byteCountMismatch, .digestMismatch:
-                    // A partially uploaded iCloud item is retryable; the same
-                    // bytes may become consistent after download completes.
                     pending += 1
                 case .unreadableImage, .unsupportedImageType, .mimeTypeMismatch,
                      .dimensionMismatch, .dimensionsOutOfBounds:
@@ -1062,14 +1363,12 @@ public actor CloudSyncEngine {
         return MaterializationResult(
             storedCount: stored,
             pendingCount: pending,
-            rejectedCount: rejectedCount
+            rejectedCount: rejectedCount,
+            pendingDownloadCount: pendingDownloadCount
         )
     }
 
-    private func blobEntry(named name: String) async throws -> CloudSyncFolderEntry? {
-        let all = try await entries(CloudSyncFolderLayout.blobsDirectory) ?? []
-        return all.first { $0.kind == .file && $0.name == name }
-    }
+
 
     // MARK: Helpers
 
@@ -1115,19 +1414,20 @@ public actor CloudSyncEngine {
         scan: ScanResult,
         pendingCount: Int,
         pendingDownloads: Int,
+        journalBacklog: Bool,
         rejectedRecords: Int,
         rejectedAssets: Int
     ) -> CloudSyncIssueCode {
-        if scan.tooManyDevices { return .tooManyDevices }
-        if scan.tooManyFiles { return .tooManyOperationFiles }
         if scan.invalidFileCount > 0 { return .invalidOperationFiles }
         if rejectedRecords > 0 { return .rejectedRecords }
         if rejectedAssets > 0 { return .rejectedAssets }
-        if pendingCount > 0 {
-            return pendingDownloads > 0 ? .pendingDownloads : .pendingAssets
-        }
+        if pendingDownloads > 0 { return .pendingDownloads }
+        if scan.retryableReadFailures > 0 { return .folderAccess }
+        if journalBacklog { return .journalBacklog }
+        if pendingCount > 0 { return .pendingAssets }
         return .none
     }
+
 
     private static func changeCount(of result: RepositorySyncImportResult) -> Int {
         result.occurrences.inserted + result.occurrences.updated
@@ -1161,6 +1461,14 @@ public actor CloudSyncEngine {
     private static func assetKey(_ reference: SyncAssetReference) -> String {
         "a:\(reference.wallpaperID.source.rawValue)|\(reference.wallpaperID.sourceImageID)|\(reference.kind.rawValue)"
     }
+    private static func materializationCursorKey(_ reference: SyncAssetReference) -> String {
+        let source = reference.wallpaperID.source.rawValue
+        let image = reference.wallpaperID.sourceImageID
+        let kind = reference.kind.rawValue
+        return "\(source.utf8.count):\(source)\(image.utf8.count):\(image)"
+            + "\(kind.utf8.count):\(kind)\(reference.contentSHA256.hex)"
+    }
+
 }
 
 // MARK: - Internal errors

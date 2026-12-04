@@ -7,9 +7,11 @@ import UniformTypeIdentifiers
 
 /// A real image prepared by the shared mobile store for one intent.
 ///
-/// The store owns the file. Intents never open the repository, never download
-/// from an extension and never guess a date. `fileURL` is an app-owned copy in
-/// the temporary directory that stays valid until the intent returns.
+/// The store owns the file. Intents never open the repository, download from an
+/// extension, or guess a date. `fileURL` is a temporary copy, never the
+/// repository original. `ownsTemporaryFile` means the shortcut service removes
+/// it on failure/cancellation or after cropping; an original successful handoff
+/// transfers cleanup to Shortcuts.
 struct DaybreakShortcutImage: Sendable, Hashable {
     let wallpaperID: WallpaperID
     let fileURL: URL
@@ -20,6 +22,7 @@ struct DaybreakShortcutImage: Sendable, Hashable {
     let title: String?
     let sourceURL: URL?
     let isOriginal: Bool
+    let ownsTemporaryFile: Bool
 }
 
 /// A real, readable file the intent can hand to Shortcuts.
@@ -27,9 +30,9 @@ struct DaybreakShortcutExport: Sendable, Hashable {
     let fileURL: URL
     let filename: String
     let contentType: UTType
-    /// True only for app-cache exports that may be removed after the shortcut
-    /// finishes. A long-lived repository original must never be marked
-    /// removable here.
+    /// True only for app-owned temporary copies that Shortcuts may remove
+    /// after the action completes. A long-lived repository original must never
+    /// be marked removable here.
     let removeOnCompletion: Bool
 }
 

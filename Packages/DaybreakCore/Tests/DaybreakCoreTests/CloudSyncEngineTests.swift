@@ -247,7 +247,10 @@ private actor TestCloudFolderStore: CloudSyncFolderAccessing {
     private(set) var writeCount = 0
     private(set) var operationListings = 0
     private(set) var downloadRequests: [String] = []
+    private(set) var blobListings = 0
     private var notDownloadedPaths: Set<String> = []
+    private var transientReadPaths: Set<String> = []
+    private var syntheticListings: [String: [CloudSyncFolderEntry]] = [:]
 
     init(root: URL) {
         self.root = root
@@ -263,6 +266,14 @@ private actor TestCloudFolderStore: CloudSyncFolderAccessing {
     func setNotDownloadedPaths(_ paths: Set<String>) {
         notDownloadedPaths = paths
     }
+    func setTransientReadPaths(_ paths: Set<String>) {
+        transientReadPaths = paths
+    }
+
+    func setSyntheticListing(_ entries: [CloudSyncFolderEntry], at relativePath: String) {
+        syntheticListings[relativePath] = entries
+    }
+
 
     func setFailIO(_ value: Bool) {
         failIO = value
@@ -277,6 +288,7 @@ private actor TestCloudFolderStore: CloudSyncFolderAccessing {
         writeCount = 0
         operationListings = 0
         downloadRequests = []
+        blobListings = 0
     }
 
     func currentState() async -> CloudSyncFolderState {
@@ -303,6 +315,13 @@ private actor TestCloudFolderStore: CloudSyncFolderAccessing {
 
     func readFile(relativePath: String, maxBytes: Int) async throws -> Data {
         if failIO { throw CloudSyncFolderAccessError.retryable }
+        if notDownloadedPaths.contains(relativePath) {
+            throw CloudSyncFolderAccessError.notDownloaded
+        }
+        if transientReadPaths.contains(relativePath) {
+            throw CloudSyncFolderAccessError.retryable
+        }
+
         let url = root.appendingPathComponent(relativePath)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
@@ -339,11 +358,66 @@ private actor TestCloudFolderStore: CloudSyncFolderAccessing {
         }
         writeCount += 1
     }
+    func writePublicationFile(
+        _ data: Data,
+        relativePath: String,
+        classifyExisting: @escaping @Sendable (URL) -> CloudSyncPublicationFileDisposition
+    ) async throws -> CloudSyncPublicationWriteResult {
+        if let gate, gatePrefix.map({ relativePath.hasPrefix($0) }) ?? true {
+            await gate.wait()
+        }
+        if failIO { throw CloudSyncFolderAccessError.retryable }
+        let url = root.appendingPathComponent(relativePath)
+        if FileManager.default.fileExists(atPath: url.path) {
+            if notDownloadedPaths.contains(relativePath) {
+                throw CloudSyncFolderAccessError.notDownloaded
+            }
+            if transientReadPaths.contains(relativePath) {
+                return .deferred
+            }
+            switch classifyExisting(url) {
+            case .exactMatch:
+                return .matched
+            case .validConflict:
+                return .conflict
+            case .unavailable:
+                return .deferred
+            case .corrupt:
+                break
+            }
+        }
+        do {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try data.write(to: url, options: .atomic)
+        } catch {
+            throw CloudSyncFolderAccessError.other
+        }
+        writeCount += 1
+        guard !transientReadPaths.contains(relativePath) else { return .deferred }
+        switch classifyExisting(url) {
+        case .exactMatch:
+            return .written
+        case .validConflict:
+            return .conflict
+        case .corrupt, .unavailable:
+            return .deferred
+        }
+    }
+
 
     func directoryEntries(relativePath: String) async throws -> [CloudSyncFolderEntry] {
         if failIO { throw CloudSyncFolderAccessError.retryable }
         if relativePath == CloudSyncFolderLayoutForTests.operationsDirectory {
             operationListings += 1
+        }
+        if relativePath == CloudSyncFolderLayoutForTests.blobsDirectory {
+            blobListings += 1
+        }
+        if let synthetic = syntheticListings[relativePath] {
+            return synthetic
         }
         let url = relativePath.isEmpty
             ? root
@@ -397,6 +471,23 @@ private actor TestCloudFolderStore: CloudSyncFolderAccessing {
         }
         .sorted { $0.name < $1.name }
     }
+
+    func directoryEntries(
+        relativePath: String,
+        matching kind: CloudSyncFolderEntry.Kind,
+        maximumCount: Int
+    ) async throws -> CloudSyncFolderDirectoryListing {
+        guard maximumCount >= 0 else {
+            throw CloudSyncFolderAccessError.other
+        }
+        let all = try await directoryEntries(relativePath: relativePath)
+        let matching = all.filter { $0.kind == kind }
+        return CloudSyncFolderDirectoryListing(
+            entries: Array(matching.prefix(maximumCount)),
+            isComplete: matching.count <= maximumCount
+        )
+    }
+
 
     func requestFileDownload(relativePath: String) async throws {
         downloadRequests.append(relativePath)
@@ -1023,6 +1114,711 @@ struct CloudSyncEngineTests {
         #expect(firstResult.status == .completed)
         await store.setGate(nil)
     }
+}
+
+// MARK: - Publication and scan safety
+
+struct CloudSyncPublicationSafetyTests {
+    private let scope = SyncScope(markets: [], includesOriginals: false)
+
+    private func activeFolder(at root: URL) async -> TestCloudFolderStore {
+        let folder = TestCloudFolderStore(root: root)
+        await folder.setState(.active(displayName: "Shared"))
+        return folder
+    }
+
+    private func pendingFavorite(
+        in repository: WallpaperRepository,
+        imageID: String = "publication-favorite"
+    ) async throws -> SyncOperation {
+        _ = try await repository.setFavorite(
+            CloudSyncFixture.image(imageID),
+            isFavorite: true
+        )
+        _ = try await repository.bootstrapSyncJournal()
+        return try #require(await repository.pendingSyncOperations().first)
+    }
+
+    private func operationPath(_ operation: SyncOperation) -> String {
+        "operations/\(operation.deviceID.rawValue)/"
+            + SyncOperationFile(operation: operation).fileName
+    }
+
+    private func write(_ data: Data, at root: URL, relativePath: String) throws {
+        let url = root.appendingPathComponent(relativePath)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try data.write(to: url, options: .atomic)
+    }
+
+    private func syntheticFiles(
+        _ count: Int,
+        prefix: String
+    ) -> [CloudSyncFolderEntry] {
+        (0..<count).map { index in
+            CloudSyncFolderEntry(
+                name: "\(prefix)-\(index).json",
+                kind: .file,
+                byteCount: 1
+            )
+        }
+    }
+
+    @Test func corruptOperationIsAtomicallyRepairedBeforeAcknowledgement() async throws {
+        let root = try CloudSyncFixture.makeDirectory("publication-repair")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let repository = try makeRepository(
+            at: try CloudSyncFixture.makeDirectory("publication-repair-repository")
+        )
+        let operation = try await pendingFavorite(in: repository)
+        let path = operationPath(operation)
+        try write(Data("{broken".utf8), at: shared, relativePath: path)
+        let store = await activeFolder(at: shared)
+        let engine = makeEngine(
+            repository: repository,
+            folder: store,
+            stateDirectory: root.appendingPathComponent("state")
+        )
+        let expected = try SyncOperationFile(operation: operation).encoded()
+
+        let result = await engine.synchronize(scope: scope)
+
+        #expect(result.status == .completed)
+        #expect(result.uploadedOperationCount == 1)
+        #expect(try Data(contentsOf: shared.appendingPathComponent(path)) == expected)
+        #expect(await repository.pendingSyncOperations().isEmpty)
+        #expect(await repository.syncPublishedThroughSequence() == operation.sequence)
+        let repeated = await engine.synchronize(scope: scope)
+        #expect(repeated.status == .completed)
+        #expect(repeated.uploadedOperationCount == 0)
+    }
+
+    @Test func pendingDownloadIsPreservedAndNotAcknowledged() async throws {
+        let root = try CloudSyncFixture.makeDirectory("publication-pending")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let repository = try makeRepository(
+            at: try CloudSyncFixture.makeDirectory("publication-pending-repository")
+        )
+        let operation = try await pendingFavorite(in: repository)
+        let path = operationPath(operation)
+        let original = try SyncOperationFile(operation: operation).encoded()
+        try write(original, at: shared, relativePath: path)
+        let store = await activeFolder(at: shared)
+        await store.setNotDownloadedPaths([path])
+        let engine = makeEngine(
+            repository: repository,
+            folder: store,
+            stateDirectory: root.appendingPathComponent("state")
+        )
+
+        let pending = await engine.synchronize(scope: scope)
+
+        #expect(pending.status == .pending)
+        #expect(pending.issue == .pendingDownloads)
+        #expect(await store.downloadRequests.contains(path))
+        #expect(try Data(contentsOf: shared.appendingPathComponent(path)) == original)
+        #expect(await repository.syncPublishedThroughSequence() == 0)
+        #expect(await repository.pendingSyncOperations().count == 1)
+
+        await store.setNotDownloadedPaths([])
+        let recovered = await engine.synchronize(scope: scope)
+        #expect(recovered.status == .completed)
+        #expect(await repository.pendingSyncOperations().isEmpty)
+    }
+
+    @Test func transientPublicationReadDoesNotOverwriteOrAcknowledge() async throws {
+        let root = try CloudSyncFixture.makeDirectory("publication-transient")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let repository = try makeRepository(
+            at: try CloudSyncFixture.makeDirectory("publication-transient-repository")
+        )
+        let operation = try await pendingFavorite(in: repository)
+        let path = operationPath(operation)
+        let original = try SyncOperationFile(operation: operation).encoded()
+        try write(original, at: shared, relativePath: path)
+        let store = await activeFolder(at: shared)
+        await store.setTransientReadPaths([path])
+        let engine = makeEngine(
+            repository: repository,
+            folder: store,
+            stateDirectory: root.appendingPathComponent("state")
+        )
+
+        let pending = await engine.synchronize(scope: scope)
+
+        #expect(pending.status == .pending)
+        #expect(pending.issue == .journalBacklog)
+        #expect(try Data(contentsOf: shared.appendingPathComponent(path)) == original)
+        #expect(await repository.syncPublishedThroughSequence() == 0)
+
+        await store.setTransientReadPaths([])
+        let recovered = await engine.synchronize(scope: scope)
+        #expect(recovered.status == .completed)
+        #expect(await repository.syncPublishedThroughSequence() == operation.sequence)
+    }
+
+    @Test func validConflictingOperationIsPreservedAndNotAcknowledged() async throws {
+        let root = try CloudSyncFixture.makeDirectory("publication-conflict")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let repository = try makeRepository(
+            at: try CloudSyncFixture.makeDirectory("publication-conflict-repository")
+        )
+        let operation = try await pendingFavorite(in: repository, imageID: "local-favorite")
+        let conflicting = try SyncOperationFactory.favorite(
+            wallpaperID: CloudSyncFixture.image("conflicting-favorite"),
+            isFavorite: true,
+            deviceID: operation.deviceID,
+            sequence: operation.sequence,
+            knownContext: SyncVersionVector()
+        )
+        let path = operationPath(operation)
+        let conflictingBytes = try SyncOperationFile(operation: conflicting).encoded()
+        try write(conflictingBytes, at: shared, relativePath: path)
+        let store = await activeFolder(at: shared)
+        let engine = makeEngine(
+            repository: repository,
+            folder: store,
+            stateDirectory: root.appendingPathComponent("state")
+        )
+
+        let result = await engine.synchronize(scope: scope)
+
+        #expect(result.status == .pending)
+        #expect(result.issue == .journalBacklog)
+        #expect(try Data(contentsOf: shared.appendingPathComponent(path)) == conflictingBytes)
+        #expect(await repository.syncPublishedThroughSequence() == 0)
+        #expect(await repository.pendingSyncOperations().count == 1)
+    }
+
+    @Test func corruptMarkerIsRepairedButValidIncompatibleMarkerIsPreserved() async throws {
+        let root = try CloudSyncFixture.makeDirectory("marker-repair")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try makeRepository(
+            at: try CloudSyncFixture.makeDirectory("marker-repair-repository")
+        )
+        let brokenFolder = root.appendingPathComponent("broken", isDirectory: true)
+        try FileManager.default.createDirectory(at: brokenFolder, withIntermediateDirectories: true)
+        let markerPath = CloudSyncFolderLayoutForTests.markerFileName
+        try write(Data("{broken".utf8), at: brokenFolder, relativePath: markerPath)
+        let brokenStore = await activeFolder(at: brokenFolder)
+        let brokenEngine = makeEngine(
+            repository: repository,
+            folder: brokenStore,
+            stateDirectory: root.appendingPathComponent("state-broken")
+        )
+        #expect(await brokenEngine.synchronize(scope: scope).status == .completed)
+        let repairedMarker = try JSONDecoder().decode(
+            ExpectedFolderMarker.self,
+            from: Data(contentsOf: brokenFolder.appendingPathComponent(markerPath))
+        )
+        #expect(repairedMarker.version == CloudSyncFolderLayoutForTests.markerVersion)
+
+        let conflictFolder = root.appendingPathComponent("conflict", isDirectory: true)
+        try FileManager.default.createDirectory(at: conflictFolder, withIntermediateDirectories: true)
+        let conflictBytes = Data(
+            #"{"format":"daybreak.sync.folder","version":99}"#.utf8
+        )
+        try write(conflictBytes, at: conflictFolder, relativePath: markerPath)
+        let conflictStore = await activeFolder(at: conflictFolder)
+        let conflictEngine = makeEngine(
+            repository: repository,
+            folder: conflictStore,
+            stateDirectory: root.appendingPathComponent("state-conflict")
+        )
+        let conflict = await conflictEngine.synchronize(scope: scope)
+        #expect(conflict.status == .failed)
+        #expect(conflict.issue == .incompatibleFolder)
+        #expect(try Data(contentsOf: conflictFolder.appendingPathComponent(markerPath)) == conflictBytes)
+    }
+
+    @Test func publishingDeviceRepairsCorruptBlob() async throws {
+        let root = try CloudSyncFixture.makeDirectory("blob-publication-repair")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let repository = try makeRepository(
+            at: try CloudSyncFixture.makeDirectory("blob-publication-repair-repository")
+        )
+        _ = try await SyncSeeder.populate(repository)
+        let store = await activeFolder(at: shared)
+        let engine = makeEngine(
+            repository: repository,
+            folder: store,
+            stateDirectory: root.appendingPathComponent("state")
+        )
+        #expect(await engine.synchronize(scope: scope).status == .completed)
+        let blob = try #require(blobFiles(in: shared).first)
+        try Data(repeating: 0, count: CloudSyncFixture.pngData.count)
+            .write(to: blob, options: .atomic)
+
+        let repaired = await engine.synchronize(scope: scope)
+
+        #expect(repaired.status == .completed)
+        #expect(repaired.uploadedAssetCount == 1)
+        #expect(try Data(contentsOf: blob) == CloudSyncFixture.pngData)
+    }
+
+    @Test func materializationUsesOneBlobDirectoryListingPerPass() async throws {
+        let root = try CloudSyncFixture.makeDirectory("blob-listing-once")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let source = try makeRepository(
+            at: try CloudSyncFixture.makeDirectory("blob-listing-once-source")
+        )
+        _ = try await SyncSeeder.populate(source, includeOriginal: true)
+        let sourceStore = await activeFolder(at: shared)
+        let sourceEngine = makeEngine(
+            repository: source,
+            folder: sourceStore,
+            stateDirectory: root.appendingPathComponent("source-state")
+        )
+        let allAssets = SyncScope(markets: [], includesOriginals: true)
+        #expect(await sourceEngine.synchronize(scope: allAssets).status == .completed)
+
+        let receiver = try makeRepository(
+            at: try CloudSyncFixture.makeDirectory("blob-listing-once-receiver")
+        )
+        let receiverStore = await activeFolder(at: shared)
+        let receiverEngine = makeEngine(
+            repository: receiver,
+            folder: receiverStore,
+            stateDirectory: root.appendingPathComponent("receiver-state")
+        )
+        let imported = await receiverEngine.synchronize(scope: allAssets)
+
+        #expect(imported.status == .completed)
+        #expect(imported.storedAssetCount == 2)
+        #expect(await receiverStore.blobListings == 1)
+    }
+
+    @Test func delayedAssetMaterializationRotatesThroughBoundedWork() async throws {
+        let root = try CloudSyncFixture.makeDirectory("fair-materialization")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let repository = try makeRepository(
+            at: try CloudSyncFixture.makeDirectory("fair-materialization-repository")
+        )
+        let deviceID = try #require(SyncDeviceID("fair-remote"))
+        var references: [SyncAssetReference] = []
+        for index in 0..<257 {
+            let bytes = index == 256
+                ? CloudSyncFixture.pngData
+                : Data("not-yet-materialized-\(index)".utf8)
+            references.append(
+                SyncAssetReference(
+                    wallpaperID: CloudSyncFixture.image(
+                        String(format: "fair-%03d", index)
+                    ),
+                    kind: .thumbnail,
+                    contentSHA256: SyncContentDigest.hashing(bytes),
+                    byteCount: bytes.count
+                )
+            )
+        }
+        let operationsDirectory = shared
+            .appendingPathComponent(CloudSyncFolderLayoutForTests.operationsDirectory)
+            .appendingPathComponent(deviceID.rawValue, isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: operationsDirectory,
+            withIntermediateDirectories: true
+        )
+        var context = SyncVersionVector()
+        for offset in stride(from: 0, to: references.count, by: SyncWireProtocol.maxAssetReferencesPerOperation) {
+            let end = min(offset + SyncWireProtocol.maxAssetReferencesPerOperation, references.count)
+            let operation = try SyncOperationFactory.assets(
+                Array(references[offset..<end]),
+                deviceID: deviceID,
+                sequence: UInt64(offset / SyncWireProtocol.maxAssetReferencesPerOperation + 1),
+                knownContext: context
+            )
+            context = operation.context
+            let file = SyncOperationFile(operation: operation)
+            try file.encoded().write(
+                to: operationsDirectory.appendingPathComponent(file.fileName),
+                options: .atomic
+            )
+        }
+        let store = await activeFolder(at: shared)
+        let stateDirectory = root.appendingPathComponent("state")
+        let firstEngine = makeEngine(
+            repository: repository,
+            folder: store,
+            stateDirectory: stateDirectory
+        )
+
+        let first = await firstEngine.synchronize(scope: scope)
+
+        #expect(first.status == .pending)
+        #expect(first.pendingAssetCount == 256)
+        let lastReference = try #require(references.last)
+        let blobURL = shared
+            .appendingPathComponent(CloudSyncFolderLayoutForTests.blobsDirectory)
+            .appendingPathComponent(
+                SyncAssetBlobNaming.fileName(for: lastReference.contentSHA256)
+            )
+        try FileManager.default.createDirectory(
+            at: blobURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try CloudSyncFixture.pngData.write(to: blobURL, options: .atomic)
+        await store.resetCounters()
+
+        let restartedEngine = makeEngine(
+            repository: repository,
+            folder: store,
+            stateDirectory: stateDirectory
+        )
+        let second = await restartedEngine.synchronize(scope: scope)
+
+        #expect(second.status == .pending)
+        #expect(second.storedAssetCount == 1)
+        #expect(second.pendingAssetCount == 255)
+        #expect(await store.blobListings == 1)
+        #expect(await repository.assetURL(kind: .thumbnail, for: lastReference.wallpaperID) != nil)
+    }
+
+    @Test func deviceDirectoryLimitFailsClosedAndPreservesLocalFavorites() async throws {
+        let root = try CloudSyncFixture.makeDirectory("capacity-devices")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let repository = try makeRepository(
+            at: try CloudSyncFixture.makeDirectory("capacity-devices-repository")
+        )
+        let localID = CloudSyncFixture.image("capacity-local")
+        _ = try await repository.setFavorite(localID, isFavorite: true)
+        let store = await activeFolder(at: shared)
+        let devices = (0..<129).map { index in
+            CloudSyncFolderEntry(
+                name: "device-\(index)",
+                kind: .directory,
+                byteCount: nil
+            )
+        }
+        await store.setSyntheticListing(
+            devices,
+            at: CloudSyncFolderLayoutForTests.operationsDirectory
+        )
+        let engine = makeEngine(
+            repository: repository,
+            folder: store,
+            stateDirectory: root.appendingPathComponent("state")
+        )
+
+        let result = await engine.synchronize(scope: scope)
+
+        #expect(result.status == .failed)
+        #expect(result.issue == .tooManyDevices)
+        #expect(await repository.snapshot().favoriteWallpaperIDs == Set([localID]))
+        #expect(await engine.lastFailureDetail?.contains("device-directory-limit=128") == true)
+    }
+
+    @Test func perDeviceOperationFileLimitFailsBeforeImport() async throws {
+        let root = try CloudSyncFixture.makeDirectory("capacity-per-device")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let repository = try makeRepository(
+            at: try CloudSyncFixture.makeDirectory("capacity-per-device-repository")
+        )
+        let localID = CloudSyncFixture.image("capacity-local")
+        let remoteID = CloudSyncFixture.image("capacity-remote")
+        _ = try await repository.setFavorite(localID, isFavorite: true)
+        let remoteDevice = try #require(SyncDeviceID("remote-per-device"))
+        let remoteOperation = try SyncOperationFactory.favorite(
+            wallpaperID: remoteID,
+            isFavorite: true,
+            deviceID: remoteDevice,
+            sequence: 1,
+            knownContext: SyncVersionVector()
+        )
+        let remoteFile = SyncOperationFile(operation: remoteOperation)
+        let remoteData = try remoteFile.encoded()
+        try write(
+            remoteData,
+            at: shared,
+            relativePath: "operations/\(remoteDevice.rawValue)/\(remoteFile.fileName)"
+        )
+        let store = await activeFolder(at: shared)
+        await store.setSyntheticListing(
+            [
+                CloudSyncFolderEntry(
+                    name: remoteDevice.rawValue,
+                    kind: .directory,
+                    byteCount: nil
+                )
+            ],
+            at: CloudSyncFolderLayoutForTests.operationsDirectory
+        )
+        await store.setSyntheticListing(
+            [
+                CloudSyncFolderEntry(
+                    name: remoteFile.fileName,
+                    kind: .file,
+                    byteCount: remoteData.count
+                )
+            ] + syntheticFiles(20_000, prefix: "per-device-fill"),
+            at: "operations/\(remoteDevice.rawValue)"
+        )
+        let engine = makeEngine(
+            repository: repository,
+            folder: store,
+            stateDirectory: root.appendingPathComponent("state")
+        )
+
+        let result = await engine.synchronize(scope: scope)
+
+        #expect(result.status == .failed)
+        #expect(result.issue == .tooManyOperationFiles)
+        #expect(await repository.snapshot().favoriteWallpaperIDs == Set([localID]))
+        #expect(await repository.snapshot().favoriteWallpaperIDs.contains(remoteID) == false)
+        #expect(await engine.lastFailureDetail?.contains("per-device-operation-file-limit=20000") == true)
+    }
+
+    @Test func totalOperationFileLimitFailsClosed() async throws {
+        let root = try CloudSyncFixture.makeDirectory("capacity-total")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let repository = try makeRepository(
+            at: try CloudSyncFixture.makeDirectory("capacity-total-repository")
+        )
+        let localID = CloudSyncFixture.image("capacity-total-local")
+        _ = try await repository.setFavorite(localID, isFavorite: true)
+        let store = await activeFolder(at: shared)
+        let deviceEntries = (0..<3).map { index in
+            CloudSyncFolderEntry(
+                name: "total-\(index)",
+                kind: .directory,
+                byteCount: nil
+            )
+        }
+        await store.setSyntheticListing(
+            deviceEntries,
+            at: CloudSyncFolderLayoutForTests.operationsDirectory
+        )
+        for index in 0..<3 {
+            await store.setSyntheticListing(
+                syntheticFiles(20_000, prefix: "total-\(index)-fill"),
+                at: "operations/total-\(index)"
+            )
+        }
+        let engine = makeEngine(
+            repository: repository,
+            folder: store,
+            stateDirectory: root.appendingPathComponent("state")
+        )
+
+        let result = await engine.synchronize(scope: scope)
+
+        #expect(result.status == .failed)
+        #expect(result.issue == .tooManyOperationFiles)
+        #expect(await repository.snapshot().favoriteWallpaperIDs == Set([localID]))
+        #expect(await engine.lastFailureDetail?.contains("total-operation-file-limit=50000") == true)
+    }
+
+    @Test func versionVectorAndAssetReferenceProtocolLimitsFailClosed() async throws {
+        let root = try CloudSyncFixture.makeDirectory("capacity-protocol")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let repository = try makeRepository(
+            at: try CloudSyncFixture.makeDirectory("capacity-protocol-repository")
+        )
+        let store = await activeFolder(at: shared)
+        let device = try #require(SyncDeviceID("protocol-limit-device"))
+        let operation = try SyncOperationFactory.favorite(
+            wallpaperID: CloudSyncFixture.image("protocol-limit"),
+            isFavorite: true,
+            deviceID: device,
+            sequence: 1,
+            knownContext: SyncVersionVector()
+        )
+        let file = SyncOperationFile(operation: operation)
+        var envelope = try #require(
+            JSONSerialization.jsonObject(with: file.encoded()) as? [String: Any]
+        )
+        var encodedOperation = try #require(envelope["operation"] as? [String: Any])
+        var context = try #require(encodedOperation["context"] as? [String: Any])
+        context["counters"] = (0..<129).map { index in
+            ["device": "vector-\(index)", "counter": 1] as [String: Any]
+        }
+        encodedOperation["context"] = context
+        envelope["operation"] = encodedOperation
+        let tooManyVectorDevices = try JSONSerialization.data(
+            withJSONObject: envelope,
+            options: [.sortedKeys]
+        )
+        try write(
+            tooManyVectorDevices,
+            at: shared,
+            relativePath: "operations/\(device.rawValue)/\(file.fileName)"
+        )
+        let vectorEngine = makeEngine(
+            repository: repository,
+            folder: store,
+            stateDirectory: root.appendingPathComponent("vector-state")
+        )
+        let vectorResult = await vectorEngine.synchronize(scope: scope)
+        #expect(vectorResult.status == .failed)
+        #expect(vectorResult.issue == .tooManyDevices)
+        #expect(await repository.snapshot().favoriteWallpaperIDs.isEmpty)
+        try FileManager.default.removeItem(
+            at: shared.appendingPathComponent(
+                "operations/\(device.rawValue)/\(file.fileName)"
+            )
+        )
+
+
+        let assetDevice = try #require(SyncDeviceID("asset-limit-device"))
+        let assetBytes = CloudSyncFixture.pngData
+        let reference = SyncAssetReference(
+            wallpaperID: CloudSyncFixture.image("asset-limit"),
+            kind: .thumbnail,
+            contentSHA256: SyncContentDigest.hashing(assetBytes),
+            byteCount: assetBytes.count
+        )
+        let assetOperation = try SyncOperationFactory.assets(
+            [reference],
+            deviceID: assetDevice,
+            sequence: 1,
+            knownContext: SyncVersionVector()
+        )
+        let assetFile = SyncOperationFile(operation: assetOperation)
+        var assetEnvelope = try #require(
+            JSONSerialization.jsonObject(with: assetFile.encoded()) as? [String: Any]
+        )
+        var encodedAssetOperation = try #require(assetEnvelope["operation"] as? [String: Any])
+        var payload = try #require(encodedAssetOperation["payload"] as? [String: Any])
+        let oneReference = try #require(payload["assets"] as? [[String: Any]])
+        payload["assets"] = Array(repeating: oneReference[0], count: 33)
+        encodedAssetOperation["payload"] = payload
+        assetEnvelope["operation"] = encodedAssetOperation
+        let tooManyReferences = try JSONSerialization.data(
+            withJSONObject: assetEnvelope,
+            options: [.sortedKeys]
+        )
+        try write(
+            tooManyReferences,
+            at: shared,
+            relativePath: "operations/\(assetDevice.rawValue)/\(assetFile.fileName)"
+        )
+        let assetEngine = makeEngine(
+            repository: repository,
+            folder: store,
+            stateDirectory: root.appendingPathComponent("asset-state")
+        )
+        let assetResult = await assetEngine.synchronize(scope: scope)
+        #expect(assetResult.status == .failed)
+        #expect(assetResult.issue == .invalidOperationFiles)
+        #expect(await repository.snapshot().favoriteWallpaperIDs.isEmpty)
+        #expect(
+            await assetEngine.lastFailureDetail?
+                .contains("maxAssetReferencesPerOperation=32") == true
+        )
+    }
+
+    @Test func concurrentVersionLimitFailsBeforeApplyingAnyRemoteFavorites() async throws {
+        let root = try CloudSyncFixture.makeDirectory("capacity-concurrent")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let repository = try makeRepository(
+            at: try CloudSyncFixture.makeDirectory("capacity-concurrent-repository")
+        )
+        let wallpaperID = CloudSyncFixture.image("concurrent-capacity")
+        for index in 0..<65 {
+            let device = try #require(SyncDeviceID("concurrent-\(index)"))
+            let operation = try SyncOperationFactory.favorite(
+                wallpaperID: wallpaperID,
+                isFavorite: true,
+                deviceID: device,
+                sequence: 1,
+                knownContext: SyncVersionVector()
+            )
+            let file = SyncOperationFile(operation: operation)
+            try write(
+                file.encoded(),
+                at: shared,
+                relativePath: "operations/\(device.rawValue)/\(file.fileName)"
+            )
+        }
+        let store = await activeFolder(at: shared)
+        let engine = makeEngine(
+            repository: repository,
+            folder: store,
+            stateDirectory: root.appendingPathComponent("state")
+        )
+
+        let result = await engine.synchronize(scope: scope)
+
+        #expect(result.status == .failed)
+        #expect(result.issue == .planningFailure)
+        #expect(await repository.snapshot().favoriteWallpaperIDs.isEmpty)
+        #expect(
+            await engine.lastFailureDetail?
+                .contains("maxConcurrentVersionsPerKey=64") == true
+        )
+    }
+    @Test func oldSyncCheckpointWithoutMaterializationCursorStillLoads() async throws {
+        let root = try CloudSyncFixture.makeDirectory("legacy-sync-checkpoint")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let stateDirectory = root.appendingPathComponent("state", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: stateDirectory,
+            withIntermediateDirectories: true
+        )
+        let legacyState = Data(
+            """
+            {
+              "schemaVersion": 1,
+              "enabled": true,
+              "syncOriginals": true,
+              "syncMarket": false,
+              "folderName": "LegacyShared",
+              "assetDigestCache": {},
+              "publishedRecordDigests": {},
+              "publishedAssetDigests": {},
+              "rejectedAssetKeys": []
+            }
+            """.utf8
+        )
+        try legacyState.write(
+            to: stateDirectory.appendingPathComponent("daybreak-sync-state.json"),
+            options: .atomic
+        )
+        let repository = try makeRepository(
+            at: try CloudSyncFixture.makeDirectory("legacy-sync-checkpoint-repository")
+        )
+        let store = await activeFolder(
+            at: root.appendingPathComponent("shared", isDirectory: true)
+        )
+        let engine = makeEngine(
+            repository: repository,
+            folder: store,
+            stateDirectory: stateDirectory
+        )
+
+        let restored = await engine.localState()
+
+        #expect(restored.enabled)
+        #expect(restored.syncOriginals)
+        #expect(restored.syncMarket == false)
+        #expect(restored.folderName == "LegacyShared")
+    }
+
 }
 
 // MARK: - Controller tests

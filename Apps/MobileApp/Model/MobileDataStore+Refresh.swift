@@ -96,10 +96,17 @@ extension MobileDataStore {
         }
 
         let persisted = await repository.snapshot()
-        let backfill = try await backfillThumbnails(
-            entries: archive.entries,
-            snapshot: persisted
-        )
+        let backfill: (stored: Int, warning: MobileRefreshWarning?)
+        do {
+            backfill = try await backfillThumbnails(
+                entries: archive.entries,
+                snapshot: persisted
+            )
+        } catch {
+            await evictCacheAutomatically()
+            throw error
+        }
+        await evictCacheAutomatically()
         if let backfillWarning = backfill.warning {
             warnings.append(backfillWarning)
         }
@@ -169,6 +176,20 @@ extension MobileDataStore {
         for occurrence: WallpaperOccurrence,
         allowNetwork: Bool
     ) async throws -> URL {
+        try await ensureImage(
+            kind: kind,
+            for: occurrence,
+            allowNetwork: allowNetwork,
+            evictAfterWrite: true
+        )
+    }
+
+    private func ensureImage(
+        kind: AssetKind,
+        for occurrence: WallpaperOccurrence,
+        allowNetwork: Bool,
+        evictAfterWrite: Bool
+    ) async throws -> URL {
         if let cached = try await cachedImageURL(
             kind: kind,
             for: occurrence.wallpaperID
@@ -203,7 +224,8 @@ extension MobileDataStore {
             do {
                 let url = try await self.performEnsureImage(
                     kind: kind,
-                    for: occurrence
+                    for: occurrence,
+                    evictAfterWrite: evictAfterWrite
                 )
                 await self.finishImageRequest(key: key, token: token)
                 return url
@@ -229,7 +251,8 @@ extension MobileDataStore {
     /// request and a newly created request for the same key.
     private func performEnsureImage(
         kind: AssetKind,
-        for occurrence: WallpaperOccurrence
+        for occurrence: WallpaperOccurrence,
+        evictAfterWrite: Bool
     ) async throws -> URL {
         if let cached = try await cachedImageURL(
             kind: kind,
@@ -283,28 +306,42 @@ extension MobileDataStore {
         }
         try Task.checkCancellation()
 
+        let useToken = try await repository.beginAssetUse(for: occurrence.wallpaperID)
         do {
-            _ = try await repository.storeAsset(
-                image.data,
-                kind: kind,
-                for: occurrence.wallpaperID,
-                fileExtension: Self.fileExtension(for: image.mimeType)
-            )
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw MobileStoreError.persistenceFailed(MobileErrorText.describe(error))
-        }
+            do {
+                _ = try await repository.storeAsset(
+                    image.data,
+                    kind: kind,
+                    for: occurrence.wallpaperID,
+                    fileExtension: Self.fileExtension(for: image.mimeType)
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw MobileStoreError.persistenceFailed(MobileErrorText.describe(error))
+            }
 
-        guard let url = try await cachedImageURL(
-            kind: kind,
-            for: occurrence.wallpaperID
-        ) else {
-            throw MobileStoreError.imageUnavailable(
-                MobileLocalizedString.resolve("图片已保存，但无法读取缓存文件", locale: MobileCopyLocale.current)
-            )
+            if evictAfterWrite {
+                await evictCacheAutomatically()
+            }
+
+            guard let url = try await cachedImageURL(
+                kind: kind,
+                for: occurrence.wallpaperID
+            ) else {
+                throw MobileStoreError.imageUnavailable(
+                    MobileLocalizedString.resolve(
+                        "图片已保存，但无法读取缓存文件",
+                        locale: MobileCopyLocale.current
+                    )
+                )
+            }
+            await repository.endAssetUse(useToken)
+            return url
+        } catch {
+            await repository.endAssetUse(useToken)
+            throw error
         }
-        return url
     }
 
     /// Image-level original retrieval used by Preview and App Intents. The
@@ -328,6 +365,34 @@ extension MobileDataStore {
             for: occurrence,
             allowNetwork: true
         )
+    }
+    /// Holds a repository lease through a short file-copy/decode operation.
+    /// Raw URLs returned by `ensureImage` do not carry an external lifetime.
+    func withImageFile<T: Sendable>(
+        kind: AssetKind,
+        for occurrence: WallpaperOccurrence,
+        allowNetwork: Bool,
+        operation: @Sendable (URL) async throws -> T
+    ) async throws -> T {
+        let repository = try await repositoryOrThrow()
+        let useToken = try await repository.beginAssetUse(
+            for: occurrence.wallpaperID
+        )
+        do {
+            let sourceURL = try await ensureImage(
+                kind: kind,
+                for: occurrence,
+                allowNetwork: allowNetwork
+            )
+            let result = try await operation(sourceURL)
+            await repository.endAssetUse(useToken)
+            await evictCacheAutomatically()
+            return result
+        } catch {
+            await repository.endAssetUse(useToken)
+            await evictCacheAutomatically()
+            throw error
+        }
     }
 
     // MARK: Thumbnail backfill
@@ -354,7 +419,8 @@ extension MobileDataStore {
                 _ = try await ensureImage(
                     kind: .thumbnail,
                     for: entry.occurrence,
-                    allowNetwork: true
+                    allowNetwork: true,
+                    evictAfterWrite: false
                 )
                 available.insert(wallpaperID)
                 stored += 1

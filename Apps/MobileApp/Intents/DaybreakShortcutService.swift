@@ -11,6 +11,75 @@ struct DaybreakPreparedWallpaper: Sendable {
     let output: DaybreakWallpaperOutput
     let export: DaybreakShortcutExport
 }
+/// Moves app-owned temporary exports out of source/cache orphan-cleanup paths
+/// immediately before they become IntentFiles. Shortcuts then owns removal.
+enum DaybreakIntentFileDelivery {
+    static func moveOwnedExportForHandoff(
+        _ export: DaybreakShortcutExport,
+        temporaryDirectory: URL = FileManager.default.temporaryDirectory,
+        fileManager: FileManager = .default
+    ) throws -> DaybreakShortcutExport {
+        guard export.removeOnCompletion else { return export }
+
+        let directory = temporaryDirectory
+            .appendingPathComponent("DaybreakIntent", isDirectory: true)
+            .appendingPathComponent("Delivered", isDirectory: true)
+        do {
+            try fileManager.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true
+            )
+        } catch {
+            throw DaybreakShortcutError.imageUnavailable(MobileErrorText.describe(error))
+        }
+
+        var destination = directory.appendingPathComponent(UUID().uuidString)
+        let fileExtension = export.fileURL.pathExtension
+        if !fileExtension.isEmpty {
+            destination.appendPathExtension(fileExtension)
+        }
+        do {
+            try fileManager.moveItem(at: export.fileURL, to: destination)
+        } catch {
+            throw DaybreakShortcutError.imageUnavailable(MobileErrorText.describe(error))
+        }
+
+        return DaybreakShortcutExport(
+            fileURL: destination,
+            filename: export.filename,
+            contentType: export.contentType,
+            removeOnCompletion: true
+        )
+    }
+}
+
+protocol DaybreakShortcutCropExporting: Sendable {
+    func export(
+        originalURL: URL,
+        preset: WallpaperCropPreset,
+        format: WallpaperExportFormat,
+        maximumLongEdge: Int,
+        fileNameHint: String?
+    ) async throws -> WallpaperExportResult
+}
+
+struct LiveDaybreakShortcutCropExporter: DaybreakShortcutCropExporting {
+    func export(
+        originalURL: URL,
+        preset: WallpaperCropPreset,
+        format: WallpaperExportFormat,
+        maximumLongEdge: Int,
+        fileNameHint: String?
+    ) async throws -> WallpaperExportResult {
+        try await WallpaperCropExporter.shared.export(
+            originalURL: originalURL,
+            preset: preset,
+            format: format,
+            maximumLongEdge: maximumLongEdge,
+            fileNameHint: fileNameHint
+        )
+    }
+}
 
 /// Coordinates one Shortcuts image request through the shared mobile store and
 /// the crop exporter.
@@ -23,6 +92,15 @@ struct DaybreakShortcutService: Sendable {
     static let live = DaybreakShortcutService(dataSource: LiveDaybreakShortcutDataSource())
 
     let dataSource: any DaybreakShortcutDataSource
+    let cropExporter: any DaybreakShortcutCropExporting
+
+    init(
+        dataSource: any DaybreakShortcutDataSource,
+        cropExporter: any DaybreakShortcutCropExporting = LiveDaybreakShortcutCropExporter()
+    ) {
+        self.dataSource = dataSource
+        self.cropExporter = cropExporter
+    }
 
     /// The store is cache-first; a download may be needed for a cached day
     /// whose original was evicted. Both budgets stay short because the system
@@ -49,6 +127,17 @@ struct DaybreakShortcutService: Sendable {
             throw DaybreakShortcutError.storeUnavailable(error.localizedDescription)
         }
 
+        var keepSourceFile = false
+        var temporaryCropURL: URL?
+        var keepCropFile = false
+        defer {
+            if image.ownsTemporaryFile && !keepSourceFile {
+                try? FileManager.default.removeItem(at: image.fileURL)
+            }
+            if let temporaryCropURL, !keepCropFile {
+                try? FileManager.default.removeItem(at: temporaryCropURL)
+            }
+        }
         try Task.checkCancellation()
         try validateRequestedDate(target: target, image: image, now: now)
 
@@ -60,11 +149,15 @@ struct DaybreakShortcutService: Sendable {
         }
 
         try validateReadableImage(image.fileURL)
+        try Task.checkCancellation()
 
         if output.isOriginal {
             // The store's file is a temporary, intent-owned copy. It is safe
             // to remove after the shortcut finishes and it is not the
             // repository's only cached copy.
+            // This app-owned source copy becomes the delivered IntentFile.
+            // Keep it until Shortcuts completes the action.
+            keepSourceFile = image.ownsTemporaryFile
             return DaybreakPreparedWallpaper(
                 image: image,
                 output: output,
@@ -72,7 +165,7 @@ struct DaybreakShortcutService: Sendable {
                     fileURL: image.fileURL,
                     filename: originalFilename(for: image),
                     contentType: contentType(for: image),
-                    removeOnCompletion: true
+                    removeOnCompletion: image.ownsTemporaryFile
                 )
             )
         }
@@ -84,7 +177,7 @@ struct DaybreakShortcutService: Sendable {
         let result: WallpaperExportResult
         do {
             result = try await withBudget(Self.cropBudget) {
-                try await WallpaperCropExporter.shared.export(
+                try await cropExporter.export(
                     originalURL: image.fileURL,
                     preset: preset,
                     format: .automatic,
@@ -100,8 +193,12 @@ struct DaybreakShortcutService: Sendable {
             throw DaybreakShortcutError.cropUnavailable(error.localizedDescription)
         }
 
+        temporaryCropURL = result.isTemporary ? result.fileURL : nil
+        try Task.checkCancellation()
         try validateReadableImage(result.fileURL)
+        try Task.checkCancellation()
 
+        keepCropFile = result.isTemporary
         return DaybreakPreparedWallpaper(
             image: image,
             output: output,
