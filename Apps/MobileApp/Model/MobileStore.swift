@@ -403,6 +403,9 @@ public final class MobileStore {
     ) async -> Data? {
         (try? await dataStore.cachedImageData(kind: variant, for: wallpaperID)) ?? nil
     }
+    func acquireAssetUse(for wallpaperID: WallpaperID) async throws -> MobileAssetUseLease {
+        try await dataStore.acquireAssetUse(for: wallpaperID)
+    }
 
     /// Original if cached, otherwise a cached thumbnail. Never downloads.
     public func displayImageFileURL(for wallpaperID: WallpaperID) async -> URL? {
@@ -859,6 +862,7 @@ public final class MobileStore {
     }
 
     private func reloadAfterSyncImport() async {
+        await dataStore.evictCacheAutomatically()
         if let refreshed = try? await dataStore.cachedTodaySnapshot(
             market: effectiveMarket
         ) {

@@ -45,6 +45,7 @@ public struct WallpaperPreviewView: View {
     @State private var dragStart: WallpaperCropFocus?
     @State private var zoomStart: Double?
     @State private var exportTask: Task<Void, Never>?
+    @State private var imageLoadTask: Task<Void, Never>?
 
     private static let maximumExportLongEdge = 3_840
 
@@ -67,10 +68,23 @@ public struct WallpaperPreviewView: View {
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .task(id: request.displayImageURL) {
-            await loadImage()
+            imageLoadTask?.cancel()
+            let task = Task { await loadImage() }
+            imageLoadTask = task
+            await task.value
         }
         .onDisappear {
-            exportTask?.cancel()
+            let imageTask = imageLoadTask
+            let currentExportTask = exportTask
+            imageTask?.cancel()
+            currentExportTask?.cancel()
+            if let assetUseLease = request.assetUseLease {
+                Task {
+                    await imageTask?.value
+                    await currentExportTask?.value
+                    await assetUseLease.release()
+                }
+            }
         }
         .alert(item: $alert) { value in
             switch value {

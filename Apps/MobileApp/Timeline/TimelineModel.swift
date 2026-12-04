@@ -20,6 +20,7 @@ struct TimelinePreviewContent: Sendable {
     let title: String?
     let copyright: String?
     let sourcePageURL: URL?
+    let assetUseLease: MobileAssetUseLease?
 }
 
 /// Observable state for one scene's timeline.
@@ -763,6 +764,21 @@ final class TimelineModel {
         defer { isPreparingPreview = false }
         assetError = nil
 
+        let assetUseLease: MobileAssetUseLease?
+        if let mobileStore = store as? MobileStore {
+            do {
+                assetUseLease = try await mobileStore.acquireAssetUse(for: wallpaperID)
+            } catch {
+                assetError = TimelineFailure(
+                    kind: .assetUnavailable,
+                    detail: String(describing: error)
+                )
+                return nil
+            }
+        } else {
+            assetUseLease = nil
+        }
+
         var originalURL = await store.timelineAssetURL(kind: .original, wallpaperID: wallpaperID)
         if originalURL == nil {
             originalURL = await ensureOriginal(occurrence: occurrence, announce: false)
@@ -773,12 +789,21 @@ final class TimelineModel {
         } else {
             displayURL = await store.timelineAssetURL(kind: .thumbnail, wallpaperID: wallpaperID)
         }
+        guard !Task.isCancelled else {
+            await assetUseLease?.release()
+            return nil
+        }
         guard let displayURL else {
+            await assetUseLease?.release()
             assetError = TimelineFailure(kind: .assetUnavailable, detail: "no local image")
             return nil
         }
         if originalURL != nil {
             await reload(pinnedMarket: nil, initial: false)
+        }
+        guard !Task.isCancelled else {
+            await assetUseLease?.release()
+            return nil
         }
         return TimelinePreviewContent(
             displayImageURL: displayURL,
@@ -788,7 +813,8 @@ final class TimelineModel {
             date: day.date,
             title: day.title,
             copyright: day.copyright,
-            sourcePageURL: day.metadata?.sourceURL ?? day.wallpaper?.sourceURL
+            sourcePageURL: day.metadata?.sourceURL ?? day.wallpaper?.sourceURL,
+            assetUseLease: assetUseLease
         )
     }
 

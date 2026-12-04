@@ -176,4 +176,32 @@ extension MobileDataStore {
             )
         }
     }
+    /// Applies the configured limits after local writes. Concurrent requests
+    /// share one eviction task; failures never turn a successful write into an
+    /// application error. The repository removes only local cache assets and
+    /// keeps its favorite, pin, applied-image and write-reservation protections.
+    func evictCacheAutomatically() async {
+        automaticCacheEvictionRequested = true
+        if let task = automaticCacheEvictionTask {
+            await task.value
+            return
+        }
+
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.drainAutomaticCacheEvictions()
+        }
+        automaticCacheEvictionTask = task
+        await task.value
+    }
+
+    private func drainAutomaticCacheEvictions() async {
+        while automaticCacheEvictionRequested {
+            automaticCacheEvictionRequested = false
+            let limits = settingsStore.load().cacheLimits
+            guard let repository = try? await repositoryOrThrow() else { continue }
+            _ = try? await repository.evictLeastRecentlyUsed(limits: limits)
+        }
+        automaticCacheEvictionTask = nil
+    }
 }

@@ -271,6 +271,59 @@ struct ShortcutIntentServiceTests {
         }
     }
 
+    private actor SequentialSource: DaybreakShortcutDataSource {
+        private let images: [DaybreakShortcutImage]
+        private var nextIndex = 0
+
+        init(images: [DaybreakShortcutImage]) {
+            self.images = images
+        }
+
+        func prepareImage(_ target: DaybreakShortcutTarget) async throws -> DaybreakShortcutImage {
+            guard images.indices.contains(nextIndex) else {
+                throw StubFailure.unknown
+            }
+            let image = images[nextIndex]
+            nextIndex += 1
+            return image
+        }
+    }
+
+    private actor StartLatch {
+        private var isStarted = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func signal() {
+            isStarted = true
+            let currentWaiters = waiters
+            waiters.removeAll()
+            for waiter in currentWaiters {
+                waiter.resume()
+            }
+        }
+
+        func wait() async {
+            guard !isStarted else { return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+    }
+
+    private struct WaitingCropExporter: DaybreakShortcutCropExporting {
+        let started: StartLatch
+
+        func export(
+            originalURL _: URL,
+            preset _: WallpaperCropPreset,
+            format _: WallpaperExportFormat,
+            maximumLongEdge _: Int,
+            fileNameHint _: String?
+        ) async throws -> WallpaperExportResult {
+            await started.signal()
+            try await Task.sleep(for: .seconds(60))
+            throw StubFailure.unknown
+        }
+    }
+
     private func marketNoon(_ iso8601: String) -> Date {
         let parts = iso8601.split(separator: "-").compactMap { Int($0) }
         var calendar = Calendar(identifier: .gregorian)
@@ -280,7 +333,9 @@ struct ShortcutIntentServiceTests {
         )!
     }
 
-    private func makeImage() throws -> (DaybreakShortcutImage, URL) {
+    private func makeImage(
+        ownsTemporaryFile: Bool = false
+    ) throws -> (DaybreakShortcutImage, URL) {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("DaybreakIntentTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -298,12 +353,15 @@ struct ShortcutIntentServiceTests {
             market: .zhCN,
             title: "测试图片",
             sourceURL: URL(string: "https://www.bing.com/"),
-            isOriginal: true
+            isOriginal: true,
+            ownsTemporaryFile: ownsTemporaryFile
         )
         return (image, directory)
     }
 
-    private func makeCropSource() throws -> (DaybreakShortcutImage, URL) {
+    private func makeCropSource(
+        ownsTemporaryFile: Bool = true
+    ) throws -> (DaybreakShortcutImage, URL) {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("DaybreakIntentCropTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -345,7 +403,8 @@ struct ShortcutIntentServiceTests {
             market: .zhCN,
             title: "裁切测试",
             sourceURL: URL(string: "https://www.bing.com/"),
-            isOriginal: true
+            isOriginal: true,
+            ownsTemporaryFile: ownsTemporaryFile
         )
         return (image, directory)
     }
@@ -363,6 +422,7 @@ struct ShortcutIntentServiceTests {
         #expect(prepared.export.fileURL != image.fileURL)
         #expect(prepared.export.filename.contains("pad-landscape"))
         #expect(prepared.export.removeOnCompletion)
+        #expect(!FileManager.default.fileExists(atPath: image.fileURL.path))
 
         let source = try #require(
             CGImageSourceCreateWithURL(prepared.export.fileURL as CFURL, nil)
@@ -374,6 +434,33 @@ struct ShortcutIntentServiceTests {
         let height = try #require((properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue)
         #expect(height > 0)
         #expect(abs(Double(width) / Double(height) - 4.0 / 3.0) < 0.01)
+    }
+
+    @Test("Cancellation while cropping releases the owned source copy")
+    func cancellationDuringCropReleasesSource() async throws {
+        let (image, directory) = try makeCropSource()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let started = StartLatch()
+        let service = DaybreakShortcutService(
+            dataSource: StubSource(image: image),
+            cropExporter: WaitingCropExporter(started: started)
+        )
+        let task = Task {
+            try await service.prepare(target: .randomCached, output: .padLandscape)
+        }
+
+        await started.wait()
+        task.cancel()
+        do {
+            _ = try await task.value
+            Issue.record("Expected cancellation")
+        } catch is CancellationError {
+            // Expected.
+        } catch {
+            Issue.record("Expected cancellation, got \(error)")
+        }
+
+        #expect(!FileManager.default.fileExists(atPath: image.fileURL.path))
     }
 
     @Test("Crop exports describe the chosen ratio and never claim a system write")
@@ -398,9 +485,77 @@ struct ShortcutIntentServiceTests {
         case encode
     }
 
+    @Test("Temporary IntentFile delivery leaves the source-copy cleanup directory")
+    func temporaryIntentFileMovesToDeliveredDirectory() throws {
+        let fileManager = FileManager.default
+        let container = fileManager.temporaryDirectory
+            .appendingPathComponent("DaybreakIntentDelivery-\(UUID().uuidString)", isDirectory: true)
+        let sourceDirectory = container
+            .appendingPathComponent("DaybreakIntent", isDirectory: true)
+            .appendingPathComponent("SourceCopies", isDirectory: true)
+        try fileManager.createDirectory(
+            at: sourceDirectory,
+            withIntermediateDirectories: true
+        )
+        defer { try? fileManager.removeItem(at: container) }
+
+        let sourceURL = sourceDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension("png")
+        let bytes = Data("synthetic intent image".utf8)
+        try bytes.write(to: sourceURL)
+        let export = DaybreakShortcutExport(
+            fileURL: sourceURL,
+            filename: "Daybreak-2026-11-25.png",
+            contentType: .png,
+            removeOnCompletion: true
+        )
+
+        let delivered = try DaybreakIntentFileDelivery.moveOwnedExportForHandoff(
+            export,
+            temporaryDirectory: container,
+            fileManager: fileManager
+        )
+        let expectedDirectory = container
+            .appendingPathComponent("DaybreakIntent", isDirectory: true)
+            .appendingPathComponent("Delivered", isDirectory: true)
+
+        #expect(delivered.removeOnCompletion)
+        #expect(delivered.fileURL.deletingLastPathComponent() == expectedDirectory)
+        #expect(!fileManager.fileExists(atPath: sourceURL.path))
+        #expect(try Data(contentsOf: delivered.fileURL) == bytes)
+    }
+
+    @Test("Non-owned exports remain with their existing owner")
+    func nonOwnedIntentExportIsNotMoved() throws {
+        let fileManager = FileManager.default
+        let container = fileManager.temporaryDirectory
+            .appendingPathComponent("DaybreakIntentExternal-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: container, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: container) }
+
+        let sourceURL = container.appendingPathComponent("existing.png")
+        try Data("external file".utf8).write(to: sourceURL)
+        let export = DaybreakShortcutExport(
+            fileURL: sourceURL,
+            filename: "existing.png",
+            contentType: .png,
+            removeOnCompletion: false
+        )
+
+        let handedOff = try DaybreakIntentFileDelivery.moveOwnedExportForHandoff(
+            export,
+            temporaryDirectory: container,
+            fileManager: fileManager
+        )
+
+        #expect(handedOff == export)
+        #expect(fileManager.fileExists(atPath: sourceURL.path))
+    }
+
     @Test("Original export points at the store copy and may be removed after the shortcut")
     func originalExport() async throws {
-        let (image, directory) = try makeImage()
+        let (image, directory) = try makeImage(ownsTemporaryFile: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let service = DaybreakShortcutService(dataSource: StubSource(image: image))
 
@@ -412,13 +567,48 @@ struct ShortcutIntentServiceTests {
 
         #expect(prepared.export.fileURL == image.fileURL)
         #expect(prepared.export.removeOnCompletion)
+        #expect(FileManager.default.fileExists(atPath: image.fileURL.path))
         #expect(!service.dialog(for: prepared).isEmpty)
         #expect(!service.dialog(for: prepared).contains("已直接设置"))
     }
 
+    @Test("Concurrent original requests keep their owned files independent")
+    func concurrentOriginalRequests() async throws {
+        let (first, firstDirectory) = try makeImage(ownsTemporaryFile: true)
+        let (second, secondDirectory) = try makeImage(ownsTemporaryFile: true)
+        defer {
+            try? FileManager.default.removeItem(at: firstDirectory)
+            try? FileManager.default.removeItem(at: secondDirectory)
+        }
+        let service = DaybreakShortcutService(
+            dataSource: SequentialSource(images: [first, second])
+        )
+
+        let outputURLs = try await withThrowingTaskGroup(of: URL.self) { group in
+            for _ in 0..<2 {
+                group.addTask {
+                    try await service.prepare(
+                        target: .randomCached,
+                        output: .original
+                    ).export.fileURL
+                }
+            }
+            var urls: [URL] = []
+            for try await url in group {
+                urls.append(url)
+            }
+            return urls
+        }
+
+        #expect(Set(outputURLs).count == 2)
+        #expect(Set(outputURLs) == Set([first.fileURL, second.fileURL]))
+        #expect(outputURLs.allSatisfy {
+            FileManager.default.fileExists(atPath: $0.path)
+        })
+    }
     @Test("A thumbnail or preview fallback is never passed off as the original")
     func nonOriginalIsRejected() async throws {
-        let (image, directory) = try makeImage()
+        let (image, directory) = try makeImage(ownsTemporaryFile: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let degraded = DaybreakShortcutImage(
             wallpaperID: image.wallpaperID,
@@ -429,7 +619,8 @@ struct ShortcutIntentServiceTests {
             market: image.market,
             title: image.title,
             sourceURL: image.sourceURL,
-            isOriginal: false
+            isOriginal: false,
+            ownsTemporaryFile: image.ownsTemporaryFile
         )
         let service = DaybreakShortcutService(dataSource: StubSource(image: degraded))
 
@@ -446,11 +637,13 @@ struct ShortcutIntentServiceTests {
                 return
             }
         }
+
+        #expect(!FileManager.default.fileExists(atPath: image.fileURL.path))
     }
 
     @Test("Today never falls back to an older cached date")
     func staleTodayIsRejected() async throws {
-        let (image, directory) = try makeImage()
+        let (image, directory) = try makeImage(ownsTemporaryFile: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let stale = DaybreakShortcutImage(
             wallpaperID: image.wallpaperID,
@@ -461,7 +654,8 @@ struct ShortcutIntentServiceTests {
             market: .zhCN,
             title: image.title,
             sourceURL: image.sourceURL,
-            isOriginal: true
+            isOriginal: true,
+            ownsTemporaryFile: image.ownsTemporaryFile
         )
         let service = DaybreakShortcutService(dataSource: StubSource(image: stale))
 
@@ -480,11 +674,13 @@ struct ShortcutIntentServiceTests {
             #expect(market == .zhCN)
             #expect(date == LocalDate(iso8601: "2026-11-25"))
         }
+
+        #expect(!FileManager.default.fileExists(atPath: image.fileURL.path))
     }
 
     @Test("An empty file is rejected instead of being handed to Shortcuts")
     func emptyFileIsRejected() async throws {
-        let (image, directory) = try makeImage()
+        let (image, directory) = try makeImage(ownsTemporaryFile: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         try Data().write(to: image.fileURL)
         let service = DaybreakShortcutService(dataSource: StubSource(image: image))
@@ -496,6 +692,7 @@ struct ShortcutIntentServiceTests {
                 now: marketNoon("2026-11-25")
             )
         }
+        #expect(!FileManager.default.fileExists(atPath: image.fileURL.path))
     }
 
     @Test("Domain errors pass through unchanged")

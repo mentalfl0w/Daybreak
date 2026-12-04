@@ -19,8 +19,9 @@ public enum MobileIntentImageSelection: Hashable, Sendable {
 }
 
 /// A real, readable file prepared for Shortcuts. `fileURL` is an app-owned
-/// temporary copy, never the repository's only original, so the caller may set
-/// `IntentFile.removedOnCompletion = true`.
+/// temporary copy, never the repository's only original. The caller releases
+/// it on failure/cancellation or transfers it to an `IntentFile` whose
+/// `removedOnCompletion` flag lets Shortcuts remove it after use.
 public struct MobileIntentImage: Hashable, Sendable {
     public let wallpaperID: WallpaperID
     public let fileURL: URL
@@ -176,41 +177,39 @@ public actor MobileIntentService {
             allowNetwork: allowNetwork
         )
 
-        let fileURL: URL
-        if let cached = try await dataStore.cachedImageURL(
+        let temporaryURL = try await dataStore.withImageFile(
             kind: variant,
-            for: target.wallpaperID
-        ) {
-            fileURL = cached
-        } else {
-            fileURL = try await dataStore.ensureImage(
-                kind: variant,
-                for: target.occurrence,
-                allowNetwork: allowNetwork
+            for: target.occurrence,
+            allowNetwork: allowNetwork
+        ) { source in
+            try await self.copyToTemporary(source)
+        }
+        do {
+            try Task.checkCancellation()
+            let descriptor = bestDescriptor(
+                target: target,
+                preferredKind: variant
             )
+            let fileExtension = temporaryURL.pathExtension.lowercased()
+            return MobileIntentImage(
+                wallpaperID: target.wallpaperID,
+                fileURL: temporaryURL,
+                mimeType: MobileDataStore.mimeType(forFileExtension: fileExtension),
+                fileExtension: fileExtension,
+                sourceDate: target.occurrence.localDate,
+                market: target.market,
+                title: target.metadata?.title ?? target.wallpaper?.canonicalTitle,
+                sourceURL: target.metadata?.sourceURL ?? target.wallpaper?.sourceURL,
+                isOriginal: variant == .original,
+                pixelWidth: descriptor?.pixelWidth,
+                pixelHeight: descriptor?.pixelHeight
+            )
+        } catch {
+            try? FileManager.default.removeItem(at: temporaryURL)
+            throw error
         }
 
-        let temporaryURL = try copyToTemporary(fileURL)
-        let descriptor = bestDescriptor(
-            target: target,
-            preferredKind: variant
-        )
-        let fileExtension = temporaryURL.pathExtension.lowercased()
-        return MobileIntentImage(
-            wallpaperID: target.wallpaperID,
-            fileURL: temporaryURL,
-            mimeType: MobileDataStore.mimeType(forFileExtension: fileExtension),
-            fileExtension: fileExtension,
-            sourceDate: target.occurrence.localDate,
-            market: target.market,
-            title: target.metadata?.title ?? target.wallpaper?.canonicalTitle,
-            sourceURL: target.metadata?.sourceURL ?? target.wallpaper?.sourceURL,
-            isOriginal: variant == .original,
-            pixelWidth: descriptor?.pixelWidth,
-            pixelHeight: descriptor?.pixelHeight
-        )
     }
-
     // MARK: Resolution
 
     private struct ResolvedTarget {
@@ -384,6 +383,7 @@ public actor MobileIntentService {
         let fileManager = FileManager.default
         let directory = fileManager.temporaryDirectory
             .appendingPathComponent("DaybreakIntent", isDirectory: true)
+            .appendingPathComponent("SourceCopies", isDirectory: true)
         do {
             try fileManager.createDirectory(
                 at: directory,
@@ -405,46 +405,53 @@ public actor MobileIntentService {
 
         do {
             try fileManager.copyItem(at: source, to: destination)
+            try fileManager.setAttributes(
+                [.modificationDate: Date()],
+                ofItemAtPath: destination.path
+            )
             let values = try destination.resourceValues(
                 forKeys: [.isRegularFileKey, .fileSizeKey]
             )
             guard values.isRegularFile == true, (values.fileSize ?? 0) > 0 else {
-                try? fileManager.removeItem(at: destination)
                 throw MobileStoreError.imageUnavailable("empty intent image copy")
             }
             return destination
         } catch let error as MobileStoreError {
+            try? fileManager.removeItem(at: destination)
             throw error
         } catch {
+            try? fileManager.removeItem(at: destination)
             throw MobileStoreError.imageUnavailable(
                 MobileErrorText.describe(error)
             )
         }
     }
 
+    /// Reclaim intent-owned copies abandoned for a full day after abnormal
+    /// exits. Fresh files belong to active or recently completed handoffs.
     private func removeStaleTemporaryFiles(
         in directory: URL,
         fileManager: FileManager
     ) {
-        guard let contents = try? fileManager.contentsOfDirectory(
+        let cutoff = Date().addingTimeInterval(-24 * 60 * 60)
+        if let contents = try? fileManager.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: [.contentModificationDateKey],
             options: []
-        ) else {
-            return
-        }
-        let cutoff = Date().addingTimeInterval(-24 * 60 * 60)
-        for url in contents {
-            guard let values = try? url.resourceValues(
-                forKeys: [.contentModificationDateKey]
-            ),
-            let modified = values.contentModificationDate,
-            modified < cutoff
-            else {
-                continue
+        ) {
+            for url in contents {
+                guard let values = try? url.resourceValues(
+                    forKeys: [.contentModificationDateKey]
+                ),
+                let modified = values.contentModificationDate,
+                modified < cutoff
+                else {
+                    continue
+                }
+                try? fileManager.removeItem(at: url)
             }
-            try? fileManager.removeItem(at: url)
         }
+
     }
 
     private func bestDescriptor(
