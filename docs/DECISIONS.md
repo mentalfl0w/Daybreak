@@ -6,7 +6,7 @@
 macOS wallpaper operations use public `NSWorkspace` and display APIs. The app does not edit Dock or WallpaperAgent databases and does not promise atomic updates across inactive Spaces.
 
 ### Local-first repository
-Each device owns its repository. The repository stores versioned metadata, occurrences, stories, thumbnails and local references. An actor serializes repository writes. Extensions or other processes require a future coordination decision before concurrent writes.
+Each device owns a local repository. The repository stores versioned metadata, occurrences, stories, thumbnails and local references. Its actor serializes writes within the owning process. On mobile, `WindowGroup` scenes share `MobileStore.shared`; App Intents route through `MobileIntentService.shared` to that process's `MobileDataStore.shared`. If an App Intent runs in another process, `.process-lease` fails closed before it can write. On macOS, the sole production app target creates one `AppModel` shared by its main `Window` and `MenuBarExtra`, with no helper or extension writer. This is a single-owner guarantee for the normal app process, not a cross-process lock: independently launched macOS app copies are unsupported and uncoordinated. Any future app-owned process writer must reuse the existing owner or add cross-process coordination before opening the same directory.
 
 ### Optional folder sync
 Users can select a shared folder, including an iCloud Drive folder, through public document-picker and file-coordination APIs. Sync exchanges versioned operations and content-addressed assets. It does not require CloudKit, an app-specific container, App Groups or paid entitlements. Bookmarks stay device-local.

@@ -54,6 +54,24 @@ xcodebuild -project Daybreak.xcodeproj -scheme Daybreak \
   -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test
 ```
 
+macOS 的 Xcode 测试 target 会启动应用，可能恢复已保存的壁纸自动化。未经授权更改
+壁纸时，不要针对当前配置运行该测试。上述两个 Swift package 测试不会启动应用宿主。
+
+以下合成同步规模测试不启动应用：
+
+```sh
+swift test --package-path Packages/DaybreakCore -c release \
+  --filter scansSyntheticOperationFolderAtScale
+```
+
+1、3、5 年的图库合成数据和中位数基准位于
+`Apps/SharedTests/GalleryBuilderOptimizationTests.swift`。后续运行时，使用 Release
+测试配置及 `ENABLE_TESTABILITY=YES`，在 Xcode 测试 scheme 的环境变量中设置
+`DAYBREAK_GALLERY_BENCHMARK=1`，并在对应现有测试 target 中选择
+`releaseGalleryBenchmark`。macOS 测试会启动应用，只有在允许其影响壁纸时才能运行；
+移动端需要配置好的真实设备。耗时仅用于诊断，不设跨机器通过阈值；比较时应使用相同
+硬件和数据。
+
 如需只编译移动端测试 target 而不运行：
 
 ```sh

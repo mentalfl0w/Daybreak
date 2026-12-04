@@ -57,6 +57,27 @@ xcodebuild -project Daybreak.xcodeproj -scheme Daybreak \
   -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test
 ```
 
+The macOS Xcode test target launches the application and may resume saved
+wallpaper automation. Do not run it against an active configuration unless
+changing the wallpaper is authorized. The two Swift package suites above do not
+launch the hosted application.
+
+The reproducible synthetic sync probe runs without an app host:
+
+```sh
+swift test --package-path Packages/DaybreakCore -c release \
+  --filter scansSyntheticOperationFolderAtScale
+```
+
+The 1-, 3- and 5-year gallery fixtures and median measurements are in
+`Apps/SharedTests/GalleryBuilderOptimizationTests.swift`. To run them later,
+use a Release test configuration with `ENABLE_TESTABILITY=YES`, set
+`DAYBREAK_GALLERY_BENCHMARK=1` in the Xcode test scheme environment, and select
+`releaseGalleryBenchmark` in the appropriate existing test target. The macOS
+target is app-hosted; use it only when its wallpaper effects are authorized.
+The mobile target requires a suitably configured physical device. Timings are
+diagnostic, not pass/fail thresholds; compare the same hardware and workload.
+
 To compile the mobile test target without running it:
 
 ```sh
