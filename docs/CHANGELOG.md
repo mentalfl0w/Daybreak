@@ -4,6 +4,18 @@
 
 This changelog consolidates development records. Test and build entries reflect evidence recorded on the dates shown; they do not establish that later edits or every device scenario were verified.
 
+## 1.4.0 — 2026-12-04
+
+- Added local archive search to Timeline on macOS, iPhone and iPad, with region and favorites filters and grouped image results that retain individual source occurrences. Search does not fetch content or change the repository and sync formats.
+- On Xcode 27.2 with the installed macOS 27.2 and iOS 27.2 SDKs, unsigned Release app and test targets compiled. Eight independent Core search tests passed. A 1,826-occurrence synthetic fixture measured 11.50 ms to prepare the index and 13.24 ms median for 21 warm searches on this Mac; measurements are diagnostic, not guarantees.
+- macOS search now has independent region and favorites filters. Local archive details use the exact occurrence even when no Bing market profile exists; the market's current date remains unknown without a profile.
+- The Release Core search suite passed 12 tests. A synthetic five-year, three-market fixture contained 5,478 occurrences and 1,826 images: index preparation took 23.80 ms; 21 warm high-frequency searches had a median of 18.15 ms and P95 of 18.99 ms. Other tests ran concurrently, so timings are diagnostic.
+- Unsigned macOS and iOS Release app and test targets compiled after this refinement. macOS model and local-detail regression tests were compiled but not run because the test target launches the app.
+- The macOS settings source-date label follows the selected interface language. Timeline search reuses its index and results when the search inputs are unchanged, and refreshes when indexed content or favorites change.
+- After these fixes, 12 Core Release search tests passed, six compiled macOS catalog/date-format checks passed, and unsigned macOS and iOS Release app and test targets compiled. The added macOS model and localization regression tests were compiled, not run; their host can resume wallpaper automation.
+- The user reported successful acceptance testing; specific devices and scenarios were not enumerated.
+- Hosted tests were not run. Search interaction, accessibility, resizing, multiple windows and wallpaper workflows on physical devices and the live macOS app remain **Not tested**.
+
 ## 1.3.3 — 2026-12-04
 
 - Hardened folder-sync publication and limit handling, cache-use protection and Shortcut temporary-file ownership; indexed gallery lookups without changing the wire protocol or storage backend.

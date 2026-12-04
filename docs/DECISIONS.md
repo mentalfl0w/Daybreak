@@ -17,6 +17,10 @@ iOS and iPadOS expose App Intents and Shortcuts integration. The app does not cl
 ### Honest Bing content
 The app preserves source locale and provenance. Missing story content is shown as unavailable. It never fabricates text, dates, image metadata or recap statistics.
 
+### Local archive search
+Timeline search uses an immutable in-memory index derived from the local repository snapshot, shared by both app platforms. It does not fetch network content or change repository and sync formats. Search preserves image and occurrence identities and only includes stories associated by source, market, date and image evidence. A fresh snapshot invalidates the previous index.
+Local archive details use the stored occurrence's exact source, market and date independently of online provider support. A market without a Bing profile has no inferred current market date; fetching new content still requires a supported profile.
+
 ### Distribution
 macOS apps in CI DMGs receive an ad-hoc signature whose identifier matches `CFBundleIdentifier`; this is not a Developer ID signature. iOS and iPadOS artifacts remain unsigned IPAs for user signing and sideloading. The project does not use App Store distribution, telemetry, backend services or bundled Bing media.
 

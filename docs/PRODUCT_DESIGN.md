@@ -27,6 +27,8 @@ Today keeps the photograph prominent and gives the story a separate readable mea
 
 Gallery records and annual recap days have different scopes: the gallery can include older archived records, while recap coverage uses the local observation window. Explain the distinction without changing the underlying counts or implying that unobserved dates had no content.
 
+Timeline search operates on the local archive across all regions by default, with current-region and favorites filters. Group repeated images visually while retaining a selectable result for every matching source date and region. Distinguish an empty query, loading and no matches; leaving search preserves the previous timeline browsing state.
+
 Open daily source pages in the app without changing the selected date or replacing the underlying reading surface. macOS uses a WebKit sheet; mobile uses the system Safari view. Offer an external browser for pages that cannot load. Validate the initial address and never expose application data through a web bridge.
 
 Storage shows cached originals and thumbnails in separate tabs. Each tab keeps its own stable order and compact pagination, so users can inspect one cache type without mixing file roles or scrolling through an unnecessarily long combined list. Protection and deletion affordances remain on each row.
