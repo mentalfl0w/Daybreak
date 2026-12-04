@@ -91,6 +91,23 @@ struct SettingsView: View {
     }
 }
 
+extension TodayPayload {
+    func settingsSourceDateLabel(in locale: Locale) -> String {
+        guard let isToday = isSourceDateToday else {
+            return sourceDate.iso8601
+        }
+
+        let key = isToday ? "%@ · 今日" : "%@ · 最新来源日期"
+        return String(
+            format: MacLocalizedString.resolve(
+                String.LocalizationValue(key),
+                locale: locale
+            ),
+            sourceDate.iso8601
+        )
+    }
+}
+
 /// Identifies one Settings tab. The app shell owns the value so navigation
 /// from commands and cross-page buttons can address a tab directly.
 enum SettingsSection: Hashable, CaseIterable {
@@ -1107,15 +1124,9 @@ private struct ContentSettingsPane: View {
                                         .foregroundStyle(.secondary)
                                 }
 
-                                if payload.isSourceDateToday {
-                                    Text("\(payload.sourceDate.iso8601) · 今日")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                } else {
-                                    Text("\(payload.sourceDate.iso8601) · 最新来源日期")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
+                                Text(payload.settingsSourceDateLabel(in: locale))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
 
                                 if let copyright = payload.copyright, !copyright.isEmpty {
                                     Text(copyright)

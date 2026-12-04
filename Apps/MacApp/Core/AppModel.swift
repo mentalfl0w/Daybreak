@@ -1146,10 +1146,7 @@ final class AppModel {
                 // The original is stored locally; an enabled sync may now
                 // publish it when the user opted into originals.
                 self.noteSyncActivity()
-                guard let updated = await service.cachedPayload(
-                    market: payload.market,
-                    key: payload.key
-                ) else { return }
+                guard let updated = await service.cachedPayload(for: payload.key) else { return }
                 guard token == self.originalDownloadToken,
                       self.payload?.key == payload.key
                 else {
@@ -1186,10 +1183,8 @@ final class AppModel {
         }
         let url = try await service.downloadOriginal(for: payload)
         noteSyncActivity()
-        if let updated = await service.cachedPayload(
-            market: payload.market,
-            key: payload.key
-        ), self.payload?.key == payload.key {
+        if let updated = await service.cachedPayload(for: payload.key),
+           self.payload?.key == payload.key {
             self.payload = updated
             await loadImages(for: updated)
             await enforceAutomaticCacheLimits()
@@ -1394,10 +1389,8 @@ final class AppModel {
         // The archived original is now local; sync may publish it only when
         // the user enabled originals. Wallpaper behavior is unchanged.
         noteSyncActivity()
-        guard let updated = await service.cachedPayload(
-            market: payload.market,
-            key: payload.key
-        ), let url = updated.originalURL else {
+        guard let updated = await service.cachedPayload(for: payload.key),
+              let url = updated.originalURL else {
             throw TodayServiceError.imageUnavailable(String(appModelLocalized: "原图尚未准备好，请稍后重试"))
         }
         return url
@@ -1889,11 +1882,12 @@ final class AppModel {
               !autoTarget.lastUpdateFailed,
               let payload,
               payload.market == market,
-              payload.isSourceDateToday
+              let marketToday = payload.marketToday,
+              payload.isSourceDateToday == true
         else {
             return
         }
-        lastDailyAutoRefreshDay = payload.marketToday
+        lastDailyAutoRefreshDay = marketToday
     }
 
     /// The consent flow already saved the automatic target it showed. Treat it

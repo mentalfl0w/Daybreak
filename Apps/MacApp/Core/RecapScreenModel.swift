@@ -285,7 +285,7 @@ final class RecapScreenModel {
     /// until live current-desktop protection has been reconciled.
     private let currentWallpaperProtection: CurrentWallpaperProtectionGate?
     private let imageLoader = ImageAssetLoader()
-    private let now: @Sendable () -> Date
+    let now: @Sendable () -> Date
     /// Coalescing hand-off to the one sync controller. Favorite changes are
     /// synchronized content; recap and storage updates never wait for it.
     @ObservationIgnored private let noteSyncActivity: @MainActor () -> Void

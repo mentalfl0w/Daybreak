@@ -48,12 +48,12 @@ struct TodayPresentationTests {
         storyMatch: StoryMatch?,
         market: Market = .zhCN,
         sourceDate: String = "2026-11-23",
-        marketToday: String = "2026-11-23"
+        marketToday: String? = "2026-11-23"
     ) -> TodayPayload {
         let occurrence = occurrence(date: sourceDate, market: market)
         return TodayPayload(
             market: market,
-            marketToday: date(marketToday),
+            marketToday: marketToday.map(date),
             occurrence: occurrence,
             metadata: nil,
             wallpaper: nil,
@@ -125,12 +125,161 @@ struct TodayPresentationTests {
             sourceDate: "2026-11-22",
             marketToday: "2026-11-23"
         )
-        #expect(!stale.isSourceDateToday)
+        #expect(stale.isSourceDateToday == false)
         #expect(stale.sourceDate.iso8601 == "2026-11-22")
-        #expect(stale.marketToday.iso8601 == "2026-11-23")
+        #expect(stale.marketToday?.iso8601 == "2026-11-23")
 
         let current = payload(storyMatch: nil)
-        #expect(current.isSourceDateToday)
+        #expect(current.isSourceDateToday == true)
+    }
+
+    @Test("settings source-date labels follow the selected interface language")
+    func settingsSourceDateLabelsFollowExplicitLocale() {
+        let today = payload(
+            storyMatch: nil,
+            sourceDate: "2026-11-23",
+            marketToday: "2026-11-23"
+        )
+        let latest = payload(
+            storyMatch: nil,
+            sourceDate: "2026-11-22",
+            marketToday: "2026-11-23"
+        )
+        let unknown = payload(
+            storyMatch: nil,
+            market: Market("pt-PT"),
+            sourceDate: "2026-11-22",
+            marketToday: nil
+        )
+        let cases: [(language: String, today: String, latest: String)] = [
+            ("zh-Hans", "2026-11-23 · 今日", "2026-11-22 · 最新来源日期"),
+            ("en", "2026-11-23 · Today", "2026-11-22 · Latest source date"),
+            ("ja", "2026-11-23 · 今日", "2026-11-22 · 最新のソース日付")
+        ]
+
+        for testCase in cases {
+            let locale = Locale(identifier: testCase.language)
+            #expect(today.settingsSourceDateLabel(in: locale) == testCase.today)
+            #expect(latest.settingsSourceDateLabel(in: locale) == testCase.latest)
+            #expect(unknown.settingsSourceDateLabel(in: locale) == "2026-11-22")
+        }
+    }
+
+    @Test("unsupported market dates remain unknown")
+    func unsupportedMarketDateIsUnknown() {
+        let local = payload(
+            storyMatch: nil,
+            market: Market("pt-PT"),
+            marketToday: nil
+        )
+        #expect(local.marketToday == nil)
+        #expect(local.isSourceDateToday == nil)
+    }
+
+    @Test("unsupported local payload reads an exact occurrence and its cached assets")
+    func exactLocalPayloadForUnsupportedMarket() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "DaybreakTodayServiceLocalOccurrence-\(UUID().uuidString)",
+                isDirectory: true
+            )
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let service = try TodayService(directory: directory, now: { now })
+        let market = Market("pt-PT")
+        let source = SourceID("legacy-source")
+        let imageID = WallpaperID(source: source, sourceImageID: "exact-local")
+        let occurrence = WallpaperOccurrence(
+            source: source,
+            market: market,
+            localDate: date("2026-11-22"),
+            wallpaperID: imageID
+        )
+        let neighborSource = SourceID("neighbor-source")
+        let neighborImage = WallpaperID(source: neighborSource, sourceImageID: "neighbor")
+        let neighbor = WallpaperOccurrence(
+            source: neighborSource,
+            market: market,
+            localDate: occurrence.localDate,
+            wallpaperID: neighborImage
+        )
+        let neighborStory = try #require(
+            DailyStoryRecord(
+                id: "neighbor-story",
+                source: neighborSource,
+                market: market,
+                date: occurrence.localDate,
+                associatedWallpaperID: neighborImage,
+                headline: "Neighbor story",
+                body: "Not this occurrence",
+                originalLocale: "pt-PT",
+                fetchedAt: now,
+                availability: .available
+            )
+        )
+
+        guard case nil = BingMarketProfile.profile(for: market) else {
+            Issue.record("Expected the test market to be outside Bing's supported catalog")
+            return
+        }
+        _ = try await service.repository.upsertOccurrences([occurrence, neighbor])
+        _ = try await service.repository.upsertMetadata([
+            WallpaperMetadataRecord(
+                key: occurrence.id,
+                wallpaperID: imageID,
+                title: "Exact local title",
+                copyright: "Local credit",
+                originalLocale: "pt-PT",
+                fetchedAt: now
+            )
+        ])
+        _ = try await service.repository.upsertWallpapers([
+            WallpaperRecord(
+                source: source,
+                wallpaperID: imageID,
+                canonicalTitle: "Exact local title",
+                fetchedAt: now
+            )
+        ])
+        _ = try await service.repository.upsertStories([neighborStory])
+        _ = try await service.repository.storeAsset(
+            Data([0x01]),
+            kind: .thumbnail,
+            for: imageID,
+            fileExtension: "png"
+        )
+        _ = try await service.repository.storeAsset(
+            Data([0x02]),
+            kind: .original,
+            for: imageID,
+            fileExtension: "jpg"
+        )
+
+        guard let payload = await service.cachedPayload(for: occurrence.id) else {
+            Issue.record("Expected the exact stored unsupported-market occurrence")
+            return
+        }
+        #expect(payload.key == occurrence.id)
+        #expect(payload.market == market)
+        #expect(payload.sourceDate == occurrence.localDate)
+        #expect(payload.marketToday == nil)
+        #expect(payload.isSourceDateToday == nil)
+        #expect(payload.title == "Exact local title")
+        #expect(payload.thumbnailURL != nil)
+        #expect(payload.originalURL != nil)
+        #expect(payload.storyMatch?.story?.id != neighborStory.id)
+
+        let originalURL = try #require(payload.originalURL)
+        let downloadedURL = try await service.downloadOriginal(for: payload)
+        #expect(downloadedURL == originalURL)
+        let missingKey = OccurrenceKey(
+            source: source,
+            market: market,
+            localDate: date("2026-11-21")
+        )
+        let missingPayload = await service.cachedPayload(for: missingKey)
+        #expect(missingPayload == nil)
     }
 
     @Test("market choices cover the catalog and never substitute an unknown market")

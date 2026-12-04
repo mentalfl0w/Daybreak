@@ -40,6 +40,25 @@ enum LibraryScope: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
+enum LibrarySearchFilter: String, CaseIterable, Identifiable, Sendable {
+    case allMarkets
+    case currentMarket
+
+    var id: String { rawValue }
+
+    func scope(
+        for market: Market,
+        favoritesOnly: Bool = false
+    ) -> TimelineSearchScope {
+        switch self {
+        case .allMarkets:
+            TimelineSearchScope(markets: [], favoritesOnly: favoritesOnly)
+        case .currentMarket:
+            TimelineSearchScope(markets: [market], favoritesOnly: favoritesOnly)
+        }
+    }
+}
+
 /// One observed market/date occurrence as displayed in the gallery.
 ///
 /// Flags stay separate: a thumbnail, an original, a story and a favorite are
@@ -59,6 +78,28 @@ struct LibraryGalleryItem: Hashable, Sendable, Identifiable {
     var date: LocalDate { occurrence.localDate }
     var market: Market { occurrence.market }
     var sidecarTitle: String { title ?? wallpaperID.sourceImageID }
+}
+
+struct LibrarySearchResultGroup: Identifiable {
+    let wallpaperID: WallpaperID
+    let results: [TimelineSearchResult]
+
+    var id: WallpaperID { wallpaperID }
+
+    static func groups(from results: [TimelineSearchResult]) -> [LibrarySearchResultGroup] {
+        var order: [WallpaperID] = []
+        var grouped: [WallpaperID: [TimelineSearchResult]] = [:]
+        for result in results {
+            let wallpaperID = result.occurrence.wallpaperID
+            if grouped[wallpaperID] == nil {
+                order.append(wallpaperID)
+            }
+            grouped[wallpaperID, default: []].append(result)
+        }
+        return order.map {
+            LibrarySearchResultGroup(wallpaperID: $0, results: grouped[$0] ?? [])
+        }
+    }
 }
 
 struct LibraryGallerySection: Hashable, Sendable, Identifiable {
@@ -85,7 +126,6 @@ struct LibraryGallerySection: Hashable, Sendable, Identifiable {
 enum LibraryGalleryBuilder {
     static func items(snapshot: RepositorySnapshot, market: Market) -> [LibraryGalleryItem] {
         let lookup = RepositorySnapshotLookup(snapshot: snapshot)
-
         return snapshot.occurrences
             .filter { $0.market == market }
             .sorted { lhs, rhs in

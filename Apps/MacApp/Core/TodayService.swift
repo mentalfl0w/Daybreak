@@ -9,7 +9,7 @@ import Foundation
 /// device clock matches Bing's market-local publication date.
 struct TodayPayload: Sendable, Equatable {
     let market: Market
-    let marketToday: LocalDate
+    let marketToday: LocalDate?
     let occurrence: WallpaperOccurrence
     let metadata: WallpaperMetadataRecord?
     let wallpaper: WallpaperRecord?
@@ -21,7 +21,7 @@ struct TodayPayload: Sendable, Equatable {
     var sourceDate: LocalDate { occurrence.localDate }
     var wallpaperID: WallpaperID { occurrence.wallpaperID }
     var key: OccurrenceKey { occurrence.id }
-    var isSourceDateToday: Bool { sourceDate == marketToday }
+    var isSourceDateToday: Bool? { marketToday.map { sourceDate == $0 } }
     var title: String? { metadata?.title ?? wallpaper?.canonicalTitle }
     var copyright: String? { metadata?.copyright ?? wallpaper?.copyright }
     var sourceURL: URL? { metadata?.sourceURL ?? wallpaper?.sourceURL }
@@ -100,32 +100,22 @@ actor TodayService {
         }
 
         return await makePayload(
-            market: canonicalMarket,
             occurrence: occurrence,
             marketToday: today,
             snapshot: snapshot
         )
     }
 
-    func cachedPayload(market: Market, key: OccurrenceKey) async -> TodayPayload? {
-        guard let profile = BingMarketProfile.profile(for: market),
-              let canonicalKeyMarket = BingMarketProfile.canonicalMarket(key.market),
-              canonicalKeyMarket == profile.market
-        else {
-            return nil
-        }
-        let canonicalKey = key.market == canonicalKeyMarket
-            ? key
-            : OccurrenceKey(source: key.source, market: canonicalKeyMarket, localDate: key.localDate)
+    func cachedPayload(for key: OccurrenceKey) async -> TodayPayload? {
         let snapshot = await repository.snapshot()
-        guard let today = LocalDate(date: now(), timeZone: profile.timeZone) else { return nil }
-        guard let occurrence = snapshot.occurrences.first(where: { $0.id == canonicalKey }) else {
+        guard let occurrence = snapshot.occurrences.first(where: { $0.id == key }) else {
             return nil
         }
+        let marketToday = BingMarketProfile.profile(for: key.market)
+            .flatMap { LocalDate(date: now(), timeZone: $0.timeZone) }
         return await makePayload(
-            market: profile.market,
             occurrence: occurrence,
-            marketToday: today,
+            marketToday: marketToday,
             snapshot: snapshot
         )
     }
@@ -181,7 +171,6 @@ actor TodayService {
 
         var snapshot = await repository.snapshot()
         var payload = await makePayload(
-            market: canonicalMarket,
             occurrence: occurrence,
             marketToday: today,
             snapshot: snapshot
@@ -200,7 +189,6 @@ actor TodayService {
         if backfill.storedCount > 0 {
             snapshot = await repository.snapshot()
             payload = await makePayload(
-                market: canonicalMarket,
                 occurrence: occurrence,
                 marketToday: today,
                 snapshot: snapshot
@@ -275,11 +263,11 @@ actor TodayService {
     }
 
     func downloadOriginal(for payload: TodayPayload) async throws -> URL {
-        guard let provider = provider(for: payload.market) else {
-            throw TodayServiceError.unsupportedMarket(payload.market.rawValue)
-        }
         if let existing = await existingAssetURL(kind: .original, for: payload.wallpaperID) {
             return existing
+        }
+        guard let provider = provider(for: payload.market) else {
+            throw TodayServiceError.unsupportedMarket(payload.market.rawValue)
         }
 
         guard let metadata = await repository.metadata(for: payload.key) ?? payload.metadata else {
@@ -397,9 +385,8 @@ actor TodayService {
     }
 
     private func makePayload(
-        market: Market,
         occurrence: WallpaperOccurrence,
-        marketToday: LocalDate,
+        marketToday: LocalDate?,
         snapshot: RepositorySnapshot
     ) async -> TodayPayload {
         let key = occurrence.id
@@ -417,7 +404,7 @@ actor TodayService {
             snapshot: snapshot
         )
         return TodayPayload(
-            market: market,
+            market: occurrence.market,
             marketToday: marketToday,
             occurrence: occurrence,
             metadata: metadata,

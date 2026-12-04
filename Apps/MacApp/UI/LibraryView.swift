@@ -49,6 +49,7 @@ struct LibraryView: View {
     @State private var internalMode: LibraryBrowseMode
     @State private var isYearRecapExpanded = false
     @State private var isFavoriteRecapExpanded = false
+    @State private var isSearchPresented = false
 
     init(
         model: LibraryModel,
@@ -139,6 +140,12 @@ struct LibraryView: View {
                 .accessibilityLabel("刷新本地记录")
             }
         }
+        .searchable(
+            text: searchQueryBinding,
+            isPresented: searchPresentationBinding,
+            placement: .toolbar,
+            prompt: Text("搜索标题、故事和日期")
+        )
         // Re-read the shared repository snapshot on every appearance so
         // storage operations and Today refreshes are reflected without
         // opening a second repository. The recap model is refreshed against
@@ -231,13 +238,17 @@ struct LibraryView: View {
                 browserTitle
                 Spacer(minLength: 12)
                 browserControls
-                summaryMetrics
+                if !isSearchPresented && !model.hasSearchQuery {
+                    summaryMetrics
+                }
             }
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center, spacing: 20) {
                     browserTitle
                     Spacer(minLength: 12)
-                    summaryMetrics
+                    if !isSearchPresented && !model.hasSearchQuery {
+                        summaryMetrics
+                    }
                 }
                 browserControls
             }
@@ -249,17 +260,43 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var browserTitle: some View {
-        switch modeBinding.wrappedValue {
-        case .gallery: galleryTitleBlock
-        case .calendar: calendarTitleBlock
+        if isSearchPresented || model.hasSearchQuery {
+            Text("搜索")
+                .font(.title2.weight(.semibold))
+        } else {
+            switch modeBinding.wrappedValue {
+            case .gallery: galleryTitleBlock
+            case .calendar: calendarTitleBlock
+            }
         }
     }
 
     @ViewBuilder
     private var browserControls: some View {
-        switch modeBinding.wrappedValue {
-        case .gallery: scopePicker
-        case .calendar: calendarControls
+        if isSearchPresented || model.hasSearchQuery {
+            searchFilterPicker
+        } else {
+            switch modeBinding.wrappedValue {
+            case .gallery: scopePicker
+            case .calendar: calendarControls
+            }
+        }
+    }
+
+    private var searchFilterPicker: some View {
+        HStack(spacing: 8) {
+            Picker("搜索", selection: searchFilterBinding) {
+                Text("全部地区").tag(LibrarySearchFilter.allMarkets)
+                Text("当前地区").tag(LibrarySearchFilter.currentMarket)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 180)
+
+            Toggle(isOn: searchFavoritesBinding) {
+                Label("仅收藏", systemImage: "heart.fill")
+            }
+            .toggleStyle(.button)
         }
     }
 
@@ -298,15 +335,23 @@ struct LibraryView: View {
         LocalePresentation.marketName(for: model.market, in: locale)
     }
 
+    private var marketMenuOptions: [Market] {
+        if model.market != appModel.market && !model.availableMarkets.contains(appModel.market) {
+            return [appModel.market] + model.availableMarkets
+        }
+        return model.availableMarkets
+    }
+
     private var marketMenu: some View {
         Menu {
-            if model.availableMarkets.isEmpty {
+            if marketMenuOptions.isEmpty {
                 Text("没有已缓存图片的地区")
                     .disabled(true)
             } else {
-                ForEach(model.availableMarkets, id: \.self) { market in
+                ForEach(marketMenuOptions, id: \.self) { market in
                     Button {
                         appModel.selectMarket(.explicit(market))
+                        model.updateMarket(market)
                     } label: {
                         let name = LocalePresentation.marketName(for: market, in: locale)
                         if market == model.market {
@@ -339,6 +384,36 @@ struct LibraryView: View {
         Binding(
             get: { model.scope },
             set: { model.setScope($0) }
+        )
+    }
+    private var searchQueryBinding: Binding<String> {
+        Binding(
+            get: { model.searchQuery },
+            set: { model.setSearchQuery($0) }
+        )
+    }
+
+    private var searchFilterBinding: Binding<LibrarySearchFilter> {
+        Binding(
+            get: { model.searchFilter },
+            set: { model.setSearchFilter($0) }
+        )
+    }
+
+    private var searchFavoritesBinding: Binding<Bool> {
+        Binding(
+            get: { model.searchFavoritesOnly },
+            set: { model.setSearchFavoritesOnly($0) }
+        )
+    }
+
+    private var searchPresentationBinding: Binding<Bool> {
+        Binding(
+            get: { isSearchPresented },
+            set: { isPresented in
+                isSearchPresented = isPresented
+                if !isPresented { model.setSearchQuery("") }
+            }
         )
     }
 
@@ -458,12 +533,22 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var content: some View {
-        if model.month == nil {
-            switch model.loadState {
-            case .failed(let message):
-                failureState(message)
-            default:
-                loadingState
+        if model.month == nil && !model.hasSearchQuery {
+            if model.selection != nil || model.isLoadingSelection {
+                ScrollView {
+                    detailRail
+                        .padding(.horizontal, 28)
+                        .padding(.top, 24)
+                        .padding(.bottom, 36)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                switch model.loadState {
+                case .failed(let message):
+                    failureState(message)
+                default:
+                    loadingState
+                }
             }
         } else {
             GeometryReader { proxy in
@@ -538,11 +623,15 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var browserColumn: some View {
-        switch modeBinding.wrappedValue {
-        case .gallery:
-            galleryPanel
-        case .calendar:
-            calendarPanel
+        if model.hasSearchQuery {
+            LibrarySearchResultsView(model: model)
+        } else {
+            switch modeBinding.wrappedValue {
+            case .gallery:
+                galleryPanel
+            case .calendar:
+                calendarPanel
+            }
         }
     }
 

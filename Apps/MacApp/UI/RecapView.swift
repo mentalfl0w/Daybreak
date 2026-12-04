@@ -1784,9 +1784,11 @@ extension RecapScreenModel {
         let wallpaper = snapshot.wallpapers.first {
             $0.wallpaperID == occurrence.wallpaperID
         }
+        let marketToday = BingMarketProfile.profile(for: occurrence.market)
+            .flatMap { LocalDate(date: now(), timeZone: $0.timeZone) }
         return TodayPayload(
             market: occurrence.market,
-            marketToday: asOf ?? occurrence.localDate,
+            marketToday: marketToday,
             occurrence: occurrence,
             metadata: metadata,
             wallpaper: wallpaper,

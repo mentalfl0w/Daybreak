@@ -212,7 +212,7 @@ struct MenuBarPanel: View {
         var parts = [model.marketChoice.displayName(in: locale)]
         if let payload = model.payload {
             parts.append(payload.sourceDate.iso8601)
-            if !payload.isSourceDateToday {
+            if payload.isSourceDateToday == false {
                 parts.append(MacLocalizedString.resolve("非今日来源", locale: locale))
             }
         } else {

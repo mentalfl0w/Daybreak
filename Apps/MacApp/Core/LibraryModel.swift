@@ -144,6 +144,12 @@ enum LibraryLoadState: Equatable, Sendable {
     case ready
     case failed(String)
 }
+enum LibrarySearchState: Equatable, Sendable {
+    case idle
+    case loading
+    case ready
+    case failed(String)
+}
 
 // MARK: - Model
 
@@ -158,6 +164,11 @@ final class LibraryModel {
     private(set) var availableMarkets: [Market] = []
     private(set) var monthKey: LibraryMonthKey
     private(set) var scope: LibraryScope = .all
+    private(set) var searchQuery = ""
+    private(set) var searchFilter: LibrarySearchFilter = .allMarkets
+    private(set) var searchFavoritesOnly = false
+    private(set) var searchState: LibrarySearchState = .idle
+    private(set) var searchResults: [TimelineSearchResult] = []
     private(set) var month: TimelineMonth?
     private(set) var galleryItems: [LibraryGalleryItem] = []
     private(set) var selectedDate: LocalDate?
@@ -175,6 +186,14 @@ final class LibraryModel {
     @ObservationIgnored private let noteSyncActivity: @MainActor () -> Void
     @ObservationIgnored private let imageLoader = LibraryImageLoader()
     @ObservationIgnored private var snapshot: RepositorySnapshot?
+    @ObservationIgnored private var searchSelectionKey: OccurrenceKey?
+    @ObservationIgnored private var timelineSearchIndex: TimelineSearchIndex?
+    @ObservationIgnored private var timelineSearchIndexTask: Task<TimelineSearchIndex, Never>?
+    @ObservationIgnored private var searchIndexSnapshotVersion: Int?
+    @ObservationIgnored private var searchIndexBuildVersion: Int?
+    @ObservationIgnored private(set) var searchSnapshotVersion = 0
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var searchGeneration = 0
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
 
@@ -189,11 +208,12 @@ final class LibraryModel {
         let profile = BingMarketProfile.profile(for: market)
         self.market = profile?.market ?? market
         self.now = now
-        let zone = profile?.timeZone ?? .current
-        if let today = LocalDate(date: now(), timeZone: zone) {
+        if let profile,
+           let today = LocalDate(date: now(), timeZone: profile.timeZone) {
             self.asOf = today
             self.monthKey = LibraryMonthKey(containing: today)
         } else {
+            self.asOf = nil
             self.monthKey = LibraryMonthKey(year: 2000, month: 1)
         }
     }
@@ -201,6 +221,146 @@ final class LibraryModel {
     // MARK: Derived values
 
     var observedDayCount: Int { galleryItems.count }
+    var hasSearchQuery: Bool {
+        !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func setSearchQuery(_ query: String) {
+        guard query != searchQuery else { return }
+        searchQuery = query
+        scheduleSearch()
+    }
+
+    func setSearchFilter(_ filter: LibrarySearchFilter) {
+        guard filter != searchFilter else { return }
+        searchFilter = filter
+        scheduleSearch()
+    }
+
+    func setSearchFavoritesOnly(_ favoritesOnly: Bool) {
+        guard favoritesOnly != searchFavoritesOnly else { return }
+        searchFavoritesOnly = favoritesOnly
+        scheduleSearch()
+    }
+
+    private func scheduleSearch() {
+        searchTask?.cancel()
+        searchTask = nil
+        searchGeneration &+= 1
+        let token = searchGeneration
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !query.isEmpty else {
+            searchResults = []
+            searchState = .idle
+            return
+        }
+        guard let snapshot else {
+            searchResults = []
+            searchState = .loading
+            return
+        }
+
+        let snapshotVersion = searchSnapshotVersion
+        let scope = searchFilter.scope(for: market, favoritesOnly: searchFavoritesOnly)
+        searchResults = []
+        searchState = .loading
+        searchTask = Task { [weak self, snapshot] in
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+                guard let self else { return }
+                let index = await self.searchIndex(for: snapshot, version: snapshotVersion)
+                try Task.checkCancellation()
+                guard self.searchGeneration == token,
+                      self.searchSnapshotVersion == snapshotVersion
+                else {
+                    return
+                }
+                let results = try await index.search(query: query, scope: scope)
+                try Task.checkCancellation()
+                guard self.searchGeneration == token,
+                      self.searchSnapshotVersion == snapshotVersion
+                else {
+                    return
+                }
+                self.searchResults = results
+                self.searchState = .ready
+            } catch is CancellationError {
+                return
+            } catch {
+                guard let self, self.searchGeneration == token else { return }
+                self.searchState = .failed(Self.describe(error))
+            }
+        }
+    }
+
+    private func searchIndex(
+        for snapshot: RepositorySnapshot,
+        version: Int
+    ) async -> TimelineSearchIndex {
+        if let timelineSearchIndex, searchIndexSnapshotVersion == version {
+            return timelineSearchIndex
+        }
+        if searchIndexBuildVersion != version || timelineSearchIndexTask == nil {
+            searchIndexBuildVersion = version
+            timelineSearchIndexTask = Task.detached(priority: .userInitiated) {
+                TimelineSearchIndex(snapshot: snapshot)
+            }
+        }
+        let buildTask = timelineSearchIndexTask!
+        let index = await buildTask.value
+        guard searchSnapshotVersion == version else { return index }
+        timelineSearchIndex = index
+        searchIndexSnapshotVersion = version
+        timelineSearchIndexTask = nil
+        searchIndexBuildVersion = nil
+        return index
+    }
+
+    /// Fields consumed by TimelineSearchIndex, including the source records
+    /// retained in each TimelineSearchResult. Asset revisions are separate:
+    /// they refresh the image view without rebuilding this index.
+    private static func searchInputsChanged(
+        from previous: RepositorySnapshot?,
+        to current: RepositorySnapshot
+    ) -> Bool {
+        guard let previous else { return true }
+        return previous.occurrences != current.occurrences
+            || previous.metadata != current.metadata
+            || previous.wallpapers != current.wallpapers
+            || previous.stories != current.stories
+            || previous.favoriteWallpaperIDs != current.favoriteWallpaperIDs
+    }
+
+    private static func sameSearchResources(
+        _ lhs: [CachedImageAsset], _ rhs: [CachedImageAsset]
+    ) -> Bool {
+        lhs.elementsEqual(rhs) {
+            $0.wallpaperID == $1.wallpaperID
+                && $0.kind == $1.kind
+                && $0.relativePath == $1.relativePath
+                && $0.byteCount == $1.byteCount
+        }
+    }
+
+    private func invalidateSearchIndex(restartSearch: Bool = true) {
+        searchTask?.cancel()
+        searchTask = nil
+        searchGeneration &+= 1
+        timelineSearchIndexTask?.cancel()
+        timelineSearchIndexTask = nil
+        timelineSearchIndex = nil
+        searchIndexSnapshotVersion = nil
+        searchIndexBuildVersion = nil
+        searchSnapshotVersion &+= 1
+        searchResults = []
+        if hasSearchQuery {
+            searchState = .loading
+            if restartSearch { scheduleSearch() }
+        } else {
+            searchState = .idle
+        }
+    }
 
     var favoriteImageCount: Int {
         Set(galleryItems.filter(\.isFavorite).map(\.wallpaperID)).count
@@ -244,6 +404,8 @@ final class LibraryModel {
         )
     }
 
+    // MARK: Search
+
     // MARK: Loading
 
     func load() async {
@@ -262,6 +424,7 @@ final class LibraryModel {
         guard resolved != market else { return }
         market = resolved
         resetForMarketChange()
+        asOf = nil
         if let profile = BingMarketProfile.profile(for: resolved),
            let today = LocalDate(date: now(), timeZone: profile.timeZone) {
             asOf = today
@@ -281,6 +444,7 @@ final class LibraryModel {
 
     private func resetForMarketChange() {
         generation += 1
+        invalidateSearchIndex(restartSearch: false)
         snapshot = nil
         galleryItems = []
         month = nil
@@ -300,16 +464,12 @@ final class LibraryModel {
             loadState = .loading
         }
 
-        guard let profile = BingMarketProfile.profile(for: market) else {
-            loadState = .failed(MacLocalizedString.resolve("不支持这个地区，它不在可选的 Bing 地区中。", locale: WallpaperInterfaceLocale.current))
-            return
-        }
-        guard let today = LocalDate(date: now(), timeZone: profile.timeZone) else {
-            loadState = .failed(MacLocalizedString.resolve("无法计算该地区的来源日期", locale: WallpaperInterfaceLocale.current))
-            return
-        }
+        let profile = BingMarketProfile.profile(for: market)
+        let today = profile.flatMap { LocalDate(date: now(), timeZone: $0.timeZone) }
         asOf = today
-        if monthKey > LibraryMonthKey(containing: today) {
+        if let today,
+           monthKey > LibraryMonthKey(containing: today),
+           searchSelectionKey.map({ LibraryMonthKey(containing: $0.localDate) != monthKey }) ?? true {
             monthKey = LibraryMonthKey(containing: today)
         }
 
@@ -318,20 +478,61 @@ final class LibraryModel {
             let snapshot = await repository.snapshot()
             try Task.checkCancellation()
             guard token == generation else { return }
+            let searchInputsChanged = Self.searchInputsChanged(from: self.snapshot, to: snapshot)
+            let searchResourcesChanged = self.snapshot.map {
+                !Self.sameSearchResources($0.assets, snapshot.assets)
+                    || !Self.sameSearchResources($0.missingAssets, snapshot.missingAssets)
+            } ?? false
             self.snapshot = snapshot
             availableMarkets = LibraryMarketBuilder.availableMarkets(snapshot: snapshot)
             galleryItems = LibraryGalleryBuilder.items(snapshot: snapshot, market: market)
-            month = try TimelineBuilder.month(
-                year: monthKey.year,
-                month: monthKey.month,
-                market: market,
-                asOf: today,
-                snapshot: snapshot
-            )
-            loadState = .ready
+            if searchInputsChanged {
+                invalidateSearchIndex()
+            } else if searchResourcesChanged && hasSearchQuery {
+                // The search view loads images in a task keyed by wallpaper ID.
+                // Re-running the query remounts those rows when the asset
+                // revision changes, while retaining the text index and version.
+                scheduleSearch()
+            }
+            if let today {
+                month = try TimelineBuilder.month(
+                    year: monthKey.year,
+                    month: monthKey.month,
+                    market: market,
+                    asOf: today,
+                    snapshot: snapshot
+                )
+                loadState = .ready
+            } else {
+                month = nil
+                let message = profile == nil
+                    ? MacLocalizedString.resolve("不支持这个地区，它不在可选的 Bing 地区中。", locale: WallpaperInterfaceLocale.current)
+                    : MacLocalizedString.resolve("无法计算该地区的来源日期", locale: WallpaperInterfaceLocale.current)
+                loadState = .failed(message)
+            }
 
-            if let selectedDate {
-                if month?.days.contains(where: { $0.date == selectedDate }) == true {
+            if let searchSelectionKey {
+                let keyMarket = BingMarketProfile.profile(for: searchSelectionKey.market)?.market
+                    ?? searchSelectionKey.market
+                if keyMarket == market {
+                    guard selectedDate == searchSelectionKey.localDate,
+                          let occurrence = snapshot.occurrences.first(where: {
+                              $0.id == searchSelectionKey
+                          })
+                    else {
+                        self.searchSelectionKey = nil
+                        selectedDate = nil
+                        selection = nil
+                        return
+                    }
+                    await rebuildSearchSelection(for: occurrence, expectedGeneration: token)
+                    return
+                }
+                self.searchSelectionKey = nil
+            }
+
+            if let selectedDate, let month {
+                if month.days.contains(where: { $0.date == selectedDate }) {
                     await rebuildSelection(for: selectedDate, expectedGeneration: token)
                 } else {
                     self.selectedDate = nil
@@ -339,6 +540,9 @@ final class LibraryModel {
                 }
             } else {
                 selection = nil
+                if month == nil {
+                    selectedDate = nil
+                }
             }
         } catch is CancellationError {
             return
@@ -351,6 +555,7 @@ final class LibraryModel {
     // MARK: Navigation
 
     func selectDate(_ date: LocalDate) async {
+        searchSelectionKey = nil
         let targetMonth = LibraryMonthKey(containing: date)
         if month == nil || monthKey != targetMonth {
             if snapshot == nil || asOf == nil {
@@ -401,10 +606,32 @@ final class LibraryModel {
         resetForMarketChange()
         selectedDate = date
         monthKey = LibraryMonthKey(containing: date)
-        if let profile = BingMarketProfile.profile(for: resolved),
-           let today = LocalDate(date: now(), timeZone: profile.timeZone) {
-            asOf = today
+        asOf = BingMarketProfile.profile(for: resolved)
+            .flatMap { LocalDate(date: now(), timeZone: $0.timeZone) }
+        await performReload()
+    }
+
+    /// Search results identify one stored occurrence, including its source,
+    /// market and source-local date.
+    func reveal(occurrence: WallpaperOccurrence) async {
+        reloadTask?.cancel()
+        reloadTask = nil
+        let resolvedMarket = BingMarketProfile.profile(for: occurrence.market)?.market
+            ?? occurrence.market
+        if resolvedMarket != market {
+            market = resolvedMarket
+            // A global search is independent of the browsing market. Keep its
+            // results mounted; only a current-market query needs a new scope.
+            if searchFilter == .currentMarket {
+                scheduleSearch()
+            }
+            selection = nil
         }
+        searchSelectionKey = occurrence.id
+        selectedDate = occurrence.localDate
+        monthKey = LibraryMonthKey(containing: occurrence.localDate)
+        asOf = BingMarketProfile.profile(for: resolvedMarket)
+            .flatMap { LocalDate(date: now(), timeZone: $0.timeZone) }
         await performReload()
     }
 
@@ -434,6 +661,9 @@ final class LibraryModel {
 
     private func moveMonth(to key: LibraryMonthKey) {
         guard let snapshot, let asOf else { return }
+        if let selectedDate, LibraryMonthKey(containing: selectedDate) != key {
+            searchSelectionKey = nil
+        }
         do {
             let newMonth = try TimelineBuilder.month(
                 year: key.year,
@@ -487,7 +717,7 @@ final class LibraryModel {
 
         switch day.state {
         case .observed:
-            let payload = await service.cachedPayload(market: market, key: day.id)
+            let payload = await service.cachedPayload(for: day.id)
             if Task.isCancelled { return }
             if let expectedGeneration, expectedGeneration != generation { return }
             guard selectedDate == date, market == day.market else { return }
@@ -502,6 +732,53 @@ final class LibraryModel {
             selection = .beforeObservationStart(day)
         case .future:
             selection = .future(day)
+        }
+    }
+
+    private func rebuildSearchSelection(
+        for occurrence: WallpaperOccurrence,
+        expectedGeneration: Int? = nil
+    ) async {
+        let resolvedMarket = BingMarketProfile.profile(for: occurrence.market)?.market ?? occurrence.market
+        guard resolvedMarket == market,
+              selectedDate == occurrence.localDate,
+              searchSelectionKey == occurrence.id,
+              let snapshot,
+              let storedOccurrence = snapshot.occurrences.first(where: { $0.id == occurrence.id })
+        else {
+            return
+        }
+
+        // Without a Bing profile, the source date is only an anchor for
+        // classifying this exact stored day; it is not presented as market today.
+        let detailAsOf = max(asOf ?? storedOccurrence.localDate, storedOccurrence.localDate)
+        let day = TimelineBuilder.day(
+            for: storedOccurrence.localDate,
+            market: storedOccurrence.market,
+            asOf: detailAsOf,
+            source: storedOccurrence.source,
+            snapshot: snapshot
+        )
+        guard day.content?.occurrence.id == storedOccurrence.id else { return }
+        if let expectedGeneration, expectedGeneration != generation { return }
+
+        selection = nil
+        isLoadingSelection = true
+        defer { isLoadingSelection = false }
+
+        let payload = await service.cachedPayload(for: storedOccurrence.id)
+        if Task.isCancelled { return }
+        if let expectedGeneration, expectedGeneration != generation { return }
+        guard selectedDate == storedOccurrence.localDate,
+              market == resolvedMarket,
+              searchSelectionKey == storedOccurrence.id
+        else {
+            return
+        }
+        if let payload {
+            selection = .observed(day, payload)
+        } else {
+            selection = .observedWithoutPayload(day)
         }
     }
 
@@ -558,6 +835,13 @@ final class LibraryModel {
         guard item.hasThumbnail else { return nil }
         guard let url = await thumbnailURL(for: item.wallpaperID) else { return nil }
         return await image(at: url, maxPixelSize: maxPixelSize)
+    }
+    func searchThumbnail(
+        for wallpaperID: WallpaperID,
+        maxPixelSize: Int = 480
+    ) async -> NSImage? {
+        guard snapshot?.availableThumbnailIDs.contains(wallpaperID) == true else { return nil }
+        return await image(at: await thumbnailURL(for: wallpaperID), maxPixelSize: maxPixelSize)
     }
 
     func calendarImage(

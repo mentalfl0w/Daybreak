@@ -447,9 +447,11 @@ struct TodayView: View {
                 .font(.caption)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-            Text(payload.isSourceDateToday ? MacLocalizedString.resolve("今日来源", locale: WallpaperInterfaceLocale.current) : MacLocalizedString.resolve("最新来源日期", locale: WallpaperInterfaceLocale.current))
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+            if let isToday = payload.isSourceDateToday {
+                Text(isToday ? MacLocalizedString.resolve("今日来源", locale: WallpaperInterfaceLocale.current) : MacLocalizedString.resolve("最新来源日期", locale: WallpaperInterfaceLocale.current))
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
         }
     }
 

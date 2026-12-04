@@ -105,6 +105,14 @@ struct LibraryTests {
             hasUnavailableStory: false
         )
     }
+    @MainActor
+    private func waitForSearch(_ model: LibraryModel) async {
+        for _ in 0..<100 {
+            if model.searchState != .loading { return }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
 
     // MARK: Month and weekday math
 
@@ -133,6 +141,26 @@ struct LibraryTests {
         #expect(
             LibraryMonthKey(containing: date("2024-02-29"))
                 == LibraryMonthKey(year: 2024, month: 2)
+        )
+    }
+
+    @Test("search market and favorite filters combine independently")
+    func searchFilterCombinations() {
+        #expect(
+            LibrarySearchFilter.allMarkets.scope(for: .zhCN, favoritesOnly: false)
+                == TimelineSearchScope(markets: [], favoritesOnly: false)
+        )
+        #expect(
+            LibrarySearchFilter.allMarkets.scope(for: .zhCN, favoritesOnly: true)
+                == TimelineSearchScope(markets: [], favoritesOnly: true)
+        )
+        #expect(
+            LibrarySearchFilter.currentMarket.scope(for: .zhCN, favoritesOnly: false)
+                == TimelineSearchScope(markets: [.zhCN], favoritesOnly: false)
+        )
+        #expect(
+            LibrarySearchFilter.currentMarket.scope(for: .zhCN, favoritesOnly: true)
+                == TimelineSearchScope(markets: [.zhCN], favoritesOnly: true)
         )
     }
 
@@ -406,6 +434,526 @@ struct LibraryTests {
         await model.toggleFavorite(imageID)
         #expect(model.favoriteImageCount == 0)
         #expect(model.galleryItems.allSatisfy { !$0.isFavorite })
+    }
+    @Test("equivalent reload preserves completed search results and index version")
+    @MainActor
+    func equivalentReloadPreservesSearchResults() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "DaybreakLibraryEquivalentSearch-\(UUID().uuidString)",
+                isDirectory: true
+            )
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let target = occurrence("2027-01-14", imageID: "equivalent-search")
+        _ = try await service.repository.upsertOccurrences([target])
+        _ = try await service.repository.upsertMetadata([
+            WallpaperMetadataRecord(
+                key: target.id,
+                wallpaperID: target.wallpaperID,
+                title: "Equivalent reload title",
+                copyright: "Local source",
+                originalLocale: "en-US",
+                fetchedAt: Self.fixedNow
+            )
+        ])
+
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        await model.load()
+        model.setSearchQuery("equivalent reload")
+        await waitForSearch(model)
+        #expect(model.searchState == .ready)
+        #expect(model.searchResults.count == 1)
+        let results = model.searchResults
+        let version = model.searchSnapshotVersion
+
+        await model.reload()
+
+        #expect(model.searchState == .ready)
+        #expect(model.searchResults == results)
+        #expect(model.searchSnapshotVersion == version)
+    }
+
+    @Test("asset revisions refresh search rows without rebuilding the text index")
+    @MainActor
+    func assetOnlyReloadRefreshesSearchRows() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "DaybreakLibrarySearchAssetRevision-\(UUID().uuidString)",
+                isDirectory: true
+            )
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let imageID = image("search-asset-revision")
+        let target = occurrence("2027-01-14", imageID: "search-asset-revision")
+        _ = try await service.repository.upsertOccurrences([target])
+        let imageData = Data(base64Encoded: Self.syntheticPNGBase64)!
+        _ = try await service.repository.storeAsset(
+            imageData,
+            kind: .thumbnail,
+            for: imageID,
+            fileExtension: "png"
+        )
+
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        await model.load()
+        model.setSearchQuery("2027-01-14")
+        await waitForSearch(model)
+        #expect(model.searchResults.count == 1)
+        let version = model.searchSnapshotVersion
+
+        _ = try await service.repository.markAssetAccessed(
+            kind: .thumbnail,
+            for: imageID,
+            at: Self.fixedNow.addingTimeInterval(60)
+        )
+        await model.reload()
+        #expect(model.searchState == .ready)
+        #expect(model.searchResults.count == 1)
+        #expect(model.searchSnapshotVersion == version)
+
+        _ = try await service.repository.storeAsset(
+            imageData,
+            kind: .thumbnail,
+            for: imageID,
+            fileExtension: "png"
+        )
+        await model.reload()
+
+        #expect(model.searchState == .loading)
+        #expect(model.searchResults.isEmpty)
+        #expect(model.searchSnapshotVersion == version)
+        await waitForSearch(model)
+        #expect(model.searchState == .ready)
+        #expect(model.searchResults.count == 1)
+        #expect(model.searchSnapshotVersion == version)
+    }
+
+    @Test("favorite, story and archive changes refresh search results")
+    @MainActor
+    func favoriteStoryAndArchiveChangesRefreshSearchResults() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "DaybreakLibrarySearchContentChanges-\(UUID().uuidString)",
+                isDirectory: true
+            )
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let seed = occurrence("2027-01-14", imageID: "search-content-seed")
+        _ = try await service.repository.upsertOccurrences([seed])
+        _ = try await service.repository.upsertMetadata([
+            WallpaperMetadataRecord(
+                key: seed.id,
+                wallpaperID: seed.wallpaperID,
+                title: "Favorite search marker",
+                copyright: "Local source",
+                originalLocale: "en-US",
+                fetchedAt: Self.fixedNow
+            )
+        ])
+
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        await model.load()
+        model.setSearchFavoritesOnly(true)
+        model.setSearchQuery("favorite search marker")
+        await waitForSearch(model)
+        #expect(model.searchResults.isEmpty)
+        let beforeFavorite = model.searchSnapshotVersion
+
+        await model.toggleFavorite(seed.wallpaperID)
+        await waitForSearch(model)
+        #expect(model.searchResults.map(\.occurrence.id) == [seed.id])
+        #expect(model.searchSnapshotVersion != beforeFavorite)
+
+        model.setSearchFavoritesOnly(false)
+        model.setSearchQuery("attached story marker")
+        await waitForSearch(model)
+        #expect(model.searchResults.isEmpty)
+        let beforeStory = model.searchSnapshotVersion
+        let story = try #require(
+            DailyStoryRecord(
+                id: "library-search-story-update",
+                source: seed.source,
+                market: seed.market,
+                date: seed.localDate,
+                associatedWallpaperID: seed.wallpaperID,
+                headline: "Attached story marker",
+                body: "A newly archived story",
+                originalLocale: "en-US",
+                fetchedAt: Self.fixedNow,
+                availability: .available
+            )
+        )
+        _ = try await service.repository.upsertStories([story])
+        await model.reload()
+        await waitForSearch(model)
+        #expect(model.searchResults.count == 1)
+        #expect(model.searchResults.first?.storyMatch?.story?.id == story.id)
+        #expect(model.searchSnapshotVersion != beforeStory)
+
+        model.setSearchQuery("new archive marker")
+        await waitForSearch(model)
+        #expect(model.searchResults.isEmpty)
+        let beforeArchive = model.searchSnapshotVersion
+        let archived = occurrence("2027-01-15", imageID: "search-content-archive")
+        _ = try await service.repository.upsertOccurrences([archived])
+        _ = try await service.repository.upsertMetadata([
+            WallpaperMetadataRecord(
+                key: archived.id,
+                wallpaperID: archived.wallpaperID,
+                title: "New archive marker",
+                copyright: "Local source",
+                originalLocale: "en-US",
+                fetchedAt: Self.fixedNow
+            )
+        ])
+        await model.reload()
+        await waitForSearch(model)
+        #expect(model.searchResults.map(\.occurrence.id) == [archived.id])
+        #expect(model.searchSnapshotVersion != beforeArchive)
+    }
+
+    @Test("latest query wins across reloads and market changes")
+    @MainActor
+    func latestQueryWinsAcrossReloadAndMarketChanges() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "DaybreakLibrarySearchQueryRace-\(UUID().uuidString)",
+                isDirectory: true
+            )
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let zhOccurrence = occurrence("2027-01-14", market: .zhCN, imageID: "query-race-zh")
+        _ = try await service.repository.upsertOccurrences([zhOccurrence])
+        _ = try await service.repository.upsertMetadata([
+            WallpaperMetadataRecord(
+                key: zhOccurrence.id,
+                wallpaperID: zhOccurrence.wallpaperID,
+                title: "Old query marker",
+                copyright: "Local source",
+                originalLocale: "en-US",
+                fetchedAt: Self.fixedNow
+            )
+        ])
+
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        await model.load()
+        model.setSearchFilter(.currentMarket)
+        model.setSearchQuery("old query marker")
+        await waitForSearch(model)
+        #expect(model.searchResults.map(\.occurrence.id) == [zhOccurrence.id])
+
+        let enOccurrence = occurrence("2027-01-15", market: .enUS, imageID: "query-race-en")
+        _ = try await service.repository.upsertOccurrences([enOccurrence])
+        _ = try await service.repository.upsertMetadata([
+            WallpaperMetadataRecord(
+                key: enOccurrence.id,
+                wallpaperID: enOccurrence.wallpaperID,
+                title: "New query marker",
+                copyright: "Local source",
+                originalLocale: "en-US",
+                fetchedAt: Self.fixedNow
+            )
+        ])
+        model.setSearchQuery("stale request marker")
+        let reload = Task { await model.reload() }
+        await Task.yield()
+        model.setSearchQuery("new query marker")
+        await reload.value
+        await waitForSearch(model)
+        #expect(model.searchResults.isEmpty)
+
+        model.updateMarket(.enUS)
+        await model.load()
+        await waitForSearch(model)
+        #expect(model.searchResults.map(\.occurrence.id) == [enOccurrence.id])
+
+        model.setSearchQuery("old query marker")
+        model.setSearchQuery("new query marker")
+        let firstReload = Task { await model.reload() }
+        let secondReload = Task { await model.reload() }
+        await firstReload.value
+        await secondReload.value
+        await waitForSearch(model)
+        #expect(model.searchResults.map(\.occurrence.id) == [enOccurrence.id])
+    }
+
+
+    @Test("revealing results preserves global search and refilters the current market")
+    @MainActor
+    func revealKeepsOrRefiltersSearchResultsByScope() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "DaybreakLibrarySearchRevealScope-\(UUID().uuidString)",
+                isDirectory: true
+            )
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let zhOccurrence = occurrence("2027-01-14", market: .zhCN, imageID: "reveal-scope-zh")
+        let enOccurrence = occurrence("2027-01-15", market: .enUS, imageID: "reveal-scope-en")
+        _ = try await service.repository.upsertOccurrences([zhOccurrence, enOccurrence])
+        _ = try await service.repository.upsertMetadata([
+            WallpaperMetadataRecord(
+                key: zhOccurrence.id,
+                wallpaperID: zhOccurrence.wallpaperID,
+                title: "Shared reveal phrase",
+                copyright: "Local source",
+                originalLocale: "en-US",
+                fetchedAt: Self.fixedNow
+            ),
+            WallpaperMetadataRecord(
+                key: enOccurrence.id,
+                wallpaperID: enOccurrence.wallpaperID,
+                title: "Shared reveal phrase",
+                copyright: "Local source",
+                originalLocale: "en-US",
+                fetchedAt: Self.fixedNow
+            )
+        ])
+
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        await model.load()
+        model.setSearchQuery("shared reveal phrase")
+        await waitForSearch(model)
+        #expect(model.searchResults.count == 2)
+        let globalResults = model.searchResults
+        let searchVersion = model.searchSnapshotVersion
+
+        await model.reveal(occurrence: enOccurrence)
+        #expect(model.market == .enUS)
+        #expect(model.searchState == .ready)
+        #expect(model.searchResults == globalResults)
+        #expect(model.searchSnapshotVersion == searchVersion)
+
+        model.setSearchFilter(.currentMarket)
+        await waitForSearch(model)
+        #expect(model.searchResults.map(\.occurrence.id) == [enOccurrence.id])
+        let currentMarketVersion = model.searchSnapshotVersion
+
+        await model.reveal(occurrence: zhOccurrence)
+        await waitForSearch(model)
+        #expect(model.market == .zhCN)
+        #expect(model.searchResults.map(\.occurrence.id) == [zhOccurrence.id])
+        #expect(model.searchSnapshotVersion == currentMarketVersion)
+
+        let sameMarketResults = model.searchResults
+        await model.reveal(occurrence: zhOccurrence)
+        #expect(model.searchState == .ready)
+        #expect(model.searchResults == sameMarketResults)
+        #expect(model.searchSnapshotVersion == currentMarketVersion)
+    }
+
+    @Test("search results reveal the exact source and stored future occurrence")
+    @MainActor
+    func searchResultsRevealExactOccurrence() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "DaybreakLibrarySearchReveal-\(UUID().uuidString)",
+                isDirectory: true
+            )
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let source = SourceID("synthetic")
+        let sourceOccurrence = WallpaperOccurrence(
+            source: source,
+            market: .zhCN,
+            localDate: date("2027-01-14"),
+            wallpaperID: WallpaperID(source: source, sourceImageID: "search-source")
+        )
+        let futureOccurrence = occurrence("2027-02-01", imageID: "search-future")
+        _ = try await service.repository.upsertOccurrences([
+            sourceOccurrence,
+            futureOccurrence
+        ])
+
+        let snapshot = await service.repository.snapshot()
+        let index = TimelineSearchIndex(snapshot: snapshot)
+        let sourceResults = try await index.search(query: "2027-01-14")
+        let sourceResult = try #require(sourceResults.first)
+        let futureResults = try await index.search(query: "2027-02-01")
+        let futureResult = try #require(futureResults.first)
+
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        await model.load()
+
+        await model.reveal(occurrence: sourceResult.occurrence)
+        let sourceSelection = try #require(model.selection)
+        guard case .observed(let sourceDay, let sourcePayload) = sourceSelection else {
+            Issue.record("Expected search to reveal the exact non-Bing occurrence")
+            return
+        }
+        #expect(sourceDay.id == sourceOccurrence.id)
+        #expect(sourcePayload.occurrence.id == sourceOccurrence.id)
+
+        await model.toggleFavorite(sourceOccurrence.wallpaperID)
+        let favoritedSelection = try #require(model.selection)
+        guard case .observed(let favoritedDay, let favoritedPayload) = favoritedSelection else {
+            Issue.record("Expected favoriting to preserve the exact search occurrence")
+            return
+        }
+        #expect(favoritedDay.id == sourceOccurrence.id)
+        #expect(favoritedDay.content?.isFavorite == true)
+        #expect(favoritedPayload.occurrence.id == sourceOccurrence.id)
+        model.goToCurrentMonth()
+        await model.reload()
+        guard case .observed(let reloadedDay, _) = model.selection else {
+            Issue.record("Expected same-month navigation to preserve the search occurrence")
+            return
+        }
+        #expect(reloadedDay.id == sourceOccurrence.id)
+
+
+        await model.reveal(occurrence: futureResult.occurrence)
+        let futureSelection = try #require(model.selection)
+        guard case .observed(let futureDay, let futurePayload) = futureSelection else {
+            Issue.record("Expected search to reveal a stored future occurrence")
+            return
+        }
+        #expect(futureDay.id == futureOccurrence.id)
+        #expect(futurePayload.occurrence.id == futureOccurrence.id)
+        await model.toggleFavorite(futureOccurrence.wallpaperID)
+        guard case .observed(let favoritedFutureDay, _) = model.selection else {
+            Issue.record("Expected favoriting to preserve the future search occurrence")
+            return
+        }
+        #expect(favoritedFutureDay.id == futureOccurrence.id)
+        #expect(favoritedFutureDay.content?.isFavorite == true)
+    }
+
+    @Test("search opens exact unsupported local occurrences and keeps the chosen detail")
+    @MainActor
+    func searchRevealsUnsupportedLocalOccurrence() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "DaybreakLibraryUnsupportedSearch-\(UUID().uuidString)",
+                isDirectory: true
+            )
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let unsupportedMarket = Market("pt-PT")
+        let source = SourceID("legacy-source")
+        let targetImage = WallpaperID(source: source, sourceImageID: "exact-search")
+        let target = WallpaperOccurrence(
+            source: source,
+            market: unsupportedMarket,
+            localDate: date("2026-12-29"),
+            wallpaperID: targetImage
+        )
+        let neighborSource = SourceID("neighbor-source")
+        let neighborImage = WallpaperID(source: neighborSource, sourceImageID: "neighbor")
+        let neighbor = WallpaperOccurrence(
+            source: neighborSource,
+            market: unsupportedMarket,
+            localDate: target.localDate,
+            wallpaperID: neighborImage
+        )
+        let neighborStory = try #require(
+            DailyStoryRecord(
+                id: "unsupported-neighbor-story",
+                source: neighborSource,
+                market: unsupportedMarket,
+                date: target.localDate,
+                associatedWallpaperID: neighborImage,
+                headline: "Neighbor story",
+                body: "Must not be borrowed",
+                originalLocale: "pt-PT",
+                fetchedAt: Self.fixedNow,
+                availability: .available
+            )
+        )
+        _ = try await service.repository.upsertOccurrences([target, neighbor])
+        _ = try await service.repository.upsertMetadata([
+            WallpaperMetadataRecord(
+                key: target.id,
+                wallpaperID: targetImage,
+                title: "Exact local title",
+                copyright: "Local photographer",
+                originalLocale: "pt-PT",
+                fetchedAt: Self.fixedNow
+            )
+        ])
+        _ = try await service.repository.upsertStories([neighborStory])
+        _ = try await service.repository.storeAsset(
+            Data([0x01]),
+            kind: .thumbnail,
+            for: targetImage,
+            fileExtension: "png"
+        )
+
+        let snapshot = await service.repository.snapshot()
+        let index = TimelineSearchIndex(snapshot: snapshot)
+        let results = try await index.search(query: "Exact local title")
+        let result = try #require(results.first { $0.occurrence.id == target.id })
+
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        await model.load()
+        #expect(model.searchFilter == .allMarkets)
+        #expect(!model.searchFavoritesOnly)
+
+        let browserDate = date("2027-01-14")
+        await model.selectDate(browserDate)
+        let browserMonth = model.monthKey
+        let browserSelection = model.selection
+        model.setSearchQuery("Exact local title")
+        model.setSearchFilter(.currentMarket)
+        model.setSearchFavoritesOnly(true)
+        #expect(model.monthKey == browserMonth)
+        #expect(model.selectedDate == browserDate)
+        #expect(model.selection == browserSelection)
+        model.setSearchQuery("")
+        model.setSearchFilter(.allMarkets)
+        model.setSearchFavoritesOnly(false)
+
+        model.setSearchQuery("Exact local title")
+        await model.reveal(occurrence: result.occurrence)
+        guard case .observed(let day, let payload) = model.selection else {
+            Issue.record("Expected the stored unsupported occurrence detail")
+            return
+        }
+        #expect(model.market == unsupportedMarket)
+        #expect(model.month == nil)
+        #expect(day.id == target.id)
+        #expect(payload.key == target.id)
+        #expect(payload.wallpaperID == targetImage)
+        #expect(payload.sourceDate == target.localDate)
+        #expect(payload.marketToday == nil)
+        #expect(payload.isSourceDateToday == nil)
+        #expect(payload.thumbnailURL != nil)
+        #expect(payload.storyMatch?.story?.id != neighborStory.id)
+
+        await model.toggleFavorite(targetImage)
+        guard case .observed(let favoritedDay, let favoritedPayload) = model.selection else {
+            Issue.record("Expected favorite reload to preserve the exact local occurrence")
+            return
+        }
+        #expect(favoritedDay.id == target.id)
+        #expect(favoritedDay.content?.isFavorite == true)
+        #expect(favoritedPayload.key == target.id)
+
+        model.setSearchQuery("")
+        #expect(!model.hasSearchQuery)
+        #expect(model.market == unsupportedMarket)
+        #expect(model.selectedDate == target.localDate)
+        guard case .observed(let closedSearchDay, let closedSearchPayload) = model.selection else {
+            Issue.record("Closing search must keep its explicitly selected local detail")
+            return
+        }
+        #expect(closedSearchDay.id == target.id)
+        #expect(closedSearchPayload.key == target.id)
     }
 
     @Test("market switches preserve the calendar month and selected date")
