@@ -1,5 +1,23 @@
 import Foundation
 
+private final class AuthorizedFolderEnumerationFailure: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedError: (any Error)?
+
+    func record(_ error: any Error) {
+        lock.lock()
+        storedError = error
+        lock.unlock()
+    }
+
+    var error: (any Error)? {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedError
+    }
+}
+
+
 // MARK: - Coordination
 
 protocol AuthorizedFolderCoordinating: Sendable {
@@ -1261,14 +1279,156 @@ public actor AuthorizedFolderStore {
         }
     }
 
-    /// Lists direct children of a folder (the root when `relativePath` is
-    /// empty). Returned paths are relative to the authorized folder root and
-    /// symbolic links are omitted. Non-materialized iCloud items are reported
-    /// with `isDownloaded == false`.
+    /// Performs a compare-and-replace while one coordinated write lock is
+    /// held. The validator may only classify the current file; it cannot
+    /// authorize replacing a valid conflict.
+    func replacePublicationFile(
+        _ data: Data,
+        relativePath: String,
+        classifyExisting: @escaping @Sendable (URL) -> CloudSyncPublicationFileDisposition
+    ) async throws -> CloudSyncPublicationWriteResult {
+        let session = try requireSession()
+        let components = try AuthorizedFolderPath.validate(relativePath: relativePath, allowRoot: false)
+        let target = AuthorizedFolderPath.target(root: session.url, components: components)
+        let generation = session.descriptor.generation
+        let environment = self.environment
+        let sink = diagnosticSink()
+        return try await runOperation(generation: generation) {
+            try AuthorizedFolderPath.checkCancellation(generation)
+            let lease = try environment.beginAccess(
+                url: session.url,
+                accessKind: session.descriptor.accessKind
+            )
+            defer { lease.stop() }
+            try AuthorizedFolderPath.prepareParentDirectories(
+                root: session.url,
+                canonicalRoot: session.canonicalRoot,
+                components: components,
+                relativePath: relativePath
+            )
+            try AuthorizedFolderPath.validateTarget(
+                root: session.url,
+                canonicalRoot: session.canonicalRoot,
+                target: target,
+                allowRoot: false,
+                relativePath: relativePath
+            )
+            let targetExistedBefore = FileManager.default.fileExists(atPath: target.path)
+            if targetExistedBefore {
+                let values = try AuthorizedFolderPath.resourceValues(
+                    target,
+                    relativePath: relativePath
+                )
+                guard values.isSymbolicLink != true else {
+                    throw AuthorizedFolderError.unsafeSymbolicLink(relativePath: relativePath)
+                }
+                guard values.isDirectory != true else {
+                    throw AuthorizedFolderError.targetIsDirectory(relativePath: relativePath)
+                }
+                guard values.isRegularFile == true else {
+                    throw AuthorizedFolderError.targetIsNotFile(relativePath: relativePath)
+                }
+                guard AuthorizedFolderAvailability.isContentAvailable(values) else {
+                    throw AuthorizedFolderError.itemNotDownloaded(relativePath: relativePath)
+                }
+            }
+            sink(
+                "coordinate-start:stage=publication"
+                    + " target=\(targetExistedBefore ? "existing" : "missing")"
+            )
+            do {
+                return try environment.coordinating.coordinateWriting(at: target) { coordinatedURL in
+                    try AuthorizedFolderPath.checkCancellation(generation)
+                    let coordinatedTarget = try AuthorizedFolderPath.coordinatedURL(
+                        coordinatedURL,
+                        for: target,
+                        root: session.url,
+                        allowRoot: false,
+                        relativePath: relativePath
+                    )
+                    try AuthorizedFolderPath.rejectSymbolicLink(
+                        at: coordinatedTarget,
+                        relativePath: relativePath
+                    )
+                    if FileManager.default.fileExists(atPath: coordinatedTarget.path) {
+                        let values = try AuthorizedFolderPath.resourceValues(
+                            coordinatedTarget,
+                            relativePath: relativePath
+                        )
+                        guard values.isSymbolicLink != true else {
+                            throw AuthorizedFolderError.unsafeSymbolicLink(relativePath: relativePath)
+                        }
+                        guard values.isDirectory != true else {
+                            throw AuthorizedFolderError.targetIsDirectory(relativePath: relativePath)
+                        }
+                        guard values.isRegularFile == true else {
+                            throw AuthorizedFolderError.targetIsNotFile(relativePath: relativePath)
+                        }
+                        guard AuthorizedFolderAvailability.isContentAvailable(values) else {
+                            throw AuthorizedFolderError.itemNotDownloaded(relativePath: relativePath)
+                        }
+                        switch classifyExisting(coordinatedTarget) {
+                        case .exactMatch:
+                            return .matched
+                        case .validConflict:
+                            return .conflict
+                        case .unavailable:
+                            return .deferred
+                        case .corrupt:
+                            break
+                        }
+                    }
+
+                    // The check above and replacement below are both inside
+                    // this coordinated write accessor. `.atomic` makes the
+                    // corrupt file replacement indivisible to readers.
+                    do {
+                        try data.write(to: coordinatedTarget, options: .atomic)
+                    } catch {
+                        throw AuthorizedFolderPath.mapFileError(error, relativePath: relativePath)
+                    }
+                    switch classifyExisting(coordinatedTarget) {
+                    case .exactMatch:
+                        return .written
+                    case .validConflict:
+                        return .conflict
+                    case .corrupt, .unavailable:
+                        return .deferred
+                    }
+                }
+            } catch let error as AuthorizedFolderError {
+                if case .coordinatedAccessFailed = error {
+                    sink("coordinate-failed:stage=publication reason=coordination")
+                }
+                throw error
+            }
+        }
+    }
+
+    /// Lists direct children. `maximumEntries` bounds enumeration when a caller
+    /// needs a complete-capacity check; the caller requests one extra entry to
+    /// distinguish an exact limit from truncation.
     public func listDirectory(
         relativePath: String = "",
         includingHiddenFiles: Bool = false
     ) async throws -> [AuthorizedFolderEntry] {
+        try await listDirectory(
+            relativePath: relativePath,
+            includingHiddenFiles: includingHiddenFiles,
+            matching: nil,
+            maximumEntries: nil
+        )
+    }
+
+    func listDirectory(
+        relativePath: String,
+        includingHiddenFiles: Bool,
+        matching kind: AuthorizedFolderEntry.Kind?,
+        maximumEntries: Int?
+    ) async throws -> [AuthorizedFolderEntry] {
+        guard maximumEntries.map({ $0 > 0 }) ?? true else {
+            throw AuthorizedFolderError.invalidReadLimit
+        }
         let session = try requireSession()
         let components = try AuthorizedFolderPath.validate(relativePath: relativePath, allowRoot: true)
         let target = AuthorizedFolderPath.target(root: session.url, components: components)
@@ -1332,76 +1492,104 @@ public actor AuthorizedFolderStore {
                             targetExistedBefore: true
                         )
                     )
-                guard let actualComponents = AuthorizedFolderPath.relativeComponents(
-                    of: target,
-                    under: session.url
-                ) else {
-                    throw AuthorizedFolderError.pathEscapesAuthorizedFolder(
+                    guard let actualComponents = AuthorizedFolderPath.relativeComponents(
+                        of: target,
+                        under: session.url
+                    ) else {
+                        throw AuthorizedFolderError.pathEscapesAuthorizedFolder(
+                            relativePath: relativePath
+                        )
+                    }
+                    let actualPrefix = actualComponents.joined(separator: "/")
+                    let values = try AuthorizedFolderPath.resourceValues(
+                        coordinatedTarget,
                         relativePath: relativePath
                     )
-                }
-                let actualPrefix = actualComponents.joined(separator: "/")
-                let values: URLResourceValues
-                do {
-                    values = try coordinatedTarget.resourceValues(forKeys: AuthorizedFolderPath.itemKeys)
-                } catch {
-                    throw AuthorizedFolderPath.mapFileError(error, relativePath: relativePath)
-                }
-                guard values.isDirectory == true else {
-                    throw AuthorizedFolderError.targetIsNotDirectory(
-                        relativePath: relativePath.isEmpty ? "/" : relativePath
-                    )
-                }
-                let options: FileManager.DirectoryEnumerationOptions = includingHiddenFiles
-                    ? []
-                    : [.skipsHiddenFiles]
-                let children: [URL]
-                do {
-                    children = try FileManager.default.contentsOfDirectory(
+                    guard values.isDirectory == true else {
+                        throw AuthorizedFolderError.targetIsNotDirectory(
+                            relativePath: relativePath.isEmpty ? "/" : relativePath
+                        )
+                    }
+                    var options: FileManager.DirectoryEnumerationOptions = [
+                        .skipsSubdirectoryDescendants
+                    ]
+                    if !includingHiddenFiles {
+                        options.insert(.skipsHiddenFiles)
+                    }
+                    let enumerationFailure = AuthorizedFolderEnumerationFailure()
+                    guard let enumerator = FileManager.default.enumerator(
                         at: coordinatedTarget,
                         includingPropertiesForKeys: Array(AuthorizedFolderPath.itemKeys),
-                        options: options
-                    )
-                } catch {
-                    throw AuthorizedFolderPath.mapFileError(error, relativePath: relativePath)
-                }
-                var entries: [AuthorizedFolderEntry] = []
-                for child in children {
-                    try AuthorizedFolderPath.checkCancellation(generation)
-                    let name = child.lastPathComponent
-                    guard AuthorizedFolderPath.isSafeComponent(name) else {
-                        continue
-                    }
-                    let childValues: URLResourceValues
-                    do {
-                        childValues = try child.resourceValues(forKeys: AuthorizedFolderPath.itemKeys)
-                    } catch {
-                        continue
-                    }
-                    guard childValues.isSymbolicLink != true else {
-                        continue
-                    }
-                    let kind: AuthorizedFolderEntry.Kind
-                    if childValues.isDirectory == true {
-                        kind = .directory
-                    } else if childValues.isRegularFile == true {
-                        kind = .file
-                    } else {
-                        continue
-                    }
-                    let entryPath = actualPrefix.isEmpty ? name : actualPrefix + "/" + name
-                    entries.append(
-                        AuthorizedFolderEntry(
-                            relativePath: entryPath,
-                            kind: kind,
-                            fileSize: kind == .file ? childValues.fileSize : nil,
-                            modificationDate: childValues.contentModificationDate,
-                            isDownloaded: kind == .directory
-                                ? true
-                                : AuthorizedFolderAvailability.isContentAvailable(childValues)
+                        options: options,
+                        errorHandler: { _, error in
+                            enumerationFailure.record(error)
+                            return false
+                        }
+                    ) else {
+                        throw AuthorizedFolderPath.mapFileError(
+                            CocoaError(.fileReadUnknown),
+                            relativePath: relativePath
                         )
-                    )
-                }
+                    }
+                    var entries: [AuthorizedFolderEntry] = []
+                    if let maximumEntries {
+                        entries.reserveCapacity(maximumEntries)
+                    }
+                    while let child = enumerator.nextObject() as? URL {
+                        try AuthorizedFolderPath.checkCancellation(generation)
+                        let name = child.lastPathComponent
+                        guard AuthorizedFolderPath.isSafeComponent(name) else {
+                            continue
+                        }
+                        let childValues: URLResourceValues
+                        do {
+                            childValues = try child.resourceValues(
+                                forKeys: AuthorizedFolderPath.itemKeys
+                            )
+                        } catch {
+                            throw AuthorizedFolderPath.mapFileError(
+                                error,
+                                relativePath: relativePath
+                            )
+                        }
+                        guard childValues.isSymbolicLink != true else {
+                            enumerator.skipDescendants()
+                            continue
+                        }
+                        let childKind: AuthorizedFolderEntry.Kind
+                        if childValues.isDirectory == true {
+                            childKind = .directory
+                            enumerator.skipDescendants()
+                        } else if childValues.isRegularFile == true {
+                            childKind = .file
+                        } else {
+                            continue
+                        }
+                        guard kind == nil || kind == childKind else {
+                            continue
+                        }
+                        let entryPath = actualPrefix.isEmpty ? name : actualPrefix + "/" + name
+                        entries.append(
+                            AuthorizedFolderEntry(
+                                relativePath: entryPath,
+                                kind: childKind,
+                                fileSize: childKind == .file ? childValues.fileSize : nil,
+                                modificationDate: childValues.contentModificationDate,
+                                isDownloaded: childKind == .directory
+                                    ? true
+                                    : AuthorizedFolderAvailability.isContentAvailable(childValues)
+                            )
+                        )
+                        if let maximumEntries, entries.count >= maximumEntries {
+                            break
+                        }
+                    }
+                    if let error = enumerationFailure.error {
+                        throw AuthorizedFolderPath.mapFileError(
+                            error,
+                            relativePath: relativePath
+                        )
+                    }
                     return entries.sorted { $0.relativePath < $1.relativePath }
                 }
             } catch let error as AuthorizedFolderError {

@@ -50,6 +50,38 @@ public struct CloudSyncFolderEntry: Hashable, Sendable {
     }
 }
 
+/// Bounded result of enumerating direct children. `isComplete` is false when
+/// more matching entries exist than `maximumCount`; callers must not treat a
+/// truncated listing as a complete archive.
+public struct CloudSyncFolderDirectoryListing: Hashable, Sendable {
+    public let entries: [CloudSyncFolderEntry]
+    public let isComplete: Bool
+
+    public init(entries: [CloudSyncFolderEntry], isComplete: Bool) {
+        self.entries = entries
+        self.isComplete = isComplete
+    }
+}
+
+/// Validation result for one existing immutable publication path. This
+/// callback runs inside the folder store's coordinated write critical section.
+public enum CloudSyncPublicationFileDisposition: Hashable, Sendable {
+    case exactMatch
+    case validConflict
+    case corrupt
+    case unavailable
+}
+
+public enum CloudSyncPublicationWriteResult: Hashable, Sendable {
+    case written
+    case matched
+    case conflict
+    case deferred
+    case unsupported
+}
+
+
+
 /// Distinguishes why a folder path was rejected. The sync status shows this
 /// site so a device report can tell a genuinely missing file or bad name apart
 /// from a symbolic link or a path-spelling mismatch.
@@ -106,7 +138,51 @@ public protocol CloudSyncFolderAccessing: Sendable {
     func writeFile(_ data: Data, relativePath: String) async throws
     func directoryEntries(relativePath: String) async throws -> [CloudSyncFolderEntry]
     func requestFileDownload(relativePath: String) async throws
+    /// Lists up to `maximumCount` direct children of one kind and reports
+    /// truncation instead of silently treating a partial scan as complete.
+    func directoryEntries(
+        relativePath: String,
+        matching kind: CloudSyncFolderEntry.Kind,
+        maximumCount: Int
+    ) async throws -> CloudSyncFolderDirectoryListing
+    /// Checks an existing publication and, only when it is corrupt, replaces it
+    /// atomically while holding the same coordinated write access.
+    func writePublicationFile(
+        _ data: Data,
+        relativePath: String,
+        classifyExisting: @escaping @Sendable (URL) -> CloudSyncPublicationFileDisposition
+    ) async throws -> CloudSyncPublicationWriteResult
+
 }
+public extension CloudSyncFolderAccessing {
+    func directoryEntries(
+        relativePath: String,
+        matching kind: CloudSyncFolderEntry.Kind,
+        maximumCount: Int
+    ) async throws -> CloudSyncFolderDirectoryListing {
+        guard maximumCount >= 0 else {
+            throw CloudSyncFolderAccessError.other
+        }
+        let all = try await directoryEntries(relativePath: relativePath)
+        let matching = all.filter { $0.kind == kind }
+        return CloudSyncFolderDirectoryListing(
+            entries: Array(matching.prefix(maximumCount)),
+            isComplete: matching.count <= maximumCount
+        )
+    }
+
+    /// Conformers without a coordinated compare-and-replace primitive must
+    /// fail closed rather than risk overwriting a concurrent valid publication.
+    func writePublicationFile(
+        _ data: Data,
+        relativePath: String,
+        classifyExisting: @escaping @Sendable (URL) -> CloudSyncPublicationFileDisposition
+    ) async throws -> CloudSyncPublicationWriteResult {
+        .unsupported
+    }
+}
+
+
 
 // MARK: - Production adapter
 
@@ -173,6 +249,56 @@ extension AuthorizedFolderStore: CloudSyncFolderAccessing {
             throw Self.syncError(error)
         }
     }
+    public func directoryEntries(
+        relativePath: String,
+        matching kind: CloudSyncFolderEntry.Kind,
+        maximumCount: Int
+    ) async throws -> CloudSyncFolderDirectoryListing {
+        guard maximumCount >= 0, maximumCount < Int.max else {
+            throw CloudSyncFolderAccessError.other
+        }
+        do {
+            let authorizedKind: AuthorizedFolderEntry.Kind =
+                kind == .directory ? .directory : .file
+            let entries = try await listDirectory(
+                relativePath: relativePath,
+                includingHiddenFiles: false,
+                matching: authorizedKind,
+                maximumEntries: maximumCount + 1
+            )
+            let converted = entries.prefix(maximumCount).map { entry in
+                CloudSyncFolderEntry(
+                    name: entry.relativePath.split(separator: "/").last.map(String.init) ?? "",
+                    kind: entry.kind == .directory ? .directory : .file,
+                    byteCount: entry.fileSize,
+                    isDownloaded: entry.isDownloaded
+                )
+            }
+            return CloudSyncFolderDirectoryListing(
+                entries: Array(converted),
+                isComplete: entries.count <= maximumCount
+            )
+        } catch {
+            throw Self.syncError(error)
+        }
+    }
+
+    public func writePublicationFile(
+        _ data: Data,
+        relativePath: String,
+        classifyExisting: @escaping @Sendable (URL) -> CloudSyncPublicationFileDisposition
+    ) async throws -> CloudSyncPublicationWriteResult {
+        do {
+            return try await replacePublicationFile(
+                data,
+                relativePath: relativePath,
+                classifyExisting: classifyExisting
+            )
+        } catch {
+            throw Self.syncError(error)
+        }
+    }
+
 
     public func requestFileDownload(relativePath: String) async throws {
         do {
@@ -386,6 +512,7 @@ enum CloudSyncFolderLayout {
     /// Download requests are non-blocking. A higher per-pass cap prevents the
     /// first few not-yet-materialized iCloud files from starving later files.
     static let maxDownloadRequestsPerPass = 256
+    static let maxAssetMaterializationsPerPass = 256
     static let maxMarkerBytes = 4_096
 
     static func deviceDirectory(_ deviceID: SyncDeviceID) -> String {
@@ -450,6 +577,8 @@ struct CloudSyncPersistedState: Codable, Equatable, Sendable {
     var publishedAssetDigests: [String: String] = [:]
     /// "<asset identity>|<digest>" entries that can never be materialized.
     var rejectedAssetKeys: [String] = []
+    var assetMaterializationCursor: String?
+
 
     init() {}
 
@@ -464,6 +593,7 @@ struct CloudSyncPersistedState: Codable, Equatable, Sendable {
         case publishedRecordDigests
         case publishedAssetDigests
         case rejectedAssetKeys
+        case assetMaterializationCursor
     }
 
     init(from decoder: any Decoder) throws {
@@ -498,6 +628,10 @@ struct CloudSyncPersistedState: Codable, Equatable, Sendable {
             [String].self,
             forKey: .rejectedAssetKeys
         ) ?? []
+        self.assetMaterializationCursor = try container.decodeIfPresent(
+            String.self,
+            forKey: .assetMaterializationCursor
+        )
         normalize()
     }
 
@@ -526,6 +660,10 @@ struct CloudSyncPersistedState: Codable, Equatable, Sendable {
         rejectedAssetKeys = Array(Set(rejectedAssetKeys)).sorted()
         if rejectedAssetKeys.count > Self.maxRejectedAssets {
             rejectedAssetKeys = Array(rejectedAssetKeys.prefix(Self.maxRejectedAssets))
+        }
+        if let cursor = assetMaterializationCursor,
+           cursor.utf8.count > 2_048 {
+            assetMaterializationCursor = nil
         }
     }
 
