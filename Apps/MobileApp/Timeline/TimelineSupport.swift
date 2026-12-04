@@ -75,12 +75,6 @@ enum TimelineSection: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
-enum TimelineGalleryScope: String, CaseIterable, Identifiable, Sendable {
-    case all
-    case favorites
-
-    var id: String { rawValue }
-}
 
 enum TimelineRecapScope: String, CaseIterable, Identifiable, Sendable {
     case month
@@ -168,23 +162,6 @@ struct TimelineMonthKey: Hashable, Sendable, Comparable, Identifiable {
     }
 }
 
-// MARK: - Gallery values
-
-struct TimelineGalleryItem: Identifiable, Sendable {
-    let key: OccurrenceKey
-    let wallpaperID: WallpaperID
-    let title: String?
-    let copyright: String?
-    let hasThumbnail: Bool
-    let hasOriginal: Bool
-    let isFavorite: Bool
-    let hasAvailableStory: Bool
-    let hasUnavailableStory: Bool
-
-    var id: OccurrenceKey { key }
-    var date: LocalDate { key.localDate }
-    var market: Market { key.market }
-}
 
 /// One market's observation of the currently inspected date.
 struct TimelineMarketOccurrence: Identifiable, Sendable {
@@ -309,87 +286,6 @@ enum TimelineBanner: Equatable, Sendable, Identifiable {
 
 // MARK: - Builders
 
-enum TimelineGalleryBuilder {
-    static func items(
-        snapshot: RepositorySnapshot,
-        market: Market,
-        asOf: LocalDate,
-        scope: TimelineGalleryScope
-    ) -> [TimelineGalleryItem] {
-        let latest = OccurrenceIndex.latest(snapshot.occurrences)
-        let candidates: [WallpaperOccurrence]
-        switch scope {
-        case .all:
-            candidates = latest.filter { $0.market == market && $0.localDate <= asOf }
-        case .favorites:
-            candidates = latest.filter {
-                snapshot.favoriteWallpaperIDs.contains($0.wallpaperID)
-                    && $0.localDate <= asOf
-            }
-        }
-
-        let ordered = candidates.sorted { lhs, rhs in
-            if lhs.localDate != rhs.localDate { return lhs.localDate > rhs.localDate }
-            if lhs.market != rhs.market { return lhs.market < rhs.market }
-            return lhs.wallpaperID < rhs.wallpaperID
-        }
-
-        var seenFavorites: Set<WallpaperID> = []
-        var items: [TimelineGalleryItem] = []
-        items.reserveCapacity(ordered.count)
-        for occurrence in ordered {
-            if scope == .favorites,
-               !seenFavorites.insert(occurrence.wallpaperID).inserted {
-                continue
-            }
-            items.append(item(for: occurrence, snapshot: snapshot))
-        }
-        return items
-    }
-
-    static func undatedFavoriteCount(
-        snapshot: RepositorySnapshot,
-        asOf: LocalDate
-    ) -> Int {
-        let dated = Set(
-            OccurrenceIndex.latest(snapshot.occurrences)
-                .filter { $0.localDate <= asOf }
-                .map(\.wallpaperID)
-        )
-        return snapshot.favoriteWallpaperIDs.subtracting(dated).count
-    }
-
-    static func item(
-        for occurrence: WallpaperOccurrence,
-        snapshot: RepositorySnapshot
-    ) -> TimelineGalleryItem {
-        let key = occurrence.id
-        let metadata = snapshot.metadata(for: key)
-        let wallpaper = snapshot.wallpapers.first { $0.wallpaperID == occurrence.wallpaperID }
-        let match = StoryMatcher.match(
-            occurrence: occurrence,
-            metadata: metadata,
-            stories: snapshot.stories
-        )
-        let hasUnavailableStory: Bool
-        if case .unavailable = match {
-            hasUnavailableStory = true
-        } else {
-            hasUnavailableStory = false
-        }
-        return TimelineGalleryItem(
-            key: key,
-            wallpaperID: occurrence.wallpaperID,
-            title: metadata?.title ?? wallpaper?.canonicalTitle,
-            copyright: metadata?.copyright ?? wallpaper?.copyright,
-            hasThumbnail: snapshot.availableThumbnailIDs.contains(occurrence.wallpaperID),
-            hasOriginal: snapshot.availableOriginalIDs.contains(occurrence.wallpaperID),
-            isFavorite: snapshot.favoriteWallpaperIDs.contains(occurrence.wallpaperID),
-            hasAvailableStory: match.availableStory != nil,
-            hasUnavailableStory: hasUnavailableStory
-        )
-    }
-}
 
 enum TimelineDetailBuilder {
     static func detail(

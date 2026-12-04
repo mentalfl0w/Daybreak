@@ -79,6 +79,7 @@ targets:
     platform: macOS
     sources:
       - path: Apps/MacApp/Tests
+      - path: Apps/SharedTests
     dependencies:
       - target: Daybreak
       - package: DaybreakCore
@@ -156,6 +157,7 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: Apps/MobileApp/Tests
+      - path: Apps/SharedTests
     dependencies:
       - target: DaybreakMobile
       - package: DaybreakCore
