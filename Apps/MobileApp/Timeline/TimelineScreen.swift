@@ -20,12 +20,13 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
     private let model: TimelineModel
 
     @Binding private var path: [TimelineDetailRoute]
+    @Binding private var isTimelineSearchPresented: Bool
     /// Owned by the window shell with the model and path: the preview's apply
     /// button can run after the screen that presented it was replaced.
     private let shortcutHandoff: TimelineShortcutHandoff
     /// Presented by the window shell so a chrome swap cannot dismiss it.
     @Binding private var previewPresentation: WallpaperPreviewPresentation?
-    @State private var currentWindowSize: CGSize = .zero
+    @Binding private var currentWindowSize: CGSize
 
     @AppStorage(DaybreakShortcutGuideStorage.applyConfigured)
     private var applyShortcutConfigured = false
@@ -41,16 +42,20 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
         store: Store,
         navigation: MobileNavigationState,
         model: TimelineModel,
+        currentWindowSize: Binding<CGSize>,
         path: Binding<[TimelineDetailRoute]>,
         shortcutHandoff: TimelineShortcutHandoff,
-        previewPresentation: Binding<WallpaperPreviewPresentation?>
+        previewPresentation: Binding<WallpaperPreviewPresentation?>,
+        isTimelineSearchPresented: Binding<Bool>
     ) {
         self.store = store
         self.navigation = navigation
         self.model = model
+        _currentWindowSize = currentWindowSize
         self.shortcutHandoff = shortcutHandoff
         _path = path
         _previewPresentation = previewPresentation
+        _isTimelineSearchPresented = isTimelineSearchPresented
     }
 
     var body: some View {
@@ -155,6 +160,14 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
             // selector in the compact and Duo layouts.
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        isTimelineSearchPresented = true
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .accessibilityLabel(Text("搜索"))
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     todayButton
                 }
             }
@@ -180,6 +193,14 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
             .navigationTitle("时光", locale: locale)
             .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        isTimelineSearchPresented = true
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .accessibilityLabel(Text("搜索"))
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     todayButton
                 }

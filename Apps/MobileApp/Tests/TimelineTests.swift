@@ -401,6 +401,31 @@ struct TimelinePresentationTests {
         #expect(TimelineLayout.isWide(CGSize(width: 760, height: 500)))
         #expect(TimelineLayout.isWide(CGSize(width: 1024, height: 768)))
     }
+    @Test("Occurrence detail navigation follows the measured Timeline layout")
+    func occurrenceDetailPathUsesTimelineLayout() {
+        let route = TimelineDetailRoute.occurrence(
+            timelineKey(.zhCN, timelineDate(2026, 11, 24))
+        )
+
+        #expect(
+            TimelineLayout.detailNavigationPath(
+                for: route,
+                in: CGSize(width: 700, height: 700)
+            ) == [route]
+        )
+        #expect(
+            TimelineLayout.detailNavigationPath(
+                for: route,
+                in: CGSize(width: 760, height: 500)
+            ).isEmpty
+        )
+        #expect(
+            TimelineLayout.detailNavigationPath(
+                for: route,
+                in: CGSize(width: 1024, height: 499)
+            ) == [route]
+        )
+    }
 
     @Test("Split layout keeps the calendar readable without squeezing the detail column")
     func splitColumnWidthsPreserveMinimums() {

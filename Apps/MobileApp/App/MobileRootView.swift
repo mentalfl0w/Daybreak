@@ -1,3 +1,4 @@
+import DaybreakCore
 import SwiftUI
 import UIKit
 
@@ -42,11 +43,13 @@ struct MobileRootView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     @State private var timelineModel: TimelineModel
+    @State private var timelineWindowSize: CGSize = .zero
     @State private var timelinePath: [TimelineDetailRoute] = []
     @State private var settingsPath: [SettingsCategory] = []
     @State private var settingsSelection: SettingsCategory? = .language
     @State private var shortcutHandoff = TimelineShortcutHandoff()
     @State private var previewPresentation: WallpaperPreviewPresentation?
+    @State private var isTimelineSearchPresented = false
 
     init(store: MobileStore, navigation: MobileNavigationState) {
         self.store = store
@@ -68,26 +71,40 @@ struct MobileRootView: View {
                     store: store,
                     navigation: navigation,
                     timelineModel: timelineModel,
+                    timelineWindowSize: $timelineWindowSize,
                     timelinePath: $timelinePath,
                     settingsPath: $settingsPath,
                     settingsSelection: $settingsSelection,
                     shortcutHandoff: shortcutHandoff,
-                    previewPresentation: $previewPresentation
+                    previewPresentation: $previewPresentation,
+                    isTimelineSearchPresented: $isTimelineSearchPresented
                 )
             } else {
                 CompactSectionShell(
                     store: store,
                     navigation: navigation,
                     timelineModel: timelineModel,
+                    timelineWindowSize: $timelineWindowSize,
                     timelinePath: $timelinePath,
                     settingsPath: $settingsPath,
                     settingsSelection: $settingsSelection,
                     shortcutHandoff: shortcutHandoff,
-                    previewPresentation: $previewPresentation
+                    previewPresentation: $previewPresentation,
+                    isTimelineSearchPresented: $isTimelineSearchPresented
                 )
             }
         }
         .sourceBrowserHost()
+        .sheet(isPresented: $isTimelineSearchPresented) {
+            NavigationStack {
+                TimelineSearchView(model: timelineModel) { key in
+                    openTimelineSearchOccurrence(key)
+                }
+            }
+            .environment(timelineModel)
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
         // Attached above the shell switch: replacing the shell must not end the
         // presentation, so the same `WallpaperPreviewView` keeps its identity
         // and all of its composition and export state.
@@ -100,6 +117,18 @@ struct MobileRootView: View {
                 presentation.onDismiss?()
             }
         }
+    }
+    private func openTimelineSearchOccurrence(_ key: OccurrenceKey) {
+        timelineModel.selectTarget(.occurrence(key))
+        if timelineModel.section == .recap {
+            timelineModel.setSection(.calendar)
+        }
+        navigation.selectedSection = .timeline
+        timelinePath = TimelineLayout.detailNavigationPath(
+            for: .occurrence(key),
+            in: timelineWindowSize
+        )
+        isTimelineSearchPresented = false
     }
 }
 
@@ -128,11 +157,13 @@ private struct CompactSectionShell: View {
     let store: MobileStore
     let navigation: MobileNavigationState
     let timelineModel: TimelineModel
+    @Binding var timelineWindowSize: CGSize
     @Binding var timelinePath: [TimelineDetailRoute]
     @Binding var settingsPath: [SettingsCategory]
     @Binding var settingsSelection: SettingsCategory?
     let shortcutHandoff: TimelineShortcutHandoff
     @Binding var previewPresentation: WallpaperPreviewPresentation?
+    @Binding var isTimelineSearchPresented: Bool
 
     var body: some View {
         @Bindable var navigation = navigation
@@ -162,9 +193,11 @@ private struct CompactSectionShell: View {
                     store: store,
                     navigation: navigation,
                     model: timelineModel,
+                    currentWindowSize: $timelineWindowSize,
                     path: $timelinePath,
                     shortcutHandoff: shortcutHandoff,
-                    previewPresentation: $previewPresentation
+                    previewPresentation: $previewPresentation,
+                    isTimelineSearchPresented: $isTimelineSearchPresented
                 )
             } label: {
                 Label(
@@ -222,11 +255,13 @@ private struct WideSectionShell: View {
     let store: MobileStore
     let navigation: MobileNavigationState
     let timelineModel: TimelineModel
+    @Binding var timelineWindowSize: CGSize
     @Binding var timelinePath: [TimelineDetailRoute]
     @Binding var settingsPath: [SettingsCategory]
     @Binding var settingsSelection: SettingsCategory?
     let shortcutHandoff: TimelineShortcutHandoff
     @Binding var previewPresentation: WallpaperPreviewPresentation?
+    @Binding var isTimelineSearchPresented: Bool
 
     /// Sections that have been opened at least once. The selected section is
     /// always included by the body, so a new section appears in the same
@@ -323,9 +358,11 @@ private struct WideSectionShell: View {
                     store: store,
                     navigation: navigation,
                     model: timelineModel,
+                    currentWindowSize: $timelineWindowSize,
                     path: $timelinePath,
                     shortcutHandoff: shortcutHandoff,
-                    previewPresentation: $previewPresentation
+                    previewPresentation: $previewPresentation,
+                    isTimelineSearchPresented: $isTimelineSearchPresented
                 )
                 .sectionVisibility(selection == .timeline)
             }

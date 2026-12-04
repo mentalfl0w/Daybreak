@@ -295,20 +295,28 @@ enum TimelineDetailBuilder {
         asOf: LocalDate
     ) -> TimelineDayDetail {
         let key: OccurrenceKey
+        let detailAsOf: LocalDate
         switch target {
         case .day(let date):
             key = OccurrenceKey(source: .bing, market: selectedMarket, localDate: date)
+            detailAsOf = asOf
         case .occurrence(let occurrenceKey):
             key = occurrenceKey
+            if occurrenceKey.localDate > asOf,
+               snapshot.occurrences.contains(where: { $0.id == occurrenceKey }) {
+                detailAsOf = occurrenceKey.localDate
+            } else {
+                detailAsOf = asOf
+            }
         }
         let day = TimelineBuilder.day(
             for: key.localDate,
             market: key.market,
-            asOf: asOf,
+            asOf: detailAsOf,
             source: key.source,
             snapshot: snapshot
         )
-        return makeDetail(day: day, key: key, snapshot: snapshot, asOf: asOf)
+        return makeDetail(day: day, key: key, snapshot: snapshot, asOf: detailAsOf)
     }
 
     private static func makeDetail(

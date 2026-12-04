@@ -73,6 +73,8 @@ final class TimelineModel {
     /// Increments whenever cached assets may have changed, so thumbnail views
     /// can retry after a download or cache cleanup.
     private(set) var imageRevision = 0
+    /// Changes whenever a fresh repository snapshot replaces the current one.
+    private(set) var searchSnapshotRevision = 0
 
     // MARK: Private state
 
@@ -82,6 +84,10 @@ final class TimelineModel {
     @ObservationIgnored private var lastObservedRevision = -1
     @ObservationIgnored private var favoriteOverrides: [WallpaperID: Bool] = [:]
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
+    @ObservationIgnored private var searchIndex: TimelineSearchIndex?
+    @ObservationIgnored private var searchIndexRevision: Int?
+    @ObservationIgnored private var searchIndexTask: Task<TimelineSearchIndex, Never>?
+    @ObservationIgnored private var searchIndexTaskRevision: Int?
 
     private static let earliestYear = 2009
 
@@ -288,6 +294,7 @@ final class TimelineModel {
         let marketChanged = newMarket != market
         let previousTarget = detailTarget
         snapshot = fresh
+        invalidateSearchIndex()
         market = newMarket
         asOf = newAsOf
         firstObservedDate = fresh.firstObservedDate
@@ -439,6 +446,70 @@ final class TimelineModel {
             snapshot: fresh,
             asOf: asOf
         )
+    }
+    // MARK: Search
+
+    func search(
+        query: String,
+        scope: TimelineSearchScope
+    ) async throws -> [TimelineSearchResult] {
+        try Task.checkCancellation()
+        guard let snapshot else { return [] }
+        let revision = searchSnapshotRevision
+        let index = try await currentSearchIndex(for: snapshot, revision: revision)
+        try Task.checkCancellation()
+        guard revision == searchSnapshotRevision else {
+            throw CancellationError()
+        }
+
+        let results = try await index.search(query: query, scope: scope)
+        try Task.checkCancellation()
+        guard revision == searchSnapshotRevision else {
+            throw CancellationError()
+        }
+        return results
+    }
+
+    private func currentSearchIndex(
+        for snapshot: RepositorySnapshot,
+        revision: Int
+    ) async throws -> TimelineSearchIndex {
+        if let searchIndex, searchIndexRevision == revision {
+            return searchIndex
+        }
+
+        let task: Task<TimelineSearchIndex, Never>
+        if let searchIndexTask, searchIndexTaskRevision == revision {
+            task = searchIndexTask
+        } else {
+            task = Task.detached(priority: .userInitiated) {
+                TimelineSearchIndex(snapshot: snapshot)
+            }
+            searchIndexTask = task
+            searchIndexTaskRevision = revision
+        }
+
+        let index = await task.value
+        try Task.checkCancellation()
+        guard revision == searchSnapshotRevision else {
+            throw CancellationError()
+        }
+        searchIndex = index
+        searchIndexRevision = revision
+        if searchIndexTaskRevision == revision {
+            searchIndexTask = nil
+            searchIndexTaskRevision = nil
+        }
+        return index
+    }
+
+    private func invalidateSearchIndex() {
+        searchSnapshotRevision &+= 1
+        searchIndexTask?.cancel()
+        searchIndexTask = nil
+        searchIndexTaskRevision = nil
+        searchIndex = nil
+        searchIndexRevision = nil
     }
 
     // MARK: Calendar navigation
@@ -606,16 +677,33 @@ final class TimelineModel {
     }
 
     func selectTarget(_ target: TimelineDetailTarget) {
-        guard target.date <= asOf else { return }
-        assetError = nil
-        let key = TimelineMonthKey(containing: target.date)
-        if key != monthKey {
-            monthKey = key
-            displayYear = key.year
-            rebuildMonth()
-            rebuildRecaps()
+        let isArchivedFutureOccurrence: Bool
+        switch target {
+        case .day(_):
+            guard target.date <= asOf else { return }
+            isArchivedFutureOccurrence = false
+        case .occurrence(let key):
+            if key.localDate > asOf {
+                guard snapshot?.occurrences.contains(where: { $0.id == key }) == true else {
+                    return
+                }
+                isArchivedFutureOccurrence = true
+            } else {
+                isArchivedFutureOccurrence = false
+            }
         }
-        selectedDate = target.date
+
+        assetError = nil
+        if !isArchivedFutureOccurrence {
+            let key = TimelineMonthKey(containing: target.date)
+            if key != monthKey {
+                monthKey = key
+                displayYear = key.year
+                rebuildMonth()
+                rebuildRecaps()
+            }
+            selectedDate = target.date
+        }
         detailTarget = target
         rebuildDetail()
         switch target {

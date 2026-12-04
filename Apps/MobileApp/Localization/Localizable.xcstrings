@@ -1,6 +1,84 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "日期匹配": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Date match" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "日付一致" } }
+      }
+    },
+    "地区匹配": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Market match" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "地域一致" } }
+      }
+    },
+    "正在搜索": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Searching" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "検索中" } }
+      }
+    },
+    "标题匹配": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Title match" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "タイトル一致" } }
+      }
+    },
+    "故事标题匹配": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Story title match" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "ストーリーのタイトル一致" } }
+      }
+    },
+    "故事正文匹配": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Story body match" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "ストーリー本文の一致" } }
+      }
+    },
+    "署名匹配": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Attribution match" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "クレジット一致" } }
+      }
+    },
+    "要点匹配": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Quick fact match" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "要点の一致" } }
+      }
+    },
+    "搜索": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Search" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "検索" } }
+      }
+    },
+    "搜索标题、故事和日期": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Search titles, stories, and dates" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "タイトル、ストーリー、日付を検索" } }
+      }
+    },
+    "没有找到结果": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "No results found" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "結果が見つかりません" } }
+      }
+    },
+    "清除搜索": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Clear search" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "検索をクリア" } }
+      }
+    },
+    "仅收藏": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Favorites only" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "お気に入りのみ" } }
+      }
+    },
     "壁纸引用无效。请从 Daybreak 今日或时光页运行快捷指令，让应用传入图片 ID、地区和日期。": {
       "extractionState": "manual",
       "localizations": {

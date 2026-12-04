@@ -13,6 +13,12 @@ enum TimelineLayout {
         // leaving at least 380 pt for the detail pane.
         size.width >= 760 && size.height >= 500
     }
+    static func detailNavigationPath(
+        for route: TimelineDetailRoute,
+        in size: CGSize
+    ) -> [TimelineDetailRoute] {
+        isWide(size) ? [] : [route]
+    }
 
     /// Width of the calendar/gallery column in the split layout. A fixed
     /// fraction with a minimum keeps the seven calendar columns readable and
