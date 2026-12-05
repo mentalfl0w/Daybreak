@@ -5,9 +5,9 @@ import SwiftUI
 // MARK: - Browsing mode
 
 enum LibraryBrowseMode: String, CaseIterable, Identifiable, Sendable {
-    case gallery
     case calendar
-
+    case gallery
+    case recap
     var id: String { rawValue }
 
     /// Resolved explicitly because the AppKit segmented control sits outside
@@ -16,39 +16,32 @@ enum LibraryBrowseMode: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .gallery: return String(localized: LocalizedStringResource("图库", locale: locale))
         case .calendar: return String(localized: LocalizedStringResource("日历", locale: locale))
+        case .recap: return String(localized: LocalizedStringResource("回顾", locale: locale))
         }
     }
-
     var systemImage: String {
         switch self {
         case .gallery: return "square.grid.2x2"
         case .calendar: return "calendar"
+        case .recap: return "chart.bar.xaxis"
         }
     }
 }
 
 // MARK: - Library
-
 /// Offline 时光 page: an image-led gallery, a complete monthly calendar with
-/// explicit per-date state, one selected-day detail with strict story
-/// association, and the former recap statistics integrated into the same
-/// scroll surface. Nothing is fabricated for dates the repository did not
-/// record, and archived images can be applied without borrowing Today's
-/// payload.
+/// explicit per-date state, a dedicated recap mode, and one selected-day detail
+/// with strict story association. Nothing is fabricated for dates the repository
+/// did not record.
 struct LibraryView: View {
     let model: LibraryModel
-    /// The all-market recap engine. Its statistics are fused into this page
-    /// instead of living in a separate recap screen, while the gallery and
-    /// calendar keep presenting the actual archived images.
+    /// The recap engine powers the dedicated recap mode.
     let recap: RecapScreenModel
     let appModel: AppModel
-    let onOpenStorage: () -> Void
     @Environment(\.locale) private var locale
 
     private let externalMode: Binding<LibraryBrowseMode>?
     @State private var internalMode: LibraryBrowseMode
-    @State private var isYearRecapExpanded = false
-    @State private var isFavoriteRecapExpanded = false
     @State private var isSearchPresented = false
 
     init(
@@ -57,12 +50,10 @@ struct LibraryView: View {
         appModel: AppModel,
         initialMode: LibraryBrowseMode = .gallery,
         mode: Binding<LibraryBrowseMode>? = nil,
-        onOpenStorage: @escaping () -> Void = {}
     ) {
         self.model = model
         self.recap = recap
         self.appModel = appModel
-        self.onOpenStorage = onOpenStorage
         self.externalMode = mode
         self._internalMode = State(initialValue: initialMode)
     }
@@ -90,7 +81,7 @@ struct LibraryView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 IconSegmentedControl(
-                    selection: modeBinding,
+                    selection: toolbarModeBinding,
                     segments: LibraryBrowseMode.allCases.map {
                         IconSegmentedControl<LibraryBrowseMode>.Segment(
                             value: $0,
@@ -100,8 +91,8 @@ struct LibraryView: View {
                     },
                     locale: locale
                 )
-                .help("在照片图库与整月日历之间切换")
-                .accessibilityLabel("图库或日历")
+                .help("在照片图库、整月日历与回顾之间切换")
+                .accessibilityLabel("图库、日历或回顾")
 
                 marketMenu
 
@@ -216,15 +207,6 @@ struct LibraryView: View {
             && recap.selectedMonth == model.monthKey.month
     }
 
-    /// The model keeps the last successful recap when a newer reload fails.
-    /// Compare the data's own range with the calendar selection so a failed
-    /// month change can never present the previous month's statistics.
-    private var monthlyRecapMatchesSelection: Bool {
-        guard let monthly = recap.monthlyRecap else { return false }
-        let start = monthly.summary.range.start
-        return start.year == model.monthKey.year && start.month == model.monthKey.month
-    }
-
     private var yearlyRecapMatchesSelection: Bool {
         guard let yearly = recap.yearlyRecap else { return false }
         return yearly.summary.range.start.year == model.monthKey.year
@@ -267,6 +249,7 @@ struct LibraryView: View {
             switch modeBinding.wrappedValue {
             case .gallery: galleryTitleBlock
             case .calendar: calendarTitleBlock
+            case .recap: Text("回顾").font(.title2.weight(.semibold))
             }
         }
     }
@@ -279,6 +262,7 @@ struct LibraryView: View {
             switch modeBinding.wrappedValue {
             case .gallery: scopePicker
             case .calendar: calendarControls
+            case .recap: EmptyView()
             }
         }
     }
@@ -417,15 +401,31 @@ struct LibraryView: View {
         )
     }
 
-    /// The parent can own the gallery/calendar mode through an optional
-    /// binding (for menu commands and window restoration); otherwise the view
-    /// keeps local state.
+    /// The parent can own the gallery, calendar, or recap mode through an
+    /// optional binding (for menu commands and window restoration); otherwise
+    /// the view keeps local state.
     private var modeBinding: Binding<LibraryBrowseMode> {
         externalMode ?? $internalMode
     }
 
+    /// Toolbar switches inherit the recap month; direct navigation such as
+    /// "today" and opening a specific occurrence keeps its own target.
+    private var toolbarModeBinding: Binding<LibraryBrowseMode> {
+        Binding(
+            get: { modeBinding.wrappedValue },
+            set: { newMode in
+                if modeBinding.wrappedValue == .recap && newMode != .recap {
+                    model.goToMonth(year: recap.selectedYear, month: recap.selectedMonth)
+                }
+                modeBinding.wrappedValue = newMode
+            }
+        )
+    }
+
     private func revealSourceToday() {
         guard let asOf = model.asOf else { return }
+        modeBinding.wrappedValue = .calendar
+        model.goToCurrentMonth()
         Task { await model.selectDate(asOf) }
     }
 
@@ -533,7 +533,23 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var content: some View {
-        if model.month == nil && !model.hasSearchQuery {
+        if !isSearchPresented && !model.hasSearchQuery && modeBinding.wrappedValue == .recap {
+            RecapView(
+                model: recap,
+                onOpenOccurrence: { occurrenceID in
+                    modeBinding.wrappedValue = .gallery
+                    Task { await model.reveal(date: occurrenceID.localDate, market: occurrenceID.market) }
+                },
+                onOpenCalendar: {
+                    model.goToMonth(year: recap.selectedYear, month: recap.selectedMonth)
+                    modeBinding.wrappedValue = .calendar
+                },
+                onOpenGallery: {
+                    model.goToMonth(year: recap.selectedYear, month: recap.selectedMonth)
+                    modeBinding.wrappedValue = .gallery
+                }
+            )
+        } else if !isSearchPresented && !model.hasSearchQuery && model.month == nil {
             if model.selection != nil || model.isLoadingSelection {
                 ScrollView {
                     detailRail
@@ -623,7 +639,7 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var browserColumn: some View {
-        if model.hasSearchQuery {
+        if isSearchPresented || model.hasSearchQuery {
             LibrarySearchResultsView(model: model)
         } else {
             switch modeBinding.wrappedValue {
@@ -631,6 +647,8 @@ struct LibraryView: View {
                 galleryPanel
             case .calendar:
                 calendarPanel
+            case .recap:
+                EmptyView()
             }
         }
     }
@@ -709,53 +727,7 @@ struct LibraryView: View {
 
     private var galleryPanel: some View {
         VStack(alignment: .leading, spacing: 20) {
-            yearRecapSection
 
-            if model.scope == .favorites, let favoriteRecap = recap.favoriteRecap {
-                FavoriteSummaryCard(recap: favoriteRecap)
-
-                if !favoriteRecap.months.isEmpty {
-                    favoriteRecapMonths(favoriteRecap.months)
-                }
-
-                if !otherRegionFavoriteEntries.isEmpty {
-                    DisclosureGroup(isExpanded: $isFavoriteRecapExpanded) {
-                        LazyVGrid(columns: galleryColumns, alignment: .leading, spacing: 16) {
-                            ForEach(otherRegionFavoriteEntries) { entry in
-                                FavoriteTile(
-                                    entry: entry,
-                                    model: recap,
-                                    appModel: appModel
-                                )
-                            }
-                        }
-                        .padding(.top, 10)
-
-                        if favoriteRecap.hasUndatedFavorites {
-                            Text("\(favoriteRecap.undatedFavoriteImageCount) 张收藏没有本机日期记录，列在末尾；不会为它们编造日期，也不能据此应用历史图片。")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Label("回顾：其他地区收藏", systemImage: "heart.text.square")
-                                .font(.headline)
-                            Text("\(otherRegionFavoriteEntries.count) 张")
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                            Spacer(minLength: 0)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .padding(16)
-                    .background(
-                        Color(nsColor: .controlBackgroundColor),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    )
-                }
-            }
 
             if model.galleryItems.isEmpty {
                 emptyGallery
@@ -798,6 +770,7 @@ struct LibraryView: View {
             coverageNote
         }
     }
+
 
     private var galleryTitleBlock: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -973,220 +946,18 @@ struct LibraryView: View {
 
     private var calendarPanel: some View {
         VStack(alignment: .leading, spacing: 16) {
-            monthRecapSection
-
-            VStack(spacing: 6) {
-                weekdayHeader
-                if let month = model.month {
-                    calendarGrid(month)
-                } else {
-                    Text("正在生成本月日历…")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 160)
-                }
+            if let month = model.month {
+                calendarGrid(month)
+            } else {
+                Text("正在生成本月日历…")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 160)
             }
-            .frame(maxWidth: 780, alignment: .leading)
 
             calendarLegend
-            yearRecapSection
             coverageNote
         }
-    }
-
-    /// The monthly recap statistics sit directly above the month they describe.
-    /// They cover every locally recorded market, while the calendar below stays
-    /// scoped to the selected market; neither substitutes for the other.
-    @ViewBuilder
-    private var monthRecapSection: some View {
-        if monthlyRecapMatchesSelection, let monthly = recap.monthlyRecap {
-            RecapCoverageCard(summary: monthly.summary, context: .month)
-        } else if let error = recap.loadError, !recap.isLoading {
-            Label(error, systemImage: "exclamationmark.triangle")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        } else {
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("正在计算本月回顾…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    /// One expandable yearly overview keeps the old yearly recap reachable
-    /// without a separate screen. Its month entries only carry statistics; the
-    /// images stay in the gallery and calendar above.
-    private var yearRecapSection: some View {
-        DisclosureGroup(isExpanded: $isYearRecapExpanded) {
-            VStack(alignment: .leading, spacing: 14) {
-                yearNavigation
-
-                if yearlyRecapMatchesSelection, let yearly = recap.yearlyRecap {
-                    if yearly.summary.hasObservations && !yearly.summary.hasComparableObservations {
-                        Label("本机记录不足以生成年度精选", systemImage: "info.circle")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    }
-
-                    RecapCoverageCard(summary: yearly.summary, context: .year)
-                    Text("年度回顾统计本机观察窗口内的日期；图库还会显示观察期开始前归档的历史图片。")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    if yearly.months.isEmpty {
-                        Text("只显示本机实际记录。没有记录不代表 Bing 当天没有发布，也不会在回顾统计中补成 0 张。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text("有记录的月份")
-                                    .font(.headline)
-                                Text("\(yearly.months.count) 个月")
-                                    .font(.caption)
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                            }
-
-                            LazyVGrid(
-                                columns: [GridItem(.adaptive(minimum: 230, maximum: 320), spacing: 12)],
-                                alignment: .leading,
-                                spacing: 12
-                            ) {
-                                ForEach(yearly.months) { month in
-                                    Button {
-                                        openRecapMonth(month.year, month.month)
-                                    } label: {
-                                        RecapMonthCard(month: month, model: recap)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help("在日历中打开 \(month.year)年\(month.month)月")
-                                }
-                            }
-                        }
-                    }
-
-                    Text("只列出本机有记录的月份；未列出的月份表示没有本地记录，不代表 Bing 当时没有发布图片。")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                } else if let error = recap.loadError, !recap.isLoading {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("正在计算年度回顾…")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Button(action: onOpenStorage) {
-                    Label("管理缓存、收藏保护与孤立文件", systemImage: "externaldrive")
-                }
-                .buttonStyle(.link)
-                .font(.caption)
-            }
-            .padding(.top, 10)
-        } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Label("\(String(model.monthKey.year))年回顾", systemImage: "chart.bar.xaxis")
-                    .font(.headline)
-                if let yearly = recap.yearlyRecap, yearlyRecapMatchesSelection {
-                    Text(yearSummaryLine(yearly.summary))
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-            }
-            .contentShape(Rectangle())
-        }
-        .padding(16)
-        .background(
-            Color(nsColor: .controlBackgroundColor),
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-        )
-    }
-
-    private func yearSummaryLine(_ summary: RecapSummary) -> String {
-        var parts = [MacLocalizedString.resolve("有记录 \(summary.observedDays) 天", locale: WallpaperInterfaceLocale.current)]
-        if let coverage = summary.coverage {
-            parts.append(MacLocalizedString.resolve("覆盖率 \(RecapCopy.percentage(coverage))", locale: WallpaperInterfaceLocale.current))
-        }
-        parts.append(MacLocalizedString.resolve("\(summary.uniqueImageCount) 张图片", locale: WallpaperInterfaceLocale.current))
-        if summary.storyCoveredDays > 0 {
-            parts.append(MacLocalizedString.resolve("\(summary.storyCoveredDays) 天有介绍", locale: WallpaperInterfaceLocale.current))
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private var yearNavigation: some View {
-        HStack(spacing: 8) {
-            Text("\(String(model.monthKey.year))年")
-                .font(.title3.weight(.semibold))
-                .monospacedDigit()
-
-            Button {
-                changeRecapYear(by: -1)
-            } label: {
-                Image(systemName: "chevron.left")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .help("上一年")
-            .accessibilityLabel("上一年")
-
-            Button {
-                changeRecapYear(by: 1)
-            } label: {
-                Image(systemName: "chevron.right")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(!canGoToNextRecapYear)
-            .help("下一年")
-            .accessibilityLabel("下一年")
-
-            if !recap.isCurrentYear {
-                Button("回到今年") {
-                    model.goToCurrentMonth()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-
-            Spacer(minLength: 0)
-        }
-    }
-
-    private var canGoToNextRecapYear: Bool {
-        guard let asOf = model.asOf else { return false }
-        let target = LibraryMonthKey(
-            year: model.monthKey.year + 1,
-            month: model.monthKey.month
-        )
-        return target <= LibraryMonthKey(containing: asOf)
-    }
-
-    private func changeRecapYear(by delta: Int) {
-        let targetYear = model.monthKey.year + delta
-        guard targetYear >= 1970 else { return }
-        if delta > 0 && !canGoToNextRecapYear { return }
-        model.goToMonth(year: targetYear, month: model.monthKey.month)
-    }
-
-    private func openRecapMonth(_ year: Int, _ month: Int) {
-        model.goToMonth(year: year, month: month)
-        modeBinding.wrappedValue = .calendar
     }
 
     private var calendarTitleBlock: some View {
@@ -1259,8 +1030,11 @@ struct LibraryView: View {
         }
     }
 
-    private var weekdayHeader: some View {
-        HStack(spacing: 6) {
+    private func calendarGrid(_ month: TimelineMonth) -> some View {
+        LazyVGrid(
+            columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7),
+            spacing: 6
+        ) {
             ForEach(
                 Array(LibraryDateFormat.weekdaySymbols.enumerated()),
                 id: \.offset
@@ -1269,23 +1043,15 @@ struct LibraryView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
+                    .accessibilityHidden(true)
             }
-        }
-        .padding(.horizontal, 2)
-        .accessibilityHidden(true)
-    }
-
-    private func calendarGrid(_ month: TimelineMonth) -> some View {
-        LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7),
-            spacing: 6
-        ) {
             ForEach(
                 Array(0..<LibraryCalendarMath.leadingBlankCount(in: month)),
                 id: \.self
             ) { _ in
                 Color.clear
                     .aspectRatio(1, contentMode: .fit)
+                    .frame(maxHeight: 112)
                     .accessibilityHidden(true)
             }
             ForEach(month.days) { day in
@@ -1299,7 +1065,10 @@ struct LibraryView: View {
                 )
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+
 
     private var calendarLegend: some View {
         LazyVGrid(
@@ -1337,8 +1106,48 @@ struct LibraryView: View {
     }
 }
 
-// MARK: - Gallery cell
 
+private struct LibraryMemoryArtwork: View {
+    let model: LibraryModel
+    let item: LibraryGalleryItem?
+    let maxPixelSize: CGFloat
+
+    @State private var image: NSImage?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                Rectangle()
+                    .fill(Color(nsColor: .quaternaryLabelColor).opacity(0.10))
+
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: item == nil ? "photo" : "photo.on.rectangle")
+                        .font(.title2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+        }
+        .task(id: item?.id) {
+            image = nil
+            guard let item else { return }
+            image = await model.galleryImage(
+                for: item,
+                maxPixelSize: max(Int(maxPixelSize.rounded()), 1)
+            )
+        }
+    }
+}
+
+
+
+// MARK: - Gallery cell
 private struct LibraryGalleryCell: View {
     let model: LibraryModel
     let item: LibraryGalleryItem
@@ -1646,6 +1455,7 @@ private struct LibraryCalendarDayCell: View {
                 .padding(7)
             }
             .aspectRatio(1, contentMode: .fit)
+            .frame(maxHeight: 112)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -1906,6 +1716,7 @@ private struct LibraryDetailPanel: View {
             ArchivedWallpaperApplyControl(appModel: appModel, payload: payload, compact: true)
 
             cacheStatusRow(day: day, payload: payload)
+            originalDownloadControl(payload: payload)
 
             Divider()
             storySection(payload: payload)
@@ -2077,6 +1888,43 @@ private struct LibraryDetailPanel: View {
             }
         }
     }
+    @ViewBuilder
+    private func originalDownloadControl(payload: TodayPayload) -> some View {
+        if !payload.hasOriginal {
+            let isDownloading = model.isDownloadingOriginal(for: payload)
+            VStack(alignment: .leading, spacing: 8) {
+                if let error = model.originalDownloadError(for: payload) {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Button {
+                    Task {
+                        if await model.downloadOriginal(for: payload) {
+                            await recap.reload()
+                        }
+                    }
+                } label: {
+                    if isDownloading {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("正在下载原图")
+                        }
+                    } else if model.originalDownloadError(for: payload) != nil {
+                        Label("重试", systemImage: "arrow.clockwise")
+                    } else {
+                        Label("下载原图", systemImage: "arrow.down.circle")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(isDownloading)
+            }
+        }
+    }
+
 
     private func storyTagText(_ payload: TodayPayload) -> LocalizedStringKey {
         if payload.storyMatch?.availableStory != nil { return "介绍已缓存" }

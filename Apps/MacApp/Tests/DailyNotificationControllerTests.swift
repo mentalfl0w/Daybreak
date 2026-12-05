@@ -87,18 +87,31 @@ private enum NotificationFixtures {
         imageID: String = "image-a",
         storyMatch: StoryMatch? = nil,
         originalURL: URL? = URL(fileURLWithPath: "/tmp/daybreak-original.jpg"),
-        thumbnailURL: URL? = URL(fileURLWithPath: "/tmp/daybreak-thumbnail.jpg")
+        thumbnailURL: URL? = URL(fileURLWithPath: "/tmp/daybreak-thumbnail.jpg"),
+        photoTitle: String? = nil,
+        photoCopyright: String? = nil
     ) -> TodayPayload {
-        TodayPayload(
+        let occurrence = WallpaperOccurrence(
+            source: .bing,
+            market: .zhCN,
+            localDate: date(sourceDate),
+            wallpaperID: WallpaperID(source: .bing, sourceImageID: imageID)
+        )
+        let metadata = (photoTitle != nil || photoCopyright != nil)
+            ? WallpaperMetadataRecord(
+                key: occurrence.id,
+                wallpaperID: occurrence.wallpaperID,
+                title: photoTitle,
+                copyright: photoCopyright,
+                originalLocale: "zh-Hans",
+                fetchedAt: Date(timeIntervalSince1970: 1_800_000_000)
+            )
+            : nil
+        return TodayPayload(
             market: .zhCN,
             marketToday: date(marketToday),
-            occurrence: WallpaperOccurrence(
-                source: .bing,
-                market: .zhCN,
-                localDate: date(sourceDate),
-                wallpaperID: WallpaperID(source: .bing, sourceImageID: imageID)
-            ),
-            metadata: nil,
+            occurrence: occurrence,
+            metadata: metadata,
             wallpaper: nil,
             storyMatch: storyMatch,
             thumbnailURL: thumbnailURL,
@@ -106,6 +119,7 @@ private enum NotificationFixtures {
             cachedAt: nil
         )
     }
+
 
     static func story(
         availability: StoryAvailability = .available,
@@ -154,67 +168,117 @@ private final class NotificationTestClock: @unchecked Sendable {
 
 @Suite("Daily wallpaper notification content")
 struct DailyWallpaperNotificationContentTests {
-    @Test("Genuine headline and quick fact become the body, never copyright")
-    func genuineStoryFields() throws {
+    @Test("Matched story uses the photo title, one source fact, and image copyright")
+    func matchedStoryUsesPhotoTitleAndSourceFact() {
         let story = NotificationFixtures.story()
+        let photoTitle = "雪原中的红松鼠"
+        let photoCopyright = "© Bing photographer"
         let payload = NotificationFixtures.payload(
-            storyMatch: .matched(story, evidence: .imageIdentityMarketAndDate)
-        )
-        let request = DailyWallpaperNotificationPolicy.request(
-            for: payload,
-            locale: Locale(identifier: "zh-Hans")
+            storyMatch: .matched(story, evidence: .imageIdentityMarketAndDate),
+            photoTitle: photoTitle,
+            photoCopyright: photoCopyright
         )
 
-        #expect(request.title == "秋日的保护色")
-        #expect(request.body == "晨雾中的森林\n红松鼠会用树枝交织成巢。")
-        #expect(!request.body.contains("摄影：Example"))
-        #expect(request.thumbnailURL == payload.thumbnailURL)
-        #expect(request.occurrenceDescription == payload.key.description)
+        for locale in [
+            Locale(identifier: "zh-Hans"),
+            Locale(identifier: "en"),
+            Locale(identifier: "ja")
+        ] {
+            let request = DailyWallpaperNotificationPolicy.request(
+                for: payload,
+                locale: locale
+            )
+
+            #expect(request.title == photoTitle)
+            #expect(request.body == "红松鼠会用树枝交织成巢。\n\n\(photoCopyright)")
+            #expect(request.thumbnailURL == payload.thumbnailURL)
+            #expect(request.occurrenceDescription == payload.key.description)
+        }
     }
 
-    @Test("Unavailable story never borrows copyright as an introduction")
-    func unavailableStoryFallsBack() {
+    @Test("Unavailable story uses the photo title and keeps its matched attribution")
+    func unavailableStoryUsesPhotoTitleAndKeepsAttribution() {
         let story = NotificationFixtures.story(
             availability: .unavailable(.notProvidedBySource),
             headline: nil,
             body: nil,
             quickFact: nil
         )
+        let photoTitle = "冰雪中的森林"
         let payload = NotificationFixtures.payload(
-            storyMatch: .unavailable(story)
+            storyMatch: .unavailable(story),
+            photoTitle: photoTitle
         )
         let request = DailyWallpaperNotificationPolicy.request(
             for: payload,
             locale: Locale(identifier: "zh-Hans")
         )
 
-        #expect(request.title == "秋日的保护色")
-        #expect(!request.body.isEmpty)
-        #expect(!request.body.contains("摄影：Example"))
-        #expect(request.body.contains("来源未提供"))
+        #expect(request.title == photoTitle)
+        #expect(request.body == "\(MacLocalizedString.resolve("来源未提供故事介绍。", locale: Locale(identifier: "zh-Hans")))\n\n摄影：Example")
+        #expect(!request.body.contains("秋日的保护色"))
     }
 
-    @Test("A title-only story does not masquerade as a description")
-    func titleOnlyStoryDoesNotBecomeBody() {
+    @Test("Story description is used intact when short source fields are absent")
+    func storyDescriptionIsNotTruncated() {
+        let description = "A source-authored description of the landscape, with its complete punctuation and closing sentence."
+        let story = NotificationFixtures.story(
+            headline: nil,
+            body: description,
+            quickFact: nil
+        )
+        let payload = NotificationFixtures.payload(
+            storyMatch: .matched(story, evidence: .imageIdentityMarketAndDate),
+            photoTitle: "Mountain lake"
+        )
+        let request = DailyWallpaperNotificationPolicy.request(
+            for: payload,
+            locale: Locale(identifier: "en")
+        )
+
+        #expect(request.title == "Mountain lake")
+        #expect(request.body == "\(description)\n\n摄影：Example")
+    }
+
+    @Test("A title-only story does not repeat the photo title")
+    func titleOnlyStoryUsesPhotoDescription() {
         let story = NotificationFixtures.story(
             headline: nil,
             body: nil,
             quickFact: nil
         )
         let payload = NotificationFixtures.payload(
-            storyMatch: .matched(story, evidence: .imageIdentityMarketAndDate)
+            storyMatch: .matched(story, evidence: .imageIdentityMarketAndDate),
+            photoTitle: "Bing photo title"
         )
         let request = DailyWallpaperNotificationPolicy.request(
             for: payload,
             locale: Locale(identifier: "zh-Hans")
         )
 
-        #expect(request.title == "秋日的保护色")
-        #expect(request.body != "秋日的保护色")
-        #expect(request.body.contains("来源未提供"))
+        #expect(request.title == "Bing photo title")
+        #expect(request.body == "\(MacLocalizedString.resolve("来源未提供故事介绍。", locale: Locale(identifier: "zh-Hans")))\n\n摄影：Example")
     }
 
-    @Test("Missing thumbnail is optional and never invented")
+    @Test("Missing source text gets a localized, non-invented fallback")
+    func missingSourceTextUsesLocalizedFallback() {
+        let payload = NotificationFixtures.payload()
+        for locale in [
+            Locale(identifier: "zh-Hans"),
+            Locale(identifier: "en"),
+            Locale(identifier: "ja")
+        ] {
+            let request = DailyWallpaperNotificationPolicy.request(
+                for: payload,
+                locale: locale
+            )
+            #expect(request.title == MacLocalizedString.resolve("今日 Bing 壁纸已应用", locale: locale))
+            #expect(request.body == MacLocalizedString.resolve("来源未提供故事介绍。", locale: locale))
+            #expect(request.thumbnailURL == payload.thumbnailURL)
+        }
+    }
+
+    @Test("Missing thumbnail remains optional")
     func missingThumbnailIsOptional() {
         let payload = NotificationFixtures.payload(thumbnailURL: nil)
         let request = DailyWallpaperNotificationPolicy.request(

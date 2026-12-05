@@ -1,6 +1,12 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "%@ 年的今天": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "On this day in %@" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "%@年の今日" } }
+      }
+    },
     "日期匹配": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Date match" } },
@@ -438,18 +444,18 @@
         }
       }
     },
-    "已应用今天的必应壁纸。来源未提供可读的每日介绍。": {
+    "来源未提供故事介绍。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Today's Bing wallpaper is applied. The source did not provide a readable daily story."
+            "value": "The source provided no story description."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "今日の Bing 壁紙を適用しました。ソースから読める毎日の紹介は提供されていません。"
+            "value": "ソースからの紹介はありません。"
           }
         }
       }
@@ -19095,19 +19101,19 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "下载 DMG"
+            "value": "下载 macOS 更新"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Download DMG"
+            "value": "Download macOS Update"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "DMG をダウンロード"
+            "value": "macOS アップデートをダウンロード"
           }
         }
       }
@@ -19141,19 +19147,19 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "自动检查大约每天通过经过签名的 HTTPS GitHub feed 联系一次。GitHub 会收到你的 IP 地址和标准请求元数据。"
+            "value": "自动检查会大约每天联系一次更新服务。该服务会收到你的 IP 地址和标准请求元数据。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatic checks use the signed HTTPS GitHub feed about once a day. GitHub receives your IP address and standard request metadata."
+            "value": "Automatic checks contact the update service about once a day. The service receives your IP address and standard request metadata."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "自動確認は署名付き HTTPS GitHub フィードをおよそ1日1回確認します。GitHub はあなたの IP アドレスと標準的なリクエストメタデータを受信します。"
+            "value": "自動確認はおよそ1日1回アップデートサービスに接続します。サービスは IP アドレスと標準的なリクエストメタデータを受信します。"
           }
         }
       }
@@ -19187,19 +19193,19 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "默认关闭自动下载。启用后，Sparkle 会在后台下载更新，并在你退出应用时请求安装确认。"
+            "value": "默认关闭自动下载。启用后，更新会在后台下载，并在你退出应用时请求安装确认。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatic downloads are off by default. When enabled, Sparkle downloads updates in the background and asks before installing when you quit."
+            "value": "Automatic downloads are off by default. When enabled, updates download in the background and ask before installing when you quit."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "自動ダウンロードはデフォルトでオフです。有効にすると Sparkle はバックグラウンドでアップデートをダウンロードし、終了時にインストールの確認を求めます。"
+            "value": "自動ダウンロードはデフォルトでオフです。有効にするとアップデートをバックグラウンドでダウンロードし、終了時にインストールの確認を求めます。"
           }
         }
       }
@@ -19210,19 +19216,19 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此版本无法使用 Sparkle 更新。请在下方通过 GitHub 检查发行版本。"
+            "value": "此版本无法使用自动更新。请在下方手动检查更新。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sparkle updates are unavailable in this build. Use the GitHub release check below."
+            "value": "Automatic updates are unavailable in this build. Use the manual update check below."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このビルドでは Sparkle によるアップデートを利用できません。下から GitHub のリリースを確認してください。"
+            "value": "このビルドでは自動アップデートを利用できません。下から手動でアップデートを確認してください。"
           }
         }
       }
@@ -19233,19 +19239,19 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "检查 GitHub 更新"
+            "value": "检查更新"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check GitHub for Updates"
+            "value": "Check for Updates"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitHub でアップデートを確認"
+            "value": "アップデートを確認"
           }
         }
       }
@@ -19256,19 +19262,19 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "重新检查 GitHub"
+            "value": "重新检查更新"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check GitHub Again"
+            "value": "Check for Updates Again"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitHub を再確認"
+            "value": "アップデートを再確認"
           }
         }
       }
@@ -19325,19 +19331,19 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "下载操作会在浏览器中打开 GitHub 官方发行资源。Sparkle 更新由另一套流程处理。"
+            "value": "下载操作会在浏览器中打开官方更新资源。自动更新由另一套流程处理。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Download opens the official GitHub release asset in your browser. Sparkle updates are handled separately."
+            "value": "Download opens the official update in your browser. Automatic updates are handled separately."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ダウンロードすると、ブラウザで GitHub 公式リリースのファイルを開きます。Sparkle のアップデートは別途処理されます。"
+            "value": "ダウンロードすると、ブラウザで公式アップデートを開きます。自動アップデートは別途処理されます。"
           }
         }
       }
@@ -19386,6 +19392,7 @@
             "value": "自動確認はオフです。"
           }
         }
+      }
     },
     "Unable to check for updates. Check your internet connection and try again.": {
       "extractionState": "manual",
@@ -19455,7 +19462,34 @@
           }
         }
       }
-    }
+    },
+    "月度留影": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Month in Photos" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "月の写真" } }
+      }
+    },
+    "本月留影": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "This Month in Photos" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "今月の写真" } }
+      }
+    },
+    "设置壁纸": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Set Wallpaper" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "壁紙を設定" } }
+      }
+    },
+    "预览壁纸": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Preview Wallpaper" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "壁紙をプレビュー" } }
+      }
     }
   },
   "version": "1.0"

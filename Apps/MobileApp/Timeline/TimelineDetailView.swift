@@ -20,6 +20,7 @@ struct TimelineDetailView: View {
 
     @Environment(TimelineModel.self) private var model
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         ScrollView {
@@ -218,7 +219,7 @@ struct TimelineDetailView: View {
 
     private func actionRow(_ detail: TimelineDayDetail) -> some View {
         LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 138), spacing: 8)],
+            columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: dynamicTypeSize.isAccessibilitySize ? 1 : 2),
             alignment: .leading,
             spacing: 8
         ) {
@@ -230,17 +231,17 @@ struct TimelineDetailView: View {
                     occurrenceKey: detail.key
                 )
             }
-            if !detail.hasOriginal {
-                downloadButton(detail)
-            }
             if let sourceURL = detail.metadata?.sourceURL ?? detail.wallpaper?.sourceURL {
                 ShareLink(item: sourceURL) {
                     Label("分享来源", systemImage: "square.and.arrow.up")
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.bordered)
                 .tint(.daybreakActionTint)
                 .accessibilityHint(Text("分享 Bing 来源网页，不会分享受版权保护的图片文件"))
+            }
+            if !detail.hasOriginal {
+                downloadButton(detail)
             }
         }
     }
@@ -259,13 +260,13 @@ struct TimelineDetailView: View {
                     ProgressView()
                     Text("保存中")
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, minHeight: 44)
             } else {
                 Label(
                     isFavorite ? "已收藏" : "收藏",
                     systemImage: isFavorite ? "heart.fill" : "heart"
                 )
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, minHeight: 44)
             }
         }
         .buttonStyle(.bordered)
@@ -287,13 +288,13 @@ struct TimelineDetailView: View {
                     ProgressView()
                     Text("准备图片")
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, minHeight: 44)
             } else {
-                Label("预览与设置", systemImage: "crop")
-                    .frame(maxWidth: .infinity)
+                Label("预览壁纸", systemImage: "photo.on.rectangle")
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.bordered)
         .disabled(detail.occurrence == nil || model.isPreparingPreview)
         .accessibilityHint(Text("预览裁切并导出；通过快捷指令设置时使用快捷指令自身的输出设置"))
     }

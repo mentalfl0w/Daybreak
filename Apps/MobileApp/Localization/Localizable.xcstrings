@@ -1,6 +1,12 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "%@ 年的今天": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "On this day in %@" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "%@年の今日" } }
+      }
+    },
     "日期匹配": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Date match" } },
@@ -6624,6 +6630,24 @@
         }
       }
     },
+    "月度": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monthly"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "月間"
+          }
+        }
+      }
+    },
+
     "月度记录": {
       "extractionState": "manual",
       "localizations": {
@@ -12734,6 +12758,34 @@
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "After Set Wallpaper Photo, add Send Daybreak Wallpaper Notification and set Wallpaper Image to the same image returned by the Daybreak wallpaper action (not the output of the system wallpaper action). The notification uses that image's thumbnail, source title, market, copyright and available quick fact; Shortcuts cannot confirm whether the system wallpaper changed." } },
         "ja": { "stringUnit": { "state": "translated", "value": "「壁紙写真を設定」の後に「Daybreak の壁紙通知を送信」を追加し、「壁紙画像」を Daybreak 壁紙取得アクションが返した同じ画像に設定してください（システム壁紙アクションの結果は接続しません）。通知にはその画像のサムネイル、出典タイトル、地域、著作権表示、利用可能な豆知識が表示されます。ショートカットではシステム壁紙が変更されたか確認できません。" } }
+      }
+    },
+    "月度留影": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Month in Photos" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "月の写真" } }
+      }
+    },
+    "本月留影": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "This Month in Photos" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "今月の写真" } }
+      }
+    },
+    "设置壁纸": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Set Wallpaper" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "壁紙を設定" } }
+      }
+    },
+    "预览壁纸": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Preview Wallpaper" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "壁紙をプレビュー" } }
       }
     }
   },

@@ -343,19 +343,19 @@ struct MenuBarPanel: View {
     private var quickActionButtons: some View {
         HStack(spacing: 6) {
             Button(action: applyWallpaper) {
-                HStack(spacing: 6) {
-                    if model.isPreparingConsent || model.isApplyingWallpaper {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
+                if model.isApplyingWallpaper {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel(Text("正在应用壁纸"))
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        Label("设为壁纸", systemImage: "photo.on.rectangle")
                         Image(systemName: "photo.on.rectangle")
                     }
-                    Text("设为壁纸")
-                        .lineLimit(1)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
             }
-            .frame(width: 100)
+            .frame(minWidth: 52, maxWidth: .infinity)
             .modifier(MenuBarPrimaryActionStyle())
             .disabled(
                 !model.canApplyWallpaper
@@ -364,24 +364,33 @@ struct MenuBarPanel: View {
                     || model.pendingWallpaperConfirmation != nil
             )
             .help(applyHelp)
+            .accessibilityLabel(Text("设为壁纸"))
 
             Button {
                 openSettingsPanel()
             } label: {
-                Label("设置", systemImage: "gearshape")
-                    .lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    Label("设置", systemImage: "gearshape")
+                    Image(systemName: "gearshape")
+                }
+                .frame(maxWidth: .infinity)
             }
-            .frame(width: 72)
+            .frame(minWidth: 44, maxWidth: .infinity)
             .modifier(MenuBarSecondaryActionStyle())
             .help("打开 Daybreak 设置")
+            .accessibilityLabel(Text("设置"))
 
             Button(action: openTodayWindow) {
-                Label("主窗口", systemImage: "macwindow")
-                    .lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    Label("主窗口", systemImage: "macwindow")
+                    Image(systemName: "macwindow")
+                }
+                .frame(maxWidth: .infinity)
             }
-            .frame(width: 88)
+            .frame(minWidth: 52, maxWidth: .infinity)
             .modifier(MenuBarSecondaryActionStyle())
             .help("打开 Daybreak 主窗口")
+            .accessibilityLabel(Text("主窗口"))
 
             // Hiding the Dock icon also hides the app menu bar, so the only
             // guaranteed quit affordance sits on the action row. Command-Q
@@ -389,13 +398,17 @@ struct MenuBarPanel: View {
             Button(role: .destructive) {
                 NSApplication.shared.terminate(nil)
             } label: {
-                Label("退出", systemImage: "power")
-                    .lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    Label("退出", systemImage: "power")
+                    Image(systemName: "power")
+                }
+                .frame(maxWidth: .infinity)
             }
-            .frame(width: 72)
+            .frame(minWidth: 44, maxWidth: .infinity)
             .modifier(MenuBarSecondaryActionStyle())
             .keyboardShortcut("q", modifiers: .command)
             .help("退出 Daybreak；隐藏 Dock 图标后应用菜单栏不可见")
+            .accessibilityLabel(Text("退出"))
         }
     }
 

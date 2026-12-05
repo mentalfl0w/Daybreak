@@ -167,6 +167,12 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
                     }
                     .accessibilityLabel(Text("搜索"))
                 }
+                if model.section == .recap, model.recapScope != .favorites {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        recapMarketScopeMenu
+                    }
+                }
+                contextualCalendarButton
                 ToolbarItem(placement: .topBarTrailing) {
                     todayButton
                 }
@@ -201,6 +207,12 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
                     }
                     .accessibilityLabel(Text("搜索"))
                 }
+                if model.section == .recap, model.recapScope != .favorites {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        recapMarketScopeMenu
+                    }
+                }
+                contextualCalendarButton
                 ToolbarItem(placement: .topBarTrailing) {
                     todayButton
                 }
@@ -224,16 +236,117 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
     /// host this control in the navigation toolbar, which already provides
     /// the system's Liquid Glass container. Applying `.bordered` inside a
     /// toolbar nests a second capsule in the system glass background.
+    @ToolbarContentBuilder
+    private var contextualCalendarButton: some ToolbarContent {
+        switch model.section {
+        case .recap:
+            if model.recapScope == .month {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        model.setSection(.calendar)
+                        model.goToMonth(year: model.monthKey.year, month: model.monthKey.month)
+                    } label: {
+                        Label("月历", systemImage: "calendar")
+                    }
+                    .accessibilityLabel(Text("打开当前回顾月份的月历"))
+                }
+            } else if model.recapScope == .year {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        model.setSection(.calendar)
+                        model.goToYear(model.displayYear)
+                    } label: {
+                        Label("年历", systemImage: "square.grid.3x3")
+                    }
+                    .accessibilityLabel(Text("打开当前回顾年份的年历"))
+                }
+            }
+        case .gallery:
+            if let selectedDate = model.selectedGalleryDate {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        model.setSection(.calendar)
+                        model.goToMonth(year: selectedDate.year, month: selectedDate.month)
+                    } label: {
+                        Label("月历", systemImage: "calendar")
+                    }
+                    .accessibilityLabel(Text("打开当前记录月份的月历"))
+                }
+            }
+        case .calendar:
+            if model.display == .month {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        model.setDisplay(.year)
+                    } label: {
+                        Label("年历", systemImage: "square.grid.3x3")
+                    }
+                    .accessibilityLabel(Text("打开年历"))
+                }
+            } else if let selectedDate = model.selectedDate, selectedDate.year == model.displayYear {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        model.goToMonth(year: selectedDate.year, month: selectedDate.month)
+                    } label: {
+                        Label("月历", systemImage: "calendar")
+                    }
+                    .accessibilityLabel(Text("打开所选月份的月历"))
+                }
+            }
+        }
+    }
+
+    /// The previous icon-only `arrow.uturn.backward` control was read as a back
+    /// button and did nothing when today was already selected. A labelled
+    /// "今天" action that disables itself at the root state is unambiguous.
+    ///
+    /// No button style is applied here: both the compact and split layouts
+    /// host this control in the navigation toolbar, which already provides
+    /// the system's Liquid Glass container. Applying `.bordered` inside a
+    /// toolbar nests a second capsule in the system glass background.
     private var todayButton: some View {
         Button {
             path.removeAll()
             model.selectToday()
         } label: {
-            Label("今天", systemImage: "calendar")
+            Label("今天", systemImage: "clock.arrow.circlepath")
         }
         .disabled(isShowingToday)
         .accessibilityHint(Text("回到当前地区今天并显示月历"))
     }
+    private var recapMarketScopeMenu: some View {
+        Menu {
+            Button {
+                model.setRecapMarketScope(.allMarkets)
+            } label: {
+                if model.recapMarketScope == .allMarkets {
+                    Label("所有地区", systemImage: "checkmark")
+                } else {
+                    Text("所有地区")
+                }
+            }
+            Button {
+                model.setRecapMarketScope(.currentMarket)
+            } label: {
+                if model.recapMarketScope == .currentMarket {
+                    Label("当前地区", systemImage: "checkmark")
+                } else {
+                    Text("当前地区")
+                }
+            }
+        } label: {
+            Label {
+                Text(model.recapMarketScope == .allMarkets ? "所有地区" : "当前地区")
+            } icon: {
+                Image(systemName: "globe")
+            }
+        }
+        .accessibilityLabel(Text("统计范围"))
+        .accessibilityValue(
+            Text(model.recapMarketScope == .allMarkets ? "所有地区" : "当前地区")
+        )
+    }
+
 
     private var isShowingToday: Bool {
         path.isEmpty
@@ -285,6 +398,14 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
                 sectionContent(isWide: isWide)
             }
         }
+        .onChange(of: model.section) { oldSection, newSection in
+            if oldSection == .recap,
+               newSection == .calendar,
+               model.recapScope == .month {
+                model.setDisplay(.month)
+            }
+        }
+
     }
 
     @ViewBuilder
@@ -300,9 +421,6 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
             }
         case .recap:
             TimelineRecapView(
-                onOpenDate: { date in
-                    openDay(date, isWide: isWide)
-                },
                 onOpenOccurrence: { key in
                     openOccurrence(key, isWide: isWide)
                 },

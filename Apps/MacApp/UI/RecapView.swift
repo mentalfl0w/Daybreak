@@ -16,16 +16,24 @@ import SwiftUI
 /// counts and a capped content column keep every card inside the viewport.
 struct RecapView: View {
     let model: RecapScreenModel
-    /// Storage is a tab inside Settings; this asks the app shell to select it.
-    let onOpenStorage: () -> Void
+    let onOpenOccurrence: (OccurrenceKey) -> Void
+    let onOpenCalendar: () -> Void
+    let onOpenGallery: () -> Void
 
-    @State private var selectedDay: LocalDate? = nil
     @State private var viewportWidth: CGFloat = 0
+    @State private var viewportHeight: CGFloat?
     @Environment(\.locale) private var locale
 
-    init(model: RecapScreenModel, onOpenStorage: @escaping () -> Void) {
+    init(
+        model: RecapScreenModel,
+        onOpenOccurrence: @escaping (OccurrenceKey) -> Void = { _ in },
+        onOpenCalendar: @escaping () -> Void = {},
+        onOpenGallery: @escaping () -> Void = {}
+    ) {
         self.model = model
-        self.onOpenStorage = onOpenStorage
+        self.onOpenOccurrence = onOpenOccurrence
+        self.onOpenCalendar = onOpenCalendar
+        self.onOpenGallery = onOpenGallery
     }
 
     var body: some View {
@@ -48,19 +56,10 @@ struct RecapView: View {
         .navigationSubtitle(subtitle)
         .toolbar { toolbarContent }
         .onAppear {
-            Task {
-                await model.reload()
-                alignSelectedDay()
-            }
-        }
-        .onChange(of: model.monthlyRecap) { _, _ in
-            alignSelectedDay()
+            Task { await model.reload() }
         }
         .onChange(of: model.section) { _, _ in
-            Task {
-                await model.reload()
-                alignSelectedDay()
-            }
+            Task { await model.reload() }
         }
         .alert(
             model.pendingCleanup?.title ?? MacLocalizedString.resolve("确认操作", locale: WallpaperInterfaceLocale.current),
@@ -99,7 +98,6 @@ struct RecapView: View {
             Button {
                 Task {
                     await model.reload()
-                    alignSelectedDay()
                 }
             } label: {
                 if model.isLoading {
@@ -113,11 +111,6 @@ struct RecapView: View {
             .help("重新读取本地记录并重新计算回顾")
             .accessibilityLabel("刷新回顾")
 
-            Button(action: onOpenStorage) {
-                Image(systemName: "externaldrive")
-            }
-            .help("管理缓存、收藏保护与孤立文件")
-            .accessibilityLabel("存储与收藏保护")
         }
     }
 
@@ -145,16 +138,6 @@ struct RecapView: View {
         )
     }
 
-    private func alignSelectedDay() {
-        guard let days = model.monthlyRecap?.days, !days.isEmpty else {
-            selectedDay = nil
-            return
-        }
-        if let selectedDay, days.contains(where: { $0.date == selectedDay }) {
-            return
-        }
-        selectedDay = days.last?.date
-    }
 
     // MARK: Content
 
@@ -174,22 +157,12 @@ struct RecapView: View {
                 VStack(alignment: .leading, spacing: 26) {
                     sectionContent(width: contentWidth)
                 }
-                .frame(maxWidth: 1_080, alignment: .leading)
-                .padding(.horizontal, horizontalPadding)
                 .padding(.vertical, 22)
                 .frame(maxWidth: .infinity, alignment: .center)
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(
-                            key: RecapViewportWidthKey.self,
-                            value: proxy.size.width
-                        )
-                    }
-                )
             }
-            .onPreferenceChange(RecapViewportWidthKey.self) { width in
-                guard width > 0, abs(width - viewportWidth) > 0.5 else { return }
-                viewportWidth = width
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                viewportWidth = size.width
+                viewportHeight = size.height
             }
         }
     }
@@ -202,13 +175,20 @@ struct RecapView: View {
         min(max(1, viewportWidth - horizontalPadding * 2), 1_080)
     }
 
+    private func insetContent(_ content: some View) -> some View {
+        content
+            .frame(maxWidth: 1_080, alignment: .leading)
+            .padding(.horizontal, horizontalPadding)
+            .frame(maxWidth: .infinity, alignment: .center)
+    }
+
     @ViewBuilder
     private func sectionContent(width: CGFloat) -> some View {
         switch model.section {
         case .monthly:
             monthlyContent(width: width)
         case .yearly:
-            yearlyContent(width: width)
+            insetContent(VStack(alignment: .leading, spacing: 26) { yearlyContent() })
         case .favorites:
             favoritesContent(width: width)
         }
@@ -237,26 +217,119 @@ struct RecapView: View {
 
     @ViewBuilder
     private func monthlyContent(width: CGFloat) -> some View {
-        monthNavigator
+        insetContent(monthNavigator)
 
         if let recap = model.monthlyRecap {
-            RecapCoverageCard(summary: recap.summary, context: .month)
-
             if recap.days.isEmpty {
-                emptyMonthState
+                insetContent(emptyMonthState)
             } else {
-                daySection(recap, width: width)
-
-                if let day = recap.days.first(where: { $0.date == selectedDay }) {
-                    RecapDayDetailCard(day: day, model: model)
-                }
+                monthlyMemoryGallery(recap)
+                insetContent(monthlyFavorites(recap, width: width))
             }
+
+            insetContent(RecapCoverageCard(summary: recap.summary, context: .month))
+            insetContent(monthlyEntryPoints)
+
         } else if model.isLoading {
             inlineLoading("正在计算本月回顾…")
         } else {
             unavailableState
         }
     }
+
+    private var monthlyEntryPoints: some View {
+        HStack(spacing: 10) {
+            Button { onOpenCalendar() } label: {
+                Label("查看本月日历", systemImage: "calendar")
+            }
+            Button { onOpenGallery() } label: {
+                Label("浏览本月图库", systemImage: "square.grid.2x2")
+            }
+        }
+        .buttonStyle(.borderless)
+        .font(.subheadline.weight(.medium))
+    }
+
+    @ViewBuilder
+    private func monthlyMemoryGallery(_ recap: MonthlyRecap) -> some View {
+        let occurrences = GalleryOccurrenceSelector.uniqueSorted(
+            recap.days.flatMap(\.occurrences),
+            preferredMarket: model.marketFilter
+        )
+        let items = occurrences.map { occurrence in
+            MemoryGalleryItem(
+                id: occurrence.id.description,
+                occurrenceID: occurrence.id,
+                wallpaperID: occurrence.wallpaperID,
+                dateText: RecapCopy.dayTitle(occurrence.localDate),
+                title: model.title(for: occurrence),
+                sourceText: LocalePresentation.marketName(for: occurrence.market, in: locale),
+                isFavorite: model.isFavorite(occurrence.wallpaperID)
+            )
+        }
+
+        if !items.isEmpty {
+            MemoryGalleryView(
+                items: items,
+                monthID: "\(model.selectedYear)-\(model.selectedMonth)",
+                title: "月度留影",
+                contentMargin: (viewportWidth - contentWidth) / 2,
+                viewportHeight: viewportHeight,
+                artwork: { item, maxPixelSize in
+                    AnyView(
+                        RecapThumbnail(
+                            url: model.originalURL(for: item.wallpaperID),
+                            fallbackURL: model.thumbnailURL(for: item.wallpaperID),
+                            model: model,
+                            maxPixelSize: Int(maxPixelSize.rounded(.up)),
+                            cornerRadius: 14
+                        )
+                    )
+                },
+                onOpen: { item in
+                    onOpenOccurrence(item.occurrenceID)
+                }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func monthlyFavorites(_ recap: MonthlyRecap, width: CGFloat) -> some View {
+        let favoriteIDs = Set(recap.days.flatMap { $0.favoriteImageIDs })
+        let entries = model.favoriteRecap?.entries.filter {
+            favoriteIDs.contains($0.wallpaperID)
+        } ?? []
+
+        if !entries.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("本月收藏")
+                        .font(.title3.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text("\(entries.count) 张")
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+
+                LazyVGrid(
+                    columns: cardColumns(
+                        for: width,
+                        minimumItemWidth: 230,
+                        maximumColumns: 4,
+                        spacing: 14
+                    ),
+                    alignment: .leading,
+                    spacing: 14
+                ) {
+                    ForEach(entries) { entry in
+                        FavoriteTile(entry: entry, model: model)
+                    }
+                }
+            }
+        }
+    }
+
 
     private var monthNavigator: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -278,7 +351,6 @@ struct RecapView: View {
                 Button {
                     Task {
                         await model.showPreviousMonth()
-                        alignSelectedDay()
                     }
                 } label: {
                     Image(systemName: "chevron.left")
@@ -290,7 +362,6 @@ struct RecapView: View {
                 Button {
                     Task {
                         await model.showNextMonth()
-                        alignSelectedDay()
                     }
                 } label: {
                     Image(systemName: "chevron.right")
@@ -308,7 +379,6 @@ struct RecapView: View {
                 Button("回到本月") {
                     Task {
                         await model.goToCurrentMonth()
-                        alignSelectedDay()
                     }
                 }
                 .buttonStyle(.bordered)
@@ -322,76 +392,7 @@ struct RecapView: View {
         }
     }
 
-    private func daySection(_ recap: MonthlyRecap, width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("有记录的日期")
-                    .font(.title3.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Text("\(recap.days.count) 天")
-                    .font(.callout)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                Text("仅列本地记录")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
 
-            LazyVGrid(
-                columns: cardColumns(
-                    for: width,
-                    minimumItemWidth: 186,
-                    maximumColumns: 5,
-                    spacing: 14
-                ),
-                alignment: .leading,
-                spacing: 14
-            ) {
-                ForEach(recap.days) { day in
-                    Button {
-                        selectedDay = day.date
-                    } label: {
-                        RecapDayTile(
-                            day: day,
-                            model: model,
-                            isSelected: day.date == selectedDay
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(dayAccessibilityLabel(day))
-                    .accessibilityHint("查看这一天的地区记录与介绍")
-                    .accessibilityAddTraits(
-                        day.date == selectedDay ? .isSelected : AccessibilityTraits()
-                    )
-                }
-            }
-
-            Text("只列出本机有记录的日期；没有记录的日期不会列出，也不会补成 0 张图片。")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-        }
-    }
-
-    private func dayAccessibilityLabel(_ day: RecapDay) -> String {
-        var parts = [
-            RecapCopy.dayTitle(day.date),
-            String(format: MacLocalizedString.resolve("%lld 张图片", locale: locale), day.imageCount)
-        ]
-        let markets = model.markets(for: day)
-        if !markets.isEmpty {
-            parts.append(RecapCopy.marketsLabel(markets, in: locale))
-        }
-        if day.hasAvailableStory {
-            parts.append(MacLocalizedString.resolve("有可读介绍", locale: locale))
-        }
-        if !day.favoriteImageIDs.isEmpty {
-            parts.append(
-                String(format: MacLocalizedString.resolve("%lld 张收藏", locale: locale), day.favoriteImageIDs.count)
-            )
-        }
-        return LocalePresentation.joined(parts, in: locale)
-    }
 
     private var emptyMonthState: some View {
         let isCurrent = model.isCurrentMonth
@@ -402,7 +403,6 @@ struct RecapView: View {
             action = {
                 Task {
                     await model.goToCurrentMonth()
-                    alignSelectedDay()
                 }
             }
         }
@@ -419,66 +419,77 @@ struct RecapView: View {
     // MARK: Yearly
 
     @ViewBuilder
-    private func yearlyContent(width: CGFloat) -> some View {
+    private func yearlyContent() -> some View {
         yearNavigator
 
         if let recap = model.yearlyRecap {
-            if recap.summary.hasObservations && !recap.summary.hasComparableObservations {
-                insufficientYearBanner(recap.summary)
-            }
-
-            RecapCoverageCard(summary: recap.summary, context: .year)
-
             if recap.months.isEmpty {
                 emptyYearState
             } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("有记录的月份")
-                            .font(.title3.weight(.semibold))
-                            .accessibilityAddTraits(.isHeader)
-                        Text("\(recap.months.count) 个月")
-                            .font(.callout)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-
-                    LazyVGrid(
-                        columns: cardColumns(
-                            for: width,
-                            minimumItemWidth: 280,
-                            maximumColumns: 3,
-                            spacing: 14
-                        ),
-                        alignment: .leading,
-                        spacing: 14
-                    ) {
-                        ForEach(recap.months) { month in
-                            Button {
-                                Task {
-                                    await model.openMonth(year: month.year, month: month.month)
-                                    alignSelectedDay()
-                                }
-                            } label: {
-                                RecapMonthCard(month: month, model: model)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(
-                                "\(RecapCopy.monthTitle(year: month.year, month: month.month))，记录 \(month.observedDays) 天，出现 \(month.occurrenceCount) 次；查看该月明细"
-                            )
-                            .accessibilityHint("打开这一月的日期记录")
-                        }
-                    }
-
-                    Text("只列出本机有记录的月份；没有列出的月份表示本机当月没有保存记录，不代表 Bing 当时没有发布图片。")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
+                annualBentoGallery(recap)
             }
+
+            if recap.summary.hasObservations && !recap.summary.hasComparableObservations {
+                insufficientYearBanner(recap.summary)
+            }
+            RecapCoverageCard(summary: recap.summary, context: .year)
         } else if model.isLoading {
             inlineLoading("正在计算年度回顾…")
         } else {
             unavailableState
+        }
+    }
+
+    @ViewBuilder
+    private func annualBentoGallery(_ recap: YearlyRecap) -> some View {
+        if let snapshot = model.snapshot, let asOf = model.asOf {
+            let candidates = OccurrenceIndex.latest(snapshot.occurrences).filter { occurrence in
+                guard occurrence.localDate.year == model.selectedYear,
+                      occurrence.localDate <= asOf
+                else {
+                    return false
+                }
+                return model.marketFilter.map { $0 == occurrence.market } ?? true
+            }
+            let keys = AnnualBentoSelection.representativeKeys(
+                from: candidates.map(\.id),
+                year: model.selectedYear,
+                asOf: asOf,
+                observedMonths: Set(recap.months.map(\.month))
+            )
+            let occurrencesByKey = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0) })
+            let items = keys.compactMap { key -> MemoryGalleryItem? in
+                guard let occurrence = occurrencesByKey[key] else { return nil }
+                return MemoryGalleryItem(
+                    id: occurrence.id.description,
+                    occurrenceID: occurrence.id,
+                    wallpaperID: occurrence.wallpaperID,
+                    dateText: RecapCopy.dayTitle(occurrence.localDate),
+                    title: model.title(for: occurrence),
+                    sourceText: LocalePresentation.marketName(for: occurrence.id.market, in: locale),
+                    isFavorite: model.isFavorite(occurrence.wallpaperID)
+                )
+            }
+
+            AnnualBentoGalleryView(
+                items: items,
+                artwork: { item, maxPixelSize in
+                    AnyView(
+                        RecapThumbnail(
+                            url: model.originalURL(for: item.wallpaperID),
+                            fallbackURL: model.thumbnailURL(for: item.wallpaperID),
+                            model: model,
+                            maxPixelSize: Int(maxPixelSize.rounded(.up)),
+                            cornerRadius: 14
+                        )
+                    )
+                },
+                onOpenMonth: { year, month in
+                    Task {
+                        await model.openMonth(year: year, month: month)
+                    }
+                }
+            )
         }
     }
 
@@ -493,7 +504,6 @@ struct RecapView: View {
                 Button {
                     Task {
                         await model.showPreviousYear()
-                        alignSelectedDay()
                     }
                 } label: {
                     Image(systemName: "chevron.left")
@@ -505,7 +515,6 @@ struct RecapView: View {
                 Button {
                     Task {
                         await model.showNextYear()
-                        alignSelectedDay()
                     }
                 } label: {
                     Image(systemName: "chevron.right")
@@ -523,7 +532,6 @@ struct RecapView: View {
                 Button("回到今年") {
                     Task {
                         await model.goToCurrentYear()
-                        alignSelectedDay()
                     }
                 }
                 .buttonStyle(.bordered)
@@ -567,7 +575,6 @@ struct RecapView: View {
             action = {
                 Task {
                     await model.goToCurrentYear()
-                    alignSelectedDay()
                 }
             }
         }
@@ -586,51 +593,12 @@ struct RecapView: View {
     @ViewBuilder
     private func favoritesContent(width: CGFloat) -> some View {
         if let recap = model.favoriteRecap {
-            FavoriteSummaryCard(recap: recap)
-
-            Text("月份按每张图片最早的本地记录归组，不是收藏操作的时间。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if !recap.months.isEmpty {
-                favoriteMonthChips(recap.months, width: width)
-            }
-
             if recap.entries.isEmpty {
-                emptyFavoritesState
+                insetContent(emptyFavoritesState)
             } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("收藏图片")
-                            .font(.title3.weight(.semibold))
-                            .accessibilityAddTraits(.isHeader)
-                        Text("\(recap.entries.count) 张")
-                            .font(.callout)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-
-                    LazyVGrid(
-                        columns: cardColumns(
-                            for: width,
-                            minimumItemWidth: 230,
-                            maximumColumns: 4,
-                            spacing: 14
-                        ),
-                        alignment: .leading,
-                        spacing: 14
-                    ) {
-                        ForEach(recap.entries) { entry in
-                            FavoriteTile(entry: entry, model: model, appModel: nil)
-                        }
-                    }
-
-                    if recap.hasUndatedFavorites {
-                        Text("\(recap.undatedFavoriteImageCount) 张收藏没有本机日期记录，已列在末尾；不会为它们编造日期。")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
+                VStack(alignment: .leading, spacing: 20) {
+                    favoritePhotos(recap, width: width)
+                    insetContent(FavoriteSummaryCard(recap: recap))
                 }
             }
         } else if model.isLoading {
@@ -640,51 +608,146 @@ struct RecapView: View {
         }
     }
 
-    private func favoriteMonthChips(_ months: [FavoriteMonth], width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("最早记录月份")
-                .font(.title3.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
+    private func favoritePhotos(_ recap: FavoriteRecap, width: CGFloat) -> some View {
+        let entriesByMonth = favoriteEntriesByMonth(recap)
+        let datedEntries = recap.months.flatMap { entriesByMonth[$0.id] ?? [] }
+        let undatedEntries = recap.entries.filter { !$0.isDated }
 
-            LazyVGrid(
-                columns: cardColumns(
-                    for: width,
-                    minimumItemWidth: 132,
-                    maximumColumns: 6,
-                    spacing: 8
-                ),
-                alignment: .leading,
-                spacing: 8
-            ) {
-                ForEach(months) { month in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(String(month.year))年\(month.month)月")
-                            .font(.caption.weight(.semibold))
-                            .monospacedDigit()
-                        Text("\(month.imageCount) 张")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+        return VStack(alignment: .leading, spacing: 18) {
+            insetContent(
+                Label("收藏图片", systemImage: "heart.fill")
+                    .font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+            )
+
+            if !datedEntries.isEmpty {
+                if datedEntries.count <= 3 {
+                    favoriteMemoryGallery(datedEntries)
+                } else {
+                    ForEach(recap.months) { month in
+                        if let entries = entriesByMonth[month.id], !entries.isEmpty {
+                            insetContent(VStack(alignment: .leading, spacing: 10) {
+                                Text(RecapCopy.monthTitle(
+                                    year: month.year,
+                                    month: month.month,
+                                    locale: locale
+                                ))
+                                .font(.headline)
+                                .accessibilityAddTraits(.isHeader)
+
+                                favoriteEntryGrid(entries, width: width)
+                            })
+                        }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        Color(nsColor: .quaternaryLabelColor).opacity(0.10),
-                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    )
                 }
+            }
+
+            if !undatedEntries.isEmpty {
+                insetContent(VStack(alignment: .leading, spacing: 10) {
+                    Text("无日期记录")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    favoriteEntryGrid(undatedEntries, width: width)
+                })
             }
         }
     }
 
-    private var emptyFavoritesState: some View {
-        RecapEmptyState(
-            icon: "star",
-            title: MacLocalizedString.resolve("还没有收藏", locale: WallpaperInterfaceLocale.current),
-            message: MacLocalizedString.resolve("在每日内容或回顾中点击星标即可收藏。收藏图片会保护其缓存，不会被自动清理删除。", locale: WallpaperInterfaceLocale.current)
-        )
+    @ViewBuilder
+    private func favoriteMemoryGallery(_ entries: [FavoriteEntry]) -> some View {
+        let items = entries.compactMap { entry -> MemoryGalleryItem? in
+            guard let occurrence = model.latestOccurrence(for: entry) else {
+                return nil
+            }
+
+            return MemoryGalleryItem(
+                id: "favorite-\(entry.wallpaperID.description)",
+                occurrenceID: occurrence.id,
+                wallpaperID: entry.wallpaperID,
+                dateText: RecapCopy.favoriteDateRange(entry),
+                title: model.title(for: occurrence) ?? model.title(for: entry.wallpaperID),
+                sourceText: RecapCopy.marketsLabel(entry.markets, in: locale),
+                isFavorite: true
+            )
+        }
+
+        if !items.isEmpty {
+            MemoryGalleryView(
+                items: items,
+                monthID: "favorite-photos",
+                title: "收藏图片",
+                showsHeader: false,
+                contentMargin: (viewportWidth - contentWidth) / 2,
+                viewportHeight: viewportHeight,
+                artwork: { item, maxPixelSize in
+                    AnyView(
+                        RecapThumbnail(
+                            url: model.originalURL(for: item.wallpaperID),
+                            fallbackURL: model.thumbnailURL(for: item.wallpaperID),
+                            model: model,
+                            maxPixelSize: Int(maxPixelSize.rounded(.up)),
+                            cornerRadius: 24
+                        )
+                    )
+                },
+                onOpen: { item in
+                    onOpenOccurrence(item.occurrenceID)
+                },
+                onToggleFavorite: { item in
+                    model.requestRemoveFavorite(item.wallpaperID)
+                }
+            )
+        }
     }
 
+    private func favoriteEntriesByMonth(_ recap: FavoriteRecap) -> [String: [FavoriteEntry]] {
+        var monthByImageID: [WallpaperID: String] = [:]
+        for month in recap.months {
+            for wallpaperID in month.imageIDs {
+                monthByImageID[wallpaperID] = month.id
+            }
+        }
+
+        var entriesByMonth: [String: [FavoriteEntry]] = [:]
+        for entry in recap.entries {
+            if let monthID = monthByImageID[entry.wallpaperID] {
+                entriesByMonth[monthID, default: []].append(entry)
+            }
+        }
+        return entriesByMonth
+    }
+
+    private func favoriteEntryGrid(_ entries: [FavoriteEntry], width: CGFloat) -> some View {
+        let isSmallSet = entries.count <= 3
+        return LazyVGrid(
+            columns: cardColumns(
+                for: width,
+                minimumItemWidth: isSmallSet ? 300 : 230,
+                maximumColumns: isSmallSet ? 2 : 4,
+                spacing: 14
+            ),
+            alignment: .leading,
+            spacing: 14
+        ) {
+            ForEach(entries) { entry in
+                FavoriteTile(
+                    entry: entry,
+                    model: model,
+                    appModel: nil,
+                    onOpenOccurrence: onOpenOccurrence
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var emptyFavoritesState: some View {
+        RecapEmptyState(
+            icon: "heart",
+            title: MacLocalizedString.resolve("还没有收藏", locale: WallpaperInterfaceLocale.current),
+            message: MacLocalizedString.resolve("收藏后该图片不会被自动缓存清理", locale: WallpaperInterfaceLocale.current)
+        )
+    }
     private var unavailableState: some View {
         RecapEmptyState(
             icon: "calendar.badge.exclamationmark",
@@ -694,7 +757,6 @@ struct RecapView: View {
             action: {
                 Task {
                     await model.reload()
-                    alignSelectedDay()
                 }
             },
             isActionDisabled: model.isLoading
@@ -702,6 +764,8 @@ struct RecapView: View {
     }
 
     // MARK: Banners
+
+
 
     private func loadErrorBanner(_ message: String) -> some View {
         HStack(spacing: 10) {
@@ -714,7 +778,6 @@ struct RecapView: View {
             Button("重试") {
                 Task {
                     await model.reload()
-                    alignSelectedDay()
                 }
             }
             .disabled(model.isLoading)
@@ -789,12 +852,13 @@ struct RecapCoverageCard: View {
     let summary: RecapSummary
     let context: Context
     @Environment(\.locale) private var locale
+    @State private var isDetailsExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 10) {
-                Text(context == .month ? MacLocalizedString.resolve("本月留影", locale: WallpaperInterfaceLocale.current) : MacLocalizedString.resolve("本年留影", locale: WallpaperInterfaceLocale.current))
-                    .font(.headline)
+                Text(context == .month ? MacLocalizedString.resolve("记录概况", locale: WallpaperInterfaceLocale.current) : MacLocalizedString.resolve("本年留影", locale: WallpaperInterfaceLocale.current))
+                    .font(context == .month ? .subheadline.weight(.semibold) : .headline)
                     .accessibilityAddTraits(.isHeader)
 
                 HStack(spacing: 5) {
@@ -814,18 +878,26 @@ struct RecapCoverageCard: View {
 
             HStack(alignment: .lastTextBaseline, spacing: 8) {
                 Text("\(summary.observedDays)")
-                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .font(.system(
+                        context == .month ? .title2 : .largeTitle,
+                        design: .rounded,
+                        weight: .bold
+                    ))
                     .monospacedDigit()
 
                 Text("个有记录的日期")
-                    .font(.title3.weight(.semibold))
+                    .font(context == .month ? .callout.weight(.semibold) : .title3.weight(.semibold))
                     .foregroundStyle(.secondary)
 
                 Spacer(minLength: 16)
 
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(RecapCopy.percentage(summary.coverage))
-                        .font(.system(.title, design: .rounded, weight: .semibold))
+                        .font(.system(
+                            context == .month ? .title3 : .title,
+                            design: .rounded,
+                            weight: .semibold
+                        ))
                         .monospacedDigit()
                     Text("覆盖率")
                         .font(.caption2)
@@ -858,27 +930,33 @@ struct RecapCoverageCard: View {
                 RecapFigure(title: "收藏图片", value: "\(summary.favoriteImageCount)", unit: "张")
             }
 
-            VStack(alignment: .leading, spacing: 3) {
-                if marketLines.isEmpty {
-                    Text("统计范围内没有记录到任何地区。")
-                } else {
-                    Text("涉及 \(summary.distinctMarketCount) 个地区 · 各地区有记录的天数：\(marketLines)")
+            DisclosureGroup(isExpanded: $isDetailsExpanded) {
+                VStack(alignment: .leading, spacing: 3) {
+                    if marketLines.isEmpty {
+                        Text("统计范围内没有记录到任何地区。")
+                    } else {
+                        Text("涉及 \(summary.distinctMarketCount) 个地区 · 各地区有记录的天数：\(marketLines)")
+                    }
+                    if context == .year {
+                        Text("年度回顾统计本机观察窗口内各地区的不同日期；图库统计当前地区所有年份的出现次数。")
+                    } else {
+                        Text("总天数按不同日期计，同一天跨地区只算一次。")
+                    }
+                    if summary.firstObservedDate != nil {
+                        Text("首次观察日前的补录不计入。")
+                    }
+                    Text("本机未记录，不代表当天没有发布图片。")
                 }
-                if context == .year {
-                    Text("年度回顾统计本机观察窗口内各地区的不同日期；图库统计当前地区所有年份的出现次数。")
-                } else {
-                    Text("总天数按不同日期计，同一天跨地区只算一次。")
-                }
-                if summary.firstObservedDate != nil {
-                    Text("首次观察日前的补录不计入。")
-                }
-                Text("本机未记录，不代表当天没有发布图片。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+            } label: {
+                Label("统计口径与地区", systemImage: "info.circle")
+                    .font(.caption.weight(.medium))
             }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(18)
+        .padding(context == .month ? 14 : 18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay {
@@ -1014,337 +1092,9 @@ private struct RecapEmptyState: View {
     }
 }
 
-// MARK: - Day tiles
-
-private struct RecapDayTile: View {
-    let day: RecapDay
-    let model: RecapScreenModel
-    let isSelected: Bool
-    @Environment(\.locale) private var locale
-
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 14, style: .continuous)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ZStack(alignment: .bottomLeading) {
-                RecapThumbnail(
-                    url: model.dayThumbnailURL(for: day),
-                    model: model,
-                    maxPixelSize: 440,
-                    cornerRadius: 11
-                )
-                .aspectRatio(16.0 / 10.0, contentMode: .fit)
-
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.70)],
-                    startPoint: .center,
-                    endPoint: .bottom
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .allowsHitTesting(false)
-
-                Text(RecapCopy.dayTitle(day.date))
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.30), radius: 2, y: 1)
-                    .padding(9)
-            }
-            .overlay(alignment: .topTrailing) {
-                if day.hasAvailableStory || !day.favoriteImageIDs.isEmpty {
-                    HStack(spacing: 4) {
-                        if day.hasAvailableStory {
-                            Image(systemName: "text.book.closed")
-                                .foregroundStyle(.white.opacity(0.94))
-                        }
-                        if !day.favoriteImageIDs.isEmpty {
-                            Image(systemName: "star.fill")
-                                .foregroundStyle(.yellow)
-                        }
-                    }
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
-                    .background(.black.opacity(0.38), in: Capsule())
-                    .padding(7)
-                }
-            }
-
-            HStack(spacing: 5) {
-                Text("\(day.imageCount) 张")
-                    .monospacedDigit()
-                Text("·")
-                    .foregroundStyle(.tertiary)
-                Text(RecapCopy.marketsLabel(model.markets(for: day), in: locale))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-        .padding(8)
-        .background(
-            shape.fill(
-                isSelected
-                    ? Color.accentColor.opacity(0.10)
-                    : Color(nsColor: .controlBackgroundColor)
-            )
-        )
-        .overlay(
-            shape.strokeBorder(
-                isSelected
-                    ? Color.accentColor
-                    : Color(nsColor: .separatorColor).opacity(0.45),
-                lineWidth: isSelected ? 2 : 1
-            )
-        )
-        .contentShape(shape)
-    }
-}
 
 // MARK: - Day detail
 
-private struct RecapDayDetailCard: View {
-    let day: RecapDay
-    let model: RecapScreenModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(day.date.iso8601)
-                        .font(.title3.weight(.semibold))
-                        .monospacedDigit()
-                    Text("\(day.occurrences.count) 条地区记录 · \(day.imageCount) 张图片")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer(minLength: 8)
-
-                if day.storyAvailableOccurrenceCount > 0 {
-                    Label(
-                        "\(day.storyAvailableOccurrenceCount) 条可读介绍",
-                        systemImage: "text.book.closed"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                }
-            }
-
-            VStack(spacing: 0) {
-                ForEach(day.occurrences, id: \.id) { occurrence in
-                    RecapOccurrenceRow(occurrence: occurrence, model: model)
-                    if occurrence.id != day.occurrences.last?.id {
-                        Divider()
-                            .padding(.vertical, 16)
-                    }
-                }
-            }
-
-            Text("同一天可能包含多个地区的记录；同一张图片也可能跨日期或地区重复出现。")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            Color(nsColor: .controlBackgroundColor),
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-        )
-    }
-}
-
-private struct RecapOccurrenceRow: View {
-    let occurrence: WallpaperOccurrence
-    let model: RecapScreenModel
-    @Environment(\.locale) private var locale
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 16) {
-            RecapThumbnail(
-                url: model.thumbnailURL(for: occurrence.wallpaperID),
-                model: model,
-                maxPixelSize: 640,
-                cornerRadius: 10
-            )
-            .aspectRatio(16.0 / 10.0, contentMode: .fit)
-            .frame(width: 260)
-
-            details
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(1)
-        }
-    }
-
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                RecapChip(text: RecapCopy.marketTag(occurrence.market, in: locale))
-                if let sourceLocale = model.originalLocale(for: occurrence), !sourceLocale.isEmpty {
-                    Text(LocalePresentation.sourceLanguageName(sourceLocale, in: locale))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 4)
-                favoriteButton
-            }
-
-            Text(model.title(for: occurrence) ?? MacLocalizedString.resolve("来源未提供标题", locale: WallpaperInterfaceLocale.current))
-                .font(.headline)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let copyright = model.copyright(for: occurrence), !copyright.isEmpty {
-                Text(copyright)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            cacheStatus
-
-            storySection
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder
-    private var cacheStatus: some View {
-        let thumbnailCached = model.thumbnailURL(for: occurrence.wallpaperID) != nil
-        let originalCached = model.originalURL(for: occurrence.wallpaperID) != nil
-        let sourceURL = model.sourceURL(for: occurrence)
-
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                cacheLabel(.thumbnail, isCached: thumbnailCached)
-                cacheLabel(.original, isCached: originalCached)
-                if let sourceURL {
-                    SourceLink(destination: sourceURL, label: Text("来源页面"))
-                }
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                cacheLabel(.thumbnail, isCached: thumbnailCached)
-                cacheLabel(.original, isCached: originalCached)
-                if let sourceURL {
-                    SourceLink(destination: sourceURL, label: Text("来源页面"))
-                }
-            }
-        }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-    }
-
-    private enum CachedItem {
-        case thumbnail
-        case original
-
-        func statusLabel(isCached: Bool) -> LocalizedStringKey {
-            switch self {
-            case .thumbnail:
-                return isCached ? "缩略图已缓存" : "缩略图未缓存"
-            case .original:
-                return isCached ? "原图已缓存" : "原图未缓存"
-            }
-        }
-    }
-
-    private func cacheLabel(_ item: CachedItem, isCached: Bool) -> some View {
-        Label(
-            item.statusLabel(isCached: isCached),
-            systemImage: isCached ? "checkmark.circle" : "circle.dashed"
-        )
-    }
-
-    @ViewBuilder
-    private var favoriteButton: some View {
-        if model.isFavorite(occurrence.wallpaperID) {
-            Button {
-                model.requestRemoveFavorite(occurrence.wallpaperID)
-            } label: {
-                Label("已收藏", systemImage: "star.fill")
-            }
-            .buttonStyle(.borderless)
-            .disabled(model.isPerformingAction || model.isLoading)
-            .help("取消收藏前会显示确认")
-        } else {
-            Button {
-                Task { await model.addFavorite(occurrence.wallpaperID) }
-            } label: {
-                Label("收藏", systemImage: "star")
-            }
-            .buttonStyle(.borderless)
-            .disabled(model.isPerformingAction || model.isLoading)
-            .help("收藏后该图片不会被自动缓存清理")
-        }
-    }
-
-    @ViewBuilder
-    private var storySection: some View {
-        switch model.storyPresentation(for: occurrence) {
-        case .available(let story):
-            RecapNoteBlock(tint: .accentColor) {
-                RecapStoryDetailView(story: story)
-            }
-
-        case .unavailable(let reason, let headline, let copyright, let sourceURL):
-            RecapNoteBlock {
-                VStack(alignment: .leading, spacing: 4) {
-                    Label("本日介绍暂不可用", systemImage: "text.book.closed")
-                        .font(.caption.weight(.semibold))
-                    Text(StoryCopy.unavailableReason(reason))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let headline, !headline.isEmpty {
-                        Text(headline)
-                            .font(.callout)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let copyright, !copyright.isEmpty {
-                        Text(copyright)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let sourceURL {
-                        SourceLink(destination: sourceURL, label: Text("来源页面"))
-                            .font(.caption)
-                    }
-                }
-            }
-
-        case .unmatched(let hasCandidates):
-            RecapNoteBlock {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(hasCandidates ? MacLocalizedString.resolve("无法确认介绍属于这张图片", locale: WallpaperInterfaceLocale.current) : MacLocalizedString.resolve("该日未保存介绍", locale: WallpaperInterfaceLocale.current))
-                        .font(.caption.weight(.semibold))
-                    Text(
-                        hasCandidates
-                            ? MacLocalizedString.resolve("当天有介绍，但无法确认它属于这张图片，因此没有显示，以免错配。", locale: WallpaperInterfaceLocale.current)
-                            : MacLocalizedString.resolve("该日期可能未获取介绍，或来源未提供。不会用相邻日期或其他地区的文本补齐。", locale: WallpaperInterfaceLocale.current)
-                    )
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-        case .notFetched:
-            RecapNoteBlock {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("该日未保存介绍")
-                        .font(.caption.weight(.semibold))
-                    Text("介绍缺失不会影响图片浏览；不会用虚构文本补齐。")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-}
 
 struct RecapStoryDetailView: View {
     let story: StoryText
@@ -1445,110 +1195,6 @@ private struct RecapChip: View {
     }
 }
 
-// MARK: - Month cards
-
-struct RecapMonthCard: View {
-    let month: RecapMonth
-    let model: RecapScreenModel
-    @Environment(\.locale) private var locale
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("\(month.month)月")
-                    .font(.system(.title3, design: .rounded, weight: .semibold))
-                    .monospacedDigit()
-                Spacer(minLength: 8)
-                Text(RecapCopy.percentage(model.monthCoverage(month)))
-                    .font(.headline)
-                    .monospacedDigit()
-                    .accessibilityLabel(coverageAccessibilityLabel)
-            }
-
-            Text(RecapCopy.marketsLabel(month.marketDayCounts.keys.sorted(), in: locale))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-
-            coverage
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(month.uniqueImageCount) 张图片 · \(month.occurrenceCount) 次出现")
-                    .monospacedDigit()
-                if month.favoriteImageCount > 0 || month.storyCoveredDays > 0 {
-                    Text(favoriteAndStoryLine)
-                        .monospacedDigit()
-                }
-            }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-
-            HStack(spacing: 4) {
-                Spacer(minLength: 0)
-                Text("查看该月明细")
-                    .font(.caption)
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-            }
-            .foregroundStyle(Color.accentColor)
-        }
-        .padding(15)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            Color(nsColor: .controlBackgroundColor),
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-
-    @ViewBuilder
-    private var coverage: some View {
-        if let eligible = model.eligibleDays(year: month.year, month: month.month) {
-            if eligible > 0 {
-                ProgressView(value: model.monthCoverage(month) ?? 0)
-                    .progressViewStyle(.linear)
-                    .tint(.accentColor)
-                Text("\(month.observedDays) / \(eligible) 天有记录")
-                    .font(.caption2)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("无可统计日期")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-        } else {
-            Text("无法统计总天数")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var coverageAccessibilityLabel: String {
-        guard let coverage = model.monthCoverage(month) else {
-            return MacLocalizedString.resolve("覆盖率无法计算", locale: WallpaperInterfaceLocale.current)
-        }
-        return String(
-            format: MacLocalizedString.resolve("覆盖率 %@", locale: WallpaperInterfaceLocale.current),
-            RecapCopy.percentage(coverage)
-        )
-    }
-
-    private var favoriteAndStoryLine: String {
-        var parts: [String] = []
-        if month.favoriteImageCount > 0 {
-            parts.append(
-                String(format: MacLocalizedString.resolve("%lld 张收藏", locale: WallpaperInterfaceLocale.current), month.favoriteImageCount)
-            )
-        }
-        if month.storyCoveredDays > 0 {
-            parts.append(
-                String(format: MacLocalizedString.resolve("%lld 天有介绍", locale: WallpaperInterfaceLocale.current), month.storyCoveredDays)
-            )
-        }
-        return parts.joined(separator: " · ")
-    }
-}
 
 // MARK: - Favorite cards
 
@@ -1556,53 +1202,46 @@ struct FavoriteSummaryCard: View {
     let recap: FavoriteRecap
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .lastTextBaseline, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("收藏概览")
-                        .font(.headline)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                RecapFigure(title: "有日期记录", value: "\(recap.datedFavoriteImageCount)", unit: "张")
+                Divider()
+                    .frame(height: 34)
+                    .padding(.horizontal, 4)
+                RecapFigure(title: "无日期记录", value: "\(recap.undatedFavoriteImageCount)", unit: "张")
+            }
+
+            DisclosureGroup("收藏概览") {
+                VStack(alignment: .leading, spacing: 10) {
                     Text("按图片去重，不按收藏操作计数")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                }
 
-                Spacer(minLength: 8)
+                    HStack(spacing: 12) {
+                        RecapFigure(title: "出现次数", value: "\(recap.totalOccurrences)", unit: "次")
+                        Divider()
+                            .frame(height: 34)
+                            .padding(.horizontal, 4)
+                        RecapFigure(title: "出现天数", value: "\(recap.distinctObservedDays)", unit: "天")
+                        Divider()
+                            .frame(height: 34)
+                            .padding(.horizontal, 4)
+                        RecapFigure(title: "地区", value: "\(recap.distinctMarketCount)", unit: "个")
+                    }
 
-                HStack(alignment: .lastTextBaseline, spacing: 4) {
-                    Text("\(recap.favoriteImageCount)")
-                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                        .monospacedDigit()
-                    Text("张")
-                        .font(.title3.weight(.semibold))
+                    Text("月份按每张图片最早的本地记录归组，不是收藏操作的时间。")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("收藏数量按图片去重；同一图片在不同地区或日期出现只算一张。这里不推测收藏操作的时间。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(.top, 8)
             }
-
-            HStack(spacing: 0) {
-                RecapFigure(title: "有日期记录", value: "\(recap.datedFavoriteImageCount)", unit: "张")
-                Divider()
-                    .frame(height: 30)
-                    .padding(.horizontal, 14)
-                RecapFigure(title: "无日期记录", value: "\(recap.undatedFavoriteImageCount)", unit: "张")
-                Divider()
-                    .frame(height: 30)
-                    .padding(.horizontal, 14)
-                RecapFigure(title: "出现次数", value: "\(recap.totalOccurrences)", unit: "次")
-                Divider()
-                    .frame(height: 30)
-                    .padding(.horizontal, 14)
-                RecapFigure(title: "出现天数", value: "\(recap.distinctObservedDays)", unit: "天")
-            }
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("不同地区 \(recap.distinctMarketCount) 个 · 统计截至 \(recap.asOf.iso8601)")
-                Text("收藏数量按图片去重；同一图片在不同地区或日期出现只算一张。这里不推测收藏操作的时间。")
-            }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(18)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             Color(nsColor: .controlBackgroundColor),
@@ -1611,10 +1250,12 @@ struct FavoriteSummaryCard: View {
     }
 }
 
+
 struct FavoriteTile: View {
     let entry: FavoriteEntry
     let model: RecapScreenModel
     var appModel: AppModel? = nil
+    var onOpenOccurrence: ((OccurrenceKey) -> Void)? = nil
     @Environment(\.locale) private var locale
 
     private var latestOccurrence: WallpaperOccurrence? {
@@ -1635,8 +1276,8 @@ struct FavoriteTile: View {
                 Button {
                     model.requestRemoveFavorite(entry.wallpaperID)
                 } label: {
-                    Image(systemName: "star.fill")
-                        .foregroundStyle(.yellow)
+                    Image(systemName: "heart.fill")
+                        .foregroundStyle(.white)
                         .padding(6)
                         .background(.black.opacity(0.44), in: Circle())
                 }
@@ -1668,15 +1309,28 @@ struct FavoriteTile: View {
                 Text("本机没有这张图片的日期记录。")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
-            } else if let appModel,
-                      let occurrence = latestOccurrence,
-                      let payload = model.applyPayload(for: occurrence) {
-                ArchivedWallpaperApplyControl(
-                    appModel: appModel,
-                    payload: payload,
-                    compact: true
-                )
+            } else {
+                if let appModel,
+                   let occurrence = latestOccurrence,
+                   let payload = model.applyPayload(for: occurrence) {
+                    ArchivedWallpaperApplyControl(
+                        appModel: appModel,
+                        payload: payload,
+                        compact: true
+                    )
+                }
+
+                if let onOpenOccurrence {
+                    FavoriteEntryControls(
+                        entry: entry,
+                        model: model,
+                        onOpenOccurrence: onOpenOccurrence,
+                        showsRemoval: false,
+                        showsLatestNavigation: true
+                    )
+                }
             }
+
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1698,6 +1352,106 @@ struct FavoriteTile: View {
         return MacLocalizedString.resolve("来源未提供标题", locale: WallpaperInterfaceLocale.current)
     }
 }
+private struct FavoriteEntryControls: View {
+    let entry: FavoriteEntry
+    let model: RecapScreenModel
+    let onOpenOccurrence: (OccurrenceKey) -> Void
+    let showsRemoval: Bool
+    let showsLatestNavigation: Bool
+
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if showsRemoval {
+                Button {
+                    model.requestRemoveFavorite(entry.wallpaperID)
+                } label: {
+                    Label("取消收藏", systemImage: "heart.fill")
+                }
+                .buttonStyle(.borderless)
+                .disabled(model.isPerformingAction || model.isLoading)
+                .help("取消收藏（需要确认）")
+                .accessibilityLabel("取消收藏 \(displayTitle)")
+            }
+
+            if showsLatestNavigation, let latestOccurrence {
+                occurrenceNavigationButton(latestOccurrence)
+            }
+
+            if entry.occurrences.count > 1 {
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(entry.occurrences, id: \.id) { occurrence in
+                            occurrenceNavigationButton(occurrence)
+                        }
+                    }
+                    .padding(.top, 6)
+                } label: {
+                    Label {
+                        HStack(spacing: 6) {
+                            Text("出现次数")
+                            Text(verbatim: "\(entry.occurrences.count)")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "clock.arrow.circlepath")
+                    }
+                }
+            }
+        }
+    }
+
+    private var latestOccurrence: WallpaperOccurrence? {
+        entry.occurrences.last
+    }
+
+    private var displayTitle: String {
+        if let latestOccurrence,
+           let title = model.title(for: latestOccurrence),
+           !title.isEmpty {
+            return title
+        }
+        if let title = model.title(for: entry.wallpaperID), !title.isEmpty {
+            return title
+        }
+        return MacLocalizedString.resolve("来源未提供标题", locale: WallpaperInterfaceLocale.current)
+    }
+
+    private func occurrenceNavigationButton(_ occurrence: WallpaperOccurrence) -> some View {
+        let market = LocalePresentation.marketName(for: occurrence.market, in: locale)
+        let title = model.title(for: occurrence)
+            ?? MacLocalizedString.resolve("来源未提供标题", locale: WallpaperInterfaceLocale.current)
+
+        return Button {
+            onOpenOccurrence(occurrence.id)
+        } label: {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: "\(occurrence.localDate.iso8601) · \(market)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(title)
+                        .font(.callout)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "arrow.up.right")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("打开这张图片的详情")
+        .accessibilityHint(Text("打开这张图片的详情"))
+    }
+}
 
 // MARK: - Thumbnail
 
@@ -1706,6 +1460,7 @@ struct FavoriteTile: View {
 /// disk checks on the main actor.
 struct RecapThumbnail: View {
     let url: URL?
+    let fallbackURL: URL?
     let model: RecapScreenModel
     let maxPixelSize: Int
     let cornerRadius: CGFloat
@@ -1714,11 +1469,13 @@ struct RecapThumbnail: View {
 
     init(
         url: URL?,
+        fallbackURL: URL? = nil,
         model: RecapScreenModel,
         maxPixelSize: Int,
         cornerRadius: CGFloat
     ) {
         self.url = url
+        self.fallbackURL = fallbackURL
         self.model = model
         self.maxPixelSize = maxPixelSize
         self.cornerRadius = cornerRadius
@@ -1737,7 +1494,7 @@ struct RecapThumbnail: View {
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
                 }
-            } else if url == nil {
+            } else if url == nil && fallbackURL == nil {
                 VStack(spacing: 3) {
                     Image(systemName: "photo.badge.exclamationmark")
                         .font(.title3)
@@ -1753,7 +1510,7 @@ struct RecapThumbnail: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .task(id: url) {
+        .task(id: "\(url?.path ?? "nil")-\(fallbackURL?.path ?? "nil")-\(maxPixelSize)") {
             await load()
         }
         .accessibilityHidden(true)
@@ -1761,11 +1518,14 @@ struct RecapThumbnail: View {
 
     @MainActor
     private func load() async {
-        guard let url else {
+        guard let primaryURL = url ?? fallbackURL else {
             image = nil
             return
         }
-        let loaded = await model.thumbnailImage(at: url, maxPixelSize: maxPixelSize)
+        var loaded = await model.thumbnailImage(at: primaryURL, maxPixelSize: maxPixelSize)
+        if loaded == nil, let fallbackURL, fallbackURL != primaryURL {
+            loaded = await model.thumbnailImage(at: fallbackURL, maxPixelSize: maxPixelSize)
+        }
         guard !Task.isCancelled else { return }
         image = loaded
     }

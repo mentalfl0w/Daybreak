@@ -29,9 +29,10 @@ struct DaybreakSetWallpaperButton: View {
         Button {
             runOrShowGuide()
         } label: {
-            Label("快捷指令", systemImage: "photo.badge.arrow.down")
+            Label("设置壁纸", systemImage: "photo.on.rectangle.angled")
+                .frame(maxWidth: .infinity, minHeight: 44)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.borderedProminent)
         .tint(.daybreakActionTint)
         .accessibilityHint(
             applyConfigured

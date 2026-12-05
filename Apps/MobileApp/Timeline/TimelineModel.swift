@@ -57,6 +57,12 @@ final class TimelineModel {
     private(set) var marketRecordedDayCounts: [Market: Int] = [:]
     private(set) var availableMarkets: [Market] = []
     private(set) var selectedDate: LocalDate?
+    var selectedGalleryDate: LocalDate? {
+        guard case .occurrence(let key) = detailTarget,
+              let detail, detail.key == key,
+              selectedDate == key.localDate else { return nil }
+        return key.localDate
+    }
     private(set) var detail: TimelineDayDetail?
     private(set) var monthRecap: TimelineMonthRecapData?
     private(set) var yearRecap: TimelineYearRecapData?
@@ -803,19 +809,24 @@ final class TimelineModel {
 
     // MARK: Images
 
+    /// Returns the best already-cached local image for a photography surface.
+    /// Larger presentation requests prefer the cached original, then fall back
+    /// to the thumbnail; no request here downloads or expands cache policy.
     func thumbnail(
         for wallpaperID: WallpaperID?,
         maxPixelSize: CGFloat
     ) async -> TimelineDecodedImage? {
         guard let wallpaperID else { return nil }
         let size = max(64, Int(maxPixelSize.rounded(.up)))
-        if let url = await store.timelineAssetURL(kind: .thumbnail, wallpaperID: wallpaperID) {
-            if let image = try? await imageLoader.image(at: url, maxPixelSize: size) {
-                return image
-            }
+        if size >= 480,
+           let url = await store.timelineAssetURL(kind: .original, wallpaperID: wallpaperID),
+           let image = try? await imageLoader.image(at: url, maxPixelSize: size) {
+            return image
         }
-        // A cached original is still local content; downsample it rather than
-        // showing an empty cell when only the original survived cleanup.
+        if let url = await store.timelineAssetURL(kind: .thumbnail, wallpaperID: wallpaperID),
+           let image = try? await imageLoader.image(at: url, maxPixelSize: size) {
+            return image
+        }
         if let url = await store.timelineAssetURL(kind: .original, wallpaperID: wallpaperID) {
             return try? await imageLoader.image(at: url, maxPixelSize: size)
         }

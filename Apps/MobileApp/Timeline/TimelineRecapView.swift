@@ -2,12 +2,14 @@ import DaybreakCore
 import SwiftUI
 
 struct TimelineRecapView: View {
-    let onOpenDate: (LocalDate) -> Void
     let onOpenOccurrence: (OccurrenceKey) -> Void
     let onOpenMonth: (Int, Int) -> Void
 
     @Environment(TimelineModel.self) private var model
     @Environment(\.locale) private var locale
+    @State private var viewportHeight: CGFloat?
+
+    private let contentMargin: CGFloat = 16
 
     var body: some View {
         ScrollView {
@@ -19,53 +21,30 @@ struct TimelineRecapView: View {
                         set: { model.setRecapScope($0) }
                     )
                 ) {
-                    Text("本月").tag(TimelineRecapScope.month)
+                    Text("月度").tag(TimelineRecapScope.month)
                     Text("年度").tag(TimelineRecapScope.year)
                     Text("收藏").tag(TimelineRecapScope.favorites)
                 }
                 .pickerStyle(.segmented)
                 .accessibilityLabel(Text("回顾范围"))
+                .padding(.horizontal, contentMargin)
 
-                if model.recapScope != .favorites {
-                    HStack(spacing: 8) {
-                        Text("统计范围")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Picker(
-                            "统计范围",
-                            selection: Binding(
-                                get: { model.recapMarketScope },
-                                set: { model.setRecapMarketScope($0) }
-                            )
-                        ) {
-                            Text("所有地区").tag(TimelineRecapMarketScope.allMarkets)
-                            Text("当前地区").tag(TimelineRecapMarketScope.currentMarket)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .accessibilityLabel(Text("统计范围"))
-                    }
-                }
-
-                if model.recapMarketScope == .allMarkets, model.recapScope != .favorites {
-                    Text("统计涵盖本机有记录的所有地区；同一天只计一次，日期格仍显示当前地区。")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
 
                 switch model.recapScope {
                 case .month:
                     monthContent
                 case .year:
-                    yearContent
+                    VStack(alignment: .leading, spacing: 16) { yearContent }
+                        .padding(.horizontal, contentMargin)
                 case .favorites:
                     favoritesContent
                 }
             }
-            .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 28)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            viewportHeight = height
         }
         .refreshable {
             await model.refresh()
@@ -106,35 +85,25 @@ struct TimelineRecapView: View {
 
             Spacer(minLength: 8)
 
-            Button {
-                model.setSection(.calendar)
-            } label: {
-                Label("日历", systemImage: "calendar")
-                    .font(.footnote)
-            }
-            .buttonStyle(.plain)
-            .tint(.daybreakActionTint)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
         }
+        .padding(.horizontal, contentMargin)
 
         if let data = model.monthRecap {
             if data.recap.summary.observedDays > 0 {
-                monthImageGrid(data)
-                let favorites = favoriteIDs(in: data)
-                if !favorites.isEmpty {
-                    favoriteStrip(ids: favorites, title: Text("本月收藏"))
-                }
-                TimelineRecapMonthGrid(month: data.month, onOpenDate: onOpenDate)
+                memorySurfaces(data)
             } else {
                 Label("本月没有本地记录", systemImage: "calendar")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 96, alignment: .center)
+                    .padding(.horizontal, contentMargin)
             }
 
-            TimelineRecapStatsGrid(summary: data.recap.summary)
-            TimelineCoverageNote(summary: data.recap.summary)
+            VStack(alignment: .leading, spacing: 16) {
+                TimelineRecapStatsGrid(summary: data.recap.summary)
+                TimelineCoverageNote(summary: data.recap.summary)
+            }
+            .padding(.horizontal, contentMargin)
         } else {
             ProgressView("正在读取本月记录")
                 .frame(maxWidth: .infinity)
@@ -142,99 +111,58 @@ struct TimelineRecapView: View {
         }
     }
 
-    private func monthImageGrid(_ data: TimelineMonthRecapData) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("本月图片")
-                .font(.headline)
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 96, maximum: 180), spacing: 8)],
-                alignment: .leading,
-                spacing: 10
-            ) {
-                ForEach(data.recap.days) { day in
-                    if let occurrence = day.occurrences.first {
-                        Button {
-                            onOpenOccurrence(occurrence.id)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                TimelineThumbnailView(
-                                    wallpaperID: occurrence.wallpaperID,
-                                    maxPixelSize: 240,
-                                    showsPlaceholder: true
-                                )
-                                .frame(maxWidth: .infinity)
-                                .aspectRatio(3.0 / 2.0, contentMode: .fit)
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .overlay(alignment: .topTrailing) {
-                                    if !day.favoriteImageIDs.isEmpty {
-                                        Image(systemName: "heart.fill")
-                                            .font(.system(size: 8, weight: .bold))
-                                            .foregroundStyle(.pink)
-                                            .padding(4)
-                                            .background(Circle().fill(.background.opacity(0.85)))
-                                            .padding(4)
-                                    }
-                                }
-                                TimelineDateText(locale: locale, timeZone: model.timeZone)
-                                    .short(day.date)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                if model.recapMarketScope == .allMarkets {
-                                    Text(verbatim: TimelinePresentation.marketShortName(
-                                        for: occurrence.market,
-                                        in: locale
-                                    ))
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(Text(verbatim: TimelinePresentation.fullDate(
-                            day.date,
-                            locale: locale,
-                            timeZone: model.timeZone
-                        )))
-                        .accessibilityHint(Text("打开这一天的图片与介绍"))
-                    }
-                }
+    private func memorySurfaces(_ data: TimelineMonthRecapData) -> some View {
+        let items = memoryItems(from: data)
+        return MemoryGalleryView(
+            items: items,
+            monthID: data.monthKey.id,
+            title: "月度留影",
+            contentMargin: contentMargin,
+            viewportHeight: viewportHeight,
+            artwork: { item, maxPixelSize in
+                AnyView(
+                    TimelineThumbnailView(
+                        wallpaperID: item.wallpaperID,
+                        maxPixelSize: maxPixelSize,
+                        showsPlaceholder: true
+                    )
+                )
+            },
+            onOpen: { item in
+                onOpenOccurrence(item.occurrenceID)
             }
+        )
+
+    }
+
+    private func memoryItems(from data: TimelineMonthRecapData) -> [MemoryGalleryItem] {
+        let occurrences = GalleryOccurrenceSelector.uniqueSorted(
+            data.recap.days.flatMap(\.occurrences),
+            preferredMarket: model.market
+        )
+        let favoriteIDs = Set(data.recap.days.flatMap(\.favoriteImageIDs))
+        return occurrences.map { occurrence in
+            MemoryGalleryItem(
+                id: occurrence.id.description,
+                occurrenceID: occurrence.id,
+                wallpaperID: occurrence.wallpaperID,
+                dateText: TimelinePresentation.fullDate(
+                    occurrence.localDate,
+                    locale: locale,
+                    timeZone: model.timeZone
+                ),
+                title: model.displayTitle(for: occurrence.id),
+                sourceText: TimelinePresentation.marketShortName(
+                    for: occurrence.market,
+                    in: locale
+                ),
+                isFavorite: favoriteIDs.contains(occurrence.wallpaperID)
+                    || model.isFavorite(occurrence.wallpaperID)
+            )
         }
     }
 
-    private func favoriteStrip(ids: [WallpaperID], title: Text) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            title
-                .font(.headline)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(ids, id: \.self) { wallpaperID in
-                        TimelineThumbnailView(
-                            wallpaperID: wallpaperID,
-                            maxPixelSize: 220,
-                            showsPlaceholder: true
-                        )
-                        .frame(width: 84, height: 66)
-                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .accessibilityHidden(true)
-                    }
-                }
-            }
-        }
-    }
 
-    private func favoriteIDs(in data: TimelineMonthRecapData) -> [WallpaperID] {
-        var seen: Set<WallpaperID> = []
-        var result: [WallpaperID] = []
-        for day in data.recap.days {
-            for id in day.favoriteImageIDs where seen.insert(id).inserted {
-                result.append(id)
-            }
-        }
-        return result
-    }
 
     // MARK: Year
 
@@ -269,19 +197,7 @@ struct TimelineRecapView: View {
 
             Spacer(minLength: 8)
 
-            Button {
-                model.setSection(.calendar)
-                model.setDisplay(.year)
-            } label: {
-                Label("年历", systemImage: "square.grid.3x3")
-                    .font(.footnote)
-            }
-            .buttonStyle(.plain)
-            .tint(.daybreakActionTint)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
         }
-
         if let data = model.yearRecap {
             if data.recap.summary.observedDays == 0 {
                 Label("没有本地记录", systemImage: "chart.bar.xaxis")
@@ -289,12 +205,11 @@ struct TimelineRecapView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 96, alignment: .center)
             } else {
-                yearImageGrid()
-                observedMonthsList(data)
+                annualBentoGallery(data)
             }
 
-            TimelineRecapStatsGrid(summary: data.recap.summary)
-            TimelineCoverageNote(summary: data.recap.summary)
+            TimelineRecapStatsGrid(summary: data.recap.summary, isSubdued: true)
+            TimelineCoverageNote(summary: data.recap.summary, isSubdued: true)
         } else {
             ProgressView("正在读取本地时光")
                 .frame(maxWidth: .infinity)
@@ -303,101 +218,47 @@ struct TimelineRecapView: View {
     }
 
     @ViewBuilder
-    private func yearImageGrid() -> some View {
-        let keys = model.yearImageKeys()
-        if !keys.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("这一年的留影")
-                    .font(.headline)
-                Text("每个有记录的日期留下一张代表图；同一天其他地区的记录，可在日期详情中查看。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 96, maximum: 180), spacing: 8)],
-                    alignment: .leading,
-                    spacing: 10
-                ) {
-                    ForEach(keys, id: \.self) { key in
-                        Button {
-                            onOpenOccurrence(key)
-                        } label: {
-                            TimelineThumbnailView(
-                                wallpaperID: model.wallpaperID(for: key),
-                                maxPixelSize: 240,
-                                showsPlaceholder: true
-                            )
-                            .frame(maxWidth: .infinity)
-                            .aspectRatio(3.0 / 2.0, contentMode: .fit)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(alignment: .bottomLeading) {
-                                TimelineDateText(locale: locale, timeZone: model.timeZone)
-                                    .short(key.localDate)
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 2)
-                                    .background(Capsule().fill(.black.opacity(0.55)))
-                                    .padding(4)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text(verbatim: TimelinePresentation.fullDate(
-                            key.localDate,
-                            locale: locale,
-                            timeZone: model.timeZone
-                        )))
-                        .accessibilityHint(Text("打开这一天的图片与介绍"))
-                    }
-                }
-            }
+    private func annualBentoGallery(_ data: TimelineYearRecapData) -> some View {
+        let keys = AnnualBentoSelection.representativeKeys(
+            from: model.yearImageKeys(limit: Int.max),
+            year: data.year,
+            asOf: model.asOf,
+            observedMonths: Set(data.recap.months.map(\.month)),
+            preferredMarket: model.market
+        )
+        let items = keys.compactMap { key -> MemoryGalleryItem? in
+            guard let wallpaperID = model.wallpaperID(for: key) else { return nil }
+            return MemoryGalleryItem(
+                id: key.description,
+                occurrenceID: key,
+                wallpaperID: wallpaperID,
+                dateText: TimelinePresentation.fullDate(
+                    key.localDate,
+                    locale: locale,
+                    timeZone: model.timeZone
+                ),
+                title: model.displayTitle(for: key),
+                sourceText: TimelinePresentation.marketShortName(for: key.market, in: locale),
+                isFavorite: model.isFavorite(wallpaperID)
+            )
         }
+
+        AnnualBentoGalleryView(
+            items: items,
+            artwork: { item, maxPixelSize in
+                AnyView(
+                    TimelineThumbnailView(
+                        wallpaperID: item.wallpaperID,
+                        maxPixelSize: maxPixelSize,
+                        showsPlaceholder: true
+                    )
+                )
+            },
+            onOpenMonth: onOpenMonth
+        )
     }
 
 
-    @ViewBuilder
-    private func observedMonthsList(_ data: TimelineYearRecapData) -> some View {
-        if !data.recap.months.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("有记录的月份")
-                    .font(.headline)
-
-                VStack(spacing: 0) {
-                    ForEach(data.recap.months) { month in
-                        Button {
-                            onOpenMonth(month.year, month.month)
-                        } label: {
-                            HStack(spacing: 8) {
-                                TimelineDateText(locale: locale, timeZone: model.timeZone)
-                                    .monthName(month.month, year: month.year)
-                                    .font(.subheadline.weight(.medium))
-                                Spacer(minLength: 8)
-                                Text("\(month.observedDays) 天")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                                if month.favoriteImageCount > 0 {
-                                    Label("\(month.favoriteImageCount)", systemImage: "heart.fill")
-                                        .font(.caption2)
-                                        .foregroundStyle(.pink)
-                                        .monospacedDigit()
-                                }
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .padding(.vertical, 12)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        if month.id != data.recap.months.last?.id {
-                            Divider()
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     // MARK: Favorites
 
@@ -410,39 +271,9 @@ struct TimelineRecapView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 96, alignment: .center)
             } else {
-                favoriteMonths(data)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("收藏图片")
-                            .font(.headline)
-                        Spacer()
-                        Text(verbatim: "\(data.recap.favoriteImageCount)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
-                    Text("按图片收藏，同一张图片跨日期或跨地区只计一次。没有本地出现记录的收藏仍会保留。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 156, maximum: 260), spacing: 10)],
-                        alignment: .leading,
-                        spacing: 10
-                    ) {
-                        ForEach(data.recap.entries) { entry in
-                            TimelineFavoriteEntryCell(
-                                entry: entry,
-                                onOpen: {
-                                    if let latest = entry.occurrences.last {
-                                        onOpenOccurrence(latest.id)
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
+                favoritePhotos(data)
+                favoriteSummary(data)
+                    .padding(.horizontal, contentMargin)
             }
         } else {
             ProgressView("正在整理收藏")
@@ -451,42 +282,207 @@ struct TimelineRecapView: View {
         }
     }
 
-    @ViewBuilder
-    private func favoriteMonths(_ data: TimelineFavoritesRecapData) -> some View {
-        if !data.recap.months.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("收藏时间线")
+    private func favoritePhotos(_ data: TimelineFavoritesRecapData) -> some View {
+        let entriesByMonth = favoriteEntriesByMonth(data.recap)
+        let undatedEntries = data.recap.entries.filter { !$0.isDated }
+
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 8) {
+                Label("收藏图片", systemImage: "heart.fill")
                     .font(.headline)
-                Text("按每张图片最早的本地记录月份整理，不代表点按收藏的时间。")
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Text(verbatim: "\(data.recap.favoriteImageCount)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                VStack(spacing: 10) {
-                    ForEach(data.recap.months) { month in
-                        VStack(alignment: .leading, spacing: 6) {
-                            TimelineDateText(locale: locale, timeZone: model.timeZone)
-                                .monthName(month.month, year: month.year)
-                                .font(.subheadline.weight(.medium))
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(month.imageIDs, id: \.self) { wallpaperID in
-                                        TimelineThumbnailView(
-                                            wallpaperID: wallpaperID,
-                                            maxPixelSize: 180,
-                                            showsPlaceholder: true
-                                        )
-                                        .frame(width: 68, height: 68)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                        .accessibilityHidden(true)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, contentMargin)
+
+            ForEach(data.recap.months) { month in
+                if let entries = entriesByMonth[month.id], !entries.isEmpty {
+                    favoriteMonthSection(entries, month: month)
                 }
+            }
+
+            if !undatedEntries.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("无日期记录")
+                        .font(.subheadline.weight(.medium))
+                        .accessibilityAddTraits(.isHeader)
+                    favoriteEntryGrid(undatedEntries)
+                }
+                .padding(.horizontal, contentMargin)
             }
         }
     }
+
+    private func favoriteEntriesByMonth(_ recap: FavoriteRecap) -> [String: [FavoriteEntry]] {
+        var monthByImageID: [WallpaperID: String] = [:]
+        for month in recap.months {
+            for wallpaperID in month.imageIDs {
+                monthByImageID[wallpaperID] = month.id
+            }
+        }
+
+        var entriesByMonth: [String: [FavoriteEntry]] = [:]
+        for entry in recap.entries {
+            if let monthID = monthByImageID[entry.wallpaperID] {
+                entriesByMonth[monthID, default: []].append(entry)
+            }
+        }
+        return entriesByMonth
+    }
+    private func favoriteMonthSection(
+        _ entries: [FavoriteEntry],
+        month: FavoriteMonth
+    ) -> some View {
+        let galleryEntries = entries.count <= 3
+            ? entries.filter { $0.isDated && $0.markets.count == 1 }
+            : []
+        let galleryImageIDs = Set(galleryEntries.map(\.wallpaperID))
+        let gridEntries = entries.filter { !galleryImageIDs.contains($0.wallpaperID) }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                TimelineDateText(locale: locale, timeZone: model.timeZone)
+                    .monthName(month.month, year: month.year)
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                Text(verbatim: "\(entries.count)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.horizontal, contentMargin)
+
+            if !galleryEntries.isEmpty {
+                favoriteMemoryGallery(galleryEntries, month: month)
+            }
+            if !gridEntries.isEmpty {
+                favoriteEntryGrid(gridEntries)
+                    .padding(.horizontal, contentMargin)
+            }
+        }
+    }
+
+    private func favoriteMemoryGallery(
+        _ entries: [FavoriteEntry],
+        month: FavoriteMonth
+    ) -> some View {
+        let items = entries.compactMap { entry -> MemoryGalleryItem? in
+            guard let occurrence = entry.occurrences.last else { return nil }
+            return MemoryGalleryItem(
+                id: entry.wallpaperID.description,
+                occurrenceID: occurrence.id,
+                wallpaperID: entry.wallpaperID,
+                dateText: TimelinePresentation.fullDate(
+                    occurrence.localDate,
+                    locale: locale,
+                    timeZone: model.timeZone
+                ),
+                title: model.displayTitle(for: occurrence.id)
+                    ?? model.displayTitle(for: entry.wallpaperID),
+                sourceText: TimelinePresentation.marketShortName(
+                    for: occurrence.market,
+                    in: locale
+                ),
+                isFavorite: model.isFavorite(entry.wallpaperID)
+            )
+        }
+
+        return MemoryGalleryView(
+            items: items,
+            monthID: month.id,
+            title: "收藏图片",
+            showsHeader: false,
+            contentMargin: contentMargin,
+            viewportHeight: viewportHeight,
+            artwork: { item, maxPixelSize in
+                AnyView(
+                    TimelineThumbnailView(
+                        wallpaperID: item.wallpaperID,
+                        maxPixelSize: maxPixelSize,
+                        showsPlaceholder: true
+                    )
+                )
+            },
+            onOpen: { item in
+                onOpenOccurrence(item.occurrenceID)
+            },
+            onToggleFavorite: { item in
+                Task { await model.toggleFavorite(item.wallpaperID) }
+            }
+        )
+    }
+
+
+    private func favoriteEntryGrid(_ entries: [FavoriteEntry]) -> some View {
+        let isSmallSet = entries.count <= 3
+        return LazyVGrid(
+            columns: [
+                GridItem(
+                    .adaptive(
+                        minimum: isSmallSet ? 220 : 156,
+                        maximum: isSmallSet ? 340 : 260
+                    ),
+                    spacing: 10
+                )
+            ],
+            alignment: .leading,
+            spacing: 10
+        ) {
+            ForEach(entries) { entry in
+                TimelineFavoriteEntryCell(
+                    entry: entry,
+                    onOpen: {
+                        if let latest = entry.occurrences.last {
+                            onOpenOccurrence(latest.id)
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    private func favoriteSummary(_ data: TimelineFavoritesRecapData) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                favoriteStat("有日期记录", value: data.recap.datedFavoriteImageCount)
+                Divider()
+                    .frame(height: 34)
+                favoriteStat("无日期记录", value: data.recap.undatedFavoriteImageCount)
+            }
+
+            DisclosureGroup("收藏时间线") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("按每张图片最早的本地记录月份整理，不代表点按收藏的时间。")
+                    Text("按图片收藏，同一张图片跨日期或跨地区只计一次。没有本地出现记录的收藏仍会保留。")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
+            }
+            .font(.subheadline)
+        }
+        .padding(.top, 4)
+    }
+
+    private func favoriteStat(_ title: LocalizedStringKey, value: Int) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(verbatim: "\(value)")
+                .font(.headline)
+                .monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
 }
 
 // MARK: - Stats
@@ -502,8 +498,9 @@ struct TimelineRecapStatTile: Identifiable {
 
 struct TimelineRecapStatsGrid: View {
     let tiles: [TimelineRecapStatTile]
-    init(summary: RecapSummary) {
-
+    private var isSubdued = false
+    init(summary: RecapSummary, isSubdued: Bool = false) {
+        self.isSubdued = isSubdued
         self.tiles = [
             .init(
                 title: "有记录的日期",
@@ -542,7 +539,7 @@ struct TimelineRecapStatsGrid: View {
                     }
                     .foregroundStyle(.secondary)
                     Text(verbatim: tile.value)
-                        .font(.title3.weight(.semibold))
+                        .font(isSubdued ? .subheadline.weight(.semibold) : .title3.weight(.semibold))
                         .monospacedDigit()
                     if let caption = tile.caption {
                         Text(caption)
@@ -554,10 +551,11 @@ struct TimelineRecapStatsGrid: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, isSubdued ? 6 : 10)
         .overlay(alignment: .top) {
             Divider().opacity(0.5)
         }
+        .opacity(isSubdued ? 0.82 : 1)
     }
 
     private static func coverageCaption(_ state: CoverageState) -> LocalizedStringKey? {
@@ -572,16 +570,27 @@ struct TimelineRecapStatsGrid: View {
 
 struct TimelineCoverageNote: View {
     let summary: RecapSummary
+    private var isSubdued: Bool
 
     @Environment(TimelineModel.self) private var model
     @Environment(\.locale) private var locale
 
+    init(summary: RecapSummary, isSubdued: Bool = false) {
+        self.summary = summary
+        self.isSubdued = isSubdued
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if summary.firstObservedDate != nil {
                 Text("首次观察日前的补录不计入。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if model.recapMarketScope == .allMarkets {
+                Text("统计涵盖本机有记录的所有地区；同一天只计一次，日期格仍显示当前地区。")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let range = summary.effectiveRange {
@@ -591,7 +600,8 @@ struct TimelineCoverageNote: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 4)
+        .padding(.top, isSubdued ? 2 : 4)
+        .opacity(isSubdued ? 0.76 : 1)
     }
 
     private func rangeText(_ range: LocalDateRange) -> String {
@@ -601,96 +611,6 @@ struct TimelineCoverageNote: View {
     }
 }
 
-// MARK: - Compact month grid
-
-struct TimelineRecapMonthGrid: View {
-    let month: TimelineMonth
-    let onOpenDate: (LocalDate) -> Void
-
-    @Environment(TimelineModel.self) private var model
-    @Environment(\.locale) private var locale
-
-    private var calendar: Calendar {
-        TimelineCalendarMath.displayCalendar(locale: locale, timeZone: model.timeZone)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("本月日期")
-                .font(.headline)
-            VStack(spacing: 3) {
-                HStack(spacing: 3) {
-                    ForEach(Array(TimelineCalendarMath.weekdaySymbols(calendar: calendar).enumerated()), id: \.offset) { _, symbol in
-                        Text(verbatim: symbol)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7),
-                    spacing: 3
-                ) {
-                    ForEach(0..<leadingBlanks, id: \.self) { _ in
-                        Color.clear.frame(height: 26)
-                    }
-                    ForEach(month.days) { day in
-                        Button {
-                            onOpenDate(day.date)
-                        } label: {
-                            Text(day.date.day, format: .number)
-                                .font(.caption2.monospacedDigit())
-                                .frame(maxWidth: .infinity, minHeight: 26)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                        .fill(fill(for: day))
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text(verbatim: TimelinePresentation.fullDate(
-                            day.date,
-                            locale: locale,
-                            timeZone: model.timeZone
-                        )))
-                        .accessibilityValue(Text(accessibilityValue(day)))
-                    }
-                }
-            }
-        }
-    }
-
-    private var leadingBlanks: Int {
-        TimelineCalendarMath.leadingBlankCount(for: month, firstWeekday: calendar.firstWeekday)
-    }
-
-    private func fill(for day: TimelineDay) -> Color {
-        switch day.state {
-        case .observed:
-            return day.content?.thumbnailCached == true
-                ? Color.accentColor.opacity(0.78)
-                : Color.accentColor.opacity(0.38)
-        case .notRecorded:
-            return Color(uiColor: .quaternarySystemFill)
-        case .beforeObservationStart:
-            return Color(uiColor: .quaternarySystemFill).opacity(0.55)
-        case .future:
-            return Color.clear
-        }
-    }
-
-    private func accessibilityValue(_ day: TimelineDay) -> String {
-        switch day.state {
-        case .observed:
-            return MobileLocalizedString.resolve("有本地记录", locale: locale)
-        case .notRecorded:
-            return MobileLocalizedString.resolve("本机未记录", locale: locale)
-        case .beforeObservationStart:
-            return MobileLocalizedString.resolve("早于本地首次记录", locale: locale)
-        case .future:
-            return MobileLocalizedString.resolve("尚未到来", locale: locale)
-        }
-    }
-}
 
 // MARK: - Favorites
 
@@ -705,51 +625,70 @@ struct TimelineFavoriteEntryCell: View {
         let latestKey = entry.occurrences.last?.id
         let title = latestKey.flatMap { model.displayTitle(for: $0) }
             ?? model.displayTitle(for: entry.wallpaperID)
-        Button(action: onOpen) {
-            VStack(alignment: .leading, spacing: 5) {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color(uiColor: .secondarySystemFill))
-                    .aspectRatio(3.0 / 2.0, contentMode: .fit)
-                    .overlay {
-                        TimelineThumbnailView(
-                            wallpaperID: entry.wallpaperID,
-                            maxPixelSize: 320,
-                            showsPlaceholder: false
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-                    .overlay {
-                        if !entry.isDated {
-                            Label("无日期记录", systemImage: "questionmark.folder")
+        let actionTitle = title ?? MobileLocalizedString.resolve("未保存标题", locale: locale)
+        ZStack(alignment: .topTrailing) {
+            Button(action: onOpen) {
+                VStack(alignment: .leading, spacing: 5) {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(uiColor: .secondarySystemFill))
+                        .aspectRatio(3.0 / 2.0, contentMode: .fit)
+                        .overlay {
+                            TimelineThumbnailView(
+                                wallpaperID: entry.wallpaperID,
+                                maxPixelSize: 320,
+                                showsPlaceholder: false
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .overlay {
+                            if !entry.isDated {
+                                Label("无日期记录", systemImage: "questionmark.folder")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                    Text(title ?? MobileLocalizedString.resolve("未保存标题", locale: locale))
+                        .font(.caption)
+                        .lineLimit(1)
+                        .foregroundStyle(title == nil ? .secondary : .primary)
+
+                    HStack(spacing: 4) {
+                        if let latest = entry.latestObservedDate {
+                            TimelineDateText(locale: locale, timeZone: model.timeZone)
+                                .short(latest)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
-                    }
-
-                Text(title ?? MobileLocalizedString.resolve("未保存标题", locale: locale))
-                    .font(.caption)
-                    .lineLimit(1)
-                    .foregroundStyle(title == nil ? .secondary : .primary)
-
-                HStack(spacing: 4) {
-                    if let latest = entry.latestObservedDate {
-                        TimelineDateText(locale: locale, timeZone: model.timeZone)
-                            .short(latest)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    if entry.markets.count > 1 {
-                        TimelineBadge(
-                            Text("\(entry.markets.count) 个地区"),
-                            systemImage: "globe"
-                        )
+                        if entry.markets.count > 1 {
+                            TimelineBadge(
+                                Text("\(entry.markets.count) 个地区"),
+                                systemImage: "globe"
+                            )
+                        }
                     }
                 }
             }
+            .buttonStyle(.plain)
+            .disabled(!entry.isDated)
+
+            Button {
+                Task { await model.toggleFavorite(entry.wallpaperID) }
+            } label: {
+                Image(systemName: "heart.fill")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.pink)
+                    .padding(9)
+                    .background(.regularMaterial, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.isUpdatingFavorite(entry.wallpaperID))
+            .help("取消收藏")
+            .accessibilityLabel(Text("取消收藏 \(actionTitle)"))
+            .accessibilityHint(Text("只更改收藏状态"))
+            .padding(8)
         }
-        .buttonStyle(.plain)
-        .disabled(!entry.isDated)
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: accessibilityLabel(title: title)))
         .accessibilityValue(entry.isDated ? Text("有日期记录") : Text("没有日期记录"))
     }
@@ -758,7 +697,15 @@ struct TimelineFavoriteEntryCell: View {
         let display = title ?? MobileLocalizedString.resolve("未保存标题", locale: locale)
         if let latest = entry.latestObservedDate {
             let date = TimelinePresentation.fullDate(latest, locale: locale, timeZone: model.timeZone)
-            return "\(display)，\(date)"
+            var parts = [display, date]
+            if entry.markets.count > 1 {
+                parts.append(
+                    entry.markets
+                        .map { TimelinePresentation.marketName(for: $0, in: locale) }
+                        .joined(separator: "，")
+                )
+            }
+            return parts.joined(separator: "，")
         }
         return "\(display)，\(MobileLocalizedString.resolve("没有日期记录", locale: locale))"
     }

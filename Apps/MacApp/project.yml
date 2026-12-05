@@ -43,7 +43,7 @@ targets:
       - path: Apps/MacApp/DaybreakMacApp.swift
       - path: Apps/MacApp/Core
       - path: Apps/MacApp/UI
-      - path: Apps/MacApp/Localization
+      - path: Apps/SharedUI
       - path: Apps/MacApp/Assets.xcassets
     dependencies:
       - package: DaybreakCore
@@ -105,7 +105,7 @@ targets:
         excludes:
           - Tests
           - Tests/**
-      - path: Assets/iOS/Assets.xcassets
+      - path: Apps/SharedUI
     dependencies:
       - package: DaybreakCore
         product: DaybreakCore

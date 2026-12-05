@@ -17,44 +17,40 @@ struct TimelineMonthGrid: View {
     }
 
     var body: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 4) {
-                ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
-                    Text(verbatim: symbol)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityHidden(true)
-                }
+        LazyVGrid(
+            columns: Array(
+                repeating: GridItem(.flexible(minimum: 0, maximum: .infinity), spacing: 4),
+                count: 7
+            ),
+            spacing: 4
+        ) {
+            ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
+                Text(verbatim: symbol)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 2)
+                    .accessibilityHidden(true)
             }
-
-            LazyVGrid(
-                columns: Array(
-                    repeating: GridItem(.flexible(minimum: 0, maximum: .infinity), spacing: 4),
-                    count: 7
-                ),
-                spacing: 4
-            ) {
-                ForEach(0..<leadingBlanks, id: \.self) { _ in
-                    Color.clear
-                        .frame(minHeight: cellHeight)
-                        .accessibilityHidden(true)
-                }
-                ForEach(month.days) { day in
-                    TimelineDayCell(
-                        day: day,
-                        isSelected: model.selectedDate == day.date,
-                        isToday: day.date == month.asOf,
-                        cellHeight: cellHeight,
-                        maxPixelSize: isWide ? 240 : 180,
-                        onSelect: {
-                            onSelect(day.date)
-                        }
-                    )
-                }
+            ForEach(0..<leadingBlanks, id: \.self) { _ in
+                Color.clear
+                    .frame(maxWidth: .infinity, minHeight: cellHeight, maxHeight: cellHeight)
+                    .accessibilityHidden(true)
             }
-            .frame(maxWidth: .infinity)
+            ForEach(month.days) { day in
+                TimelineDayCell(
+                    day: day,
+                    isSelected: model.selectedDate == day.date,
+                    isToday: day.date == month.asOf,
+                    cellHeight: cellHeight,
+                    maxPixelSize: isWide ? 240 : 180,
+                    onSelect: {
+                        onSelect(day.date)
+                    }
+                )
+            }
         }
+        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("日历"))
     }
@@ -114,7 +110,7 @@ struct TimelineDayCell: View {
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .frame(maxWidth: .infinity, minHeight: cellHeight)
+                .frame(maxWidth: .infinity, minHeight: cellHeight, maxHeight: cellHeight)
                 // Labels sit above the image in an overlay so a decoded
                 // thumbnail can never widen the grid slot or push the date
                 // number outside the cell (the Duo split overflow).

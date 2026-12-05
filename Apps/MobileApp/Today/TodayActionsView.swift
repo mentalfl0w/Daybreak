@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Wallpaper actions below the photograph's source details.
+/// Wallpaper actions sit beside photo details in wide layouts and below the
+/// image in compact layouts.
 ///
 /// Preview, share and export live in the full-screen preview; the system set
 /// flow is the Shortcuts guide owned by the intents module. Today never claims
@@ -24,29 +25,20 @@ struct TodayActionsView: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 10) {
                         favoriteButton
+                            .frame(minWidth: 120, maxWidth: .infinity)
+                        previewButton
+                            .frame(minWidth: 120, maxWidth: .infinity)
+                        DaybreakSetWallpaperButton(wallpaperID: content.wallpaperID, occurrenceKey: content.key)
+                            .frame(minWidth: 120, maxWidth: .infinity)
+                    }
+                    VStack(spacing: 10) {
+                        favoriteButton
                         previewButton
                         DaybreakSetWallpaperButton(wallpaperID: content.wallpaperID, occurrenceKey: content.key)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if content.imageAvailability != .original {
-                            originalButton
-                        }
-                        Spacer(minLength: 0)
                     }
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 10) {
-                            favoriteButton
-                            previewButton
-                        }
-                        HStack(spacing: 10) {
-                            DaybreakSetWallpaperButton(wallpaperID: content.wallpaperID, occurrenceKey: content.key)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                            if content.imageAvailability != .original {
-                                originalButton
-                            }
-                        }
-                    }
+                }
+                if content.imageAvailability != .original {
+                    originalButton
                 }
             }
 
@@ -77,6 +69,7 @@ struct TodayActionsView: View {
             } icon: {
                 Image(systemName: content.isFavorite ? "heart.fill" : "heart")
             }
+            .frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.bordered)
         .tint(content.isFavorite ? Color.pink : Color.daybreakActionTint)
@@ -92,11 +85,13 @@ struct TodayActionsView: View {
                         .accessibilityHidden(true)
                     Text(isPreparingPreview ? "准备预览…" : "正在准备原图…")
                 }
+                .frame(maxWidth: .infinity, minHeight: 44)
             } else {
                 Label("预览与分享", systemImage: "rectangle.expand.vertical")
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.bordered)
         .disabled(isPreparingPreview || isDownloadingOriginal || content.imageAvailability == .missing)
         .accessibilityHint("打开全屏预览，可裁切、保存和分享")
     }

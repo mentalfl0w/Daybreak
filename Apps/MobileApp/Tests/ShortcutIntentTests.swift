@@ -205,42 +205,150 @@ struct ShortcutIntentTests {
         #expect(DaybreakShortcutNotificationReference(fileName: oversizedFileName) == nil)
     }
 
-    @Test("Notification content uses only the matched source title, caption, and fact")
+    @Test("Current notification uses the photo title, source fact, and attribution")
     func notificationContentPreservesSourceMetadata() {
+        let sourceDate = LocalDate(iso8601: "2026-11-25")!
+        let now = ISO8601DateFormatter().date(from: "2026-11-25T12:00:00Z")!
+        let locales = [
+            Locale(identifier: "zh-Hans"),
+            Locale(identifier: "en"),
+            Locale(identifier: "ja")
+        ]
+        let markets: [Market] = [.zhCN, .enUS, .jaJP]
+
+        for locale in locales {
+            for market in markets {
+                let content = DaybreakWallpaperNotificationContent.make(
+                    title: "Snowy mountain",
+                    copyright: "© Source",
+                    headline: "A source headline.",
+                    storyDescription: "A complete source story description.",
+                    quickFact: "A source-provided fact.",
+                    market: market,
+                    sourceDate: sourceDate,
+                    now: now,
+                    locale: locale
+                )
+
+                #expect(content.title == "Snowy mountain")
+                #expect(content.subtitle.isEmpty)
+                #expect(content.body == "A source-provided fact.\n\n© Source")
+            }
+        }
+    }
+
+    @Test("Historical notifications show their market date and copyright")
+    func historicalNotificationAddsSourceContext() {
+        let sourceDate = LocalDate(iso8601: "2026-11-24")!
+        let now = ISO8601DateFormatter().date(from: "2026-11-25T01:00:00Z")!
         let locale = Locale(identifier: "en")
-        let marketName = DaybreakShortcutDisplay.marketName(.zhCN, locale: locale)
+        let market = Market.zhCN
         let content = DaybreakWallpaperNotificationContent.make(
             title: "Snowy mountain",
             copyright: "© Source",
+            headline: "A source headline.",
+            storyDescription: "A complete source story description.",
             quickFact: "A source-provided fact.",
-            market: .zhCN,
-            sourceDate: LocalDate(iso8601: "2026-11-25")!,
+            market: market,
+            sourceDate: sourceDate,
+            now: now,
             locale: locale
         )
 
-        #expect(content.title == "Snowy mountain")
-        #expect(content.subtitle.contains(marketName))
+        #expect(content.subtitle.contains(DaybreakShortcutDisplay.marketName(market, locale: locale)))
+        #expect(content.subtitle.contains(DaybreakShortcutDisplay.shortDate(sourceDate, locale: locale)))
         #expect(content.subtitle.contains("© Source"))
         #expect(content.body == "A source-provided fact.")
     }
 
-    @Test("Missing story facts are labeled unavailable instead of being invented")
-    func notificationContentDoesNotInventQuickFact() {
-        let locale = Locale(identifier: "en")
+    @Test("Delayed status follows the source market's calendar day")
+    func historicalStatusUsesMarketLocalDate() {
+        let sourceDate = LocalDate(iso8601: "2026-11-24")!
+        let now = ISO8601DateFormatter().date(from: "2026-11-25T01:00:00Z")!
+        for (market, isHistorical) in [
+            (Market.zhCN, true),
+            (.enUS, false),
+            (.jaJP, true)
+        ] {
+            let content = DaybreakWallpaperNotificationContent.make(
+                title: "Photo title",
+                copyright: nil,
+                headline: nil,
+                storyDescription: nil,
+                quickFact: nil,
+                market: market,
+                sourceDate: sourceDate,
+                now: now,
+                locale: Locale(identifier: "en")
+            )
+            #expect(content.subtitle.isEmpty != isHistorical)
+        }
+    }
+
+    @Test("Long source descriptions stay intact when shorter fields are absent")
+    func notificationContentDoesNotTruncateStoryDescription() {
+        let description = "A source-authored story summary that stays complete, including its closing sentence and punctuation."
+        let sourceDate = LocalDate(iso8601: "2026-11-25")!
+        let now = ISO8601DateFormatter().date(from: "2026-11-25T12:00:00Z")!
         let content = DaybreakWallpaperNotificationContent.make(
-            title: nil,
+            title: "Snowy mountain",
             copyright: nil,
+            headline: nil,
+            storyDescription: description,
             quickFact: nil,
             market: .zhCN,
-            sourceDate: LocalDate(iso8601: "2026-11-25")!,
-            locale: locale
+            sourceDate: sourceDate,
+            now: now,
+            locale: Locale(identifier: "en")
         )
 
-        #expect(content.title == MobileLocalizedString.resolve("Daybreak 壁纸", locale: locale))
-        #expect(content.body == MobileLocalizedString.resolve(
+        #expect(content.body == description)
+    }
+
+    @Test("Missing story text falls back to a reliable description or localized absence")
+    func notificationContentDoesNotInventQuickFact() {
+        let sourceDate = LocalDate(iso8601: "2026-11-25")!
+        let now = ISO8601DateFormatter().date(from: "2026-11-25T12:00:00Z")!
+        let photoDescription = DaybreakWallpaperNotificationContent.make(
+            title: "Snowy mountain",
+            copyright: nil,
+            headline: nil,
+            storyDescription: nil,
+            quickFact: nil,
+            market: .zhCN,
+            sourceDate: sourceDate,
+            now: now,
+            locale: Locale(identifier: "en")
+        )
+        #expect(photoDescription.title == "Snowy mountain")
+        #expect(photoDescription.body == MobileLocalizedString.resolve(
             "这张图片没有可用的来源知识点。",
-            locale: locale
+            locale: Locale(identifier: "en")
         ))
+        #expect(photoDescription.subtitle.isEmpty)
+
+        for locale in [
+            Locale(identifier: "zh-Hans"),
+            Locale(identifier: "en"),
+            Locale(identifier: "ja")
+        ] {
+            let content = DaybreakWallpaperNotificationContent.make(
+                title: nil,
+                copyright: nil,
+                headline: nil,
+                storyDescription: nil,
+                quickFact: nil,
+                market: .zhCN,
+                sourceDate: sourceDate,
+                now: now,
+                locale: locale
+            )
+            #expect(content.title == MobileLocalizedString.resolve("Daybreak 壁纸", locale: locale))
+            #expect(content.body == MobileLocalizedString.resolve(
+                "这张图片没有可用的来源知识点。",
+                locale: locale
+            ))
+        }
     }
 }
 

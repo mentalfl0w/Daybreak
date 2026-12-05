@@ -20,15 +20,15 @@ struct MacUpdateSettingsSections: View {
     }
 
     var body: some View {
-        Section("Updates") {
-            LabeledContent("Current Version", value: controller.currentVersion)
-            LabeledContent("Latest Version") {
+        Section(localized("Updates")) {
+            LabeledContent(localized("Current Version"), value: controller.currentVersion)
+            LabeledContent(localized("Latest Version")) {
                 if let release = controller.latestRelease {
                     Text(release.tagName)
                         .foregroundStyle(.secondary)
                 } else if MacSparkleUpdaterController.shared.isConfigured,
                           automaticChecksEnabled {
-                    Text("Checking…")
+                    Text(localized("Checking…"))
                         .foregroundStyle(.secondary)
                 } else {
                     Text("—")
@@ -40,32 +40,32 @@ struct MacUpdateSettingsSections: View {
                 HStack(spacing: 8) {
                     ProgressView()
                         .controlSize(.small)
-                    Text("Checking for Updates…")
+                    Text(localized("Checking for Updates…"))
                 }
                 .accessibilityElement(children: .combine)
             } else if controller.failure == .noStableRelease {
-                Text("Couldn’t find a stable release with a macOS DMG.")
+                Text(localized("Couldn’t find a stable release with a macOS DMG."))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else if controller.isUpdateAvailable {
-                Label("Update Available", systemImage: "arrow.down.circle")
+                Label(localized("Update Available"), systemImage: "arrow.down.circle")
                     .foregroundStyle(.tint)
             } else if controller.latestRelease != nil {
-                Label("You're up to date", systemImage: "checkmark.circle")
+                Label(localized("You're up to date"), systemImage: "checkmark.circle")
                     .foregroundStyle(.secondary)
             } else if !automaticChecksEnabled {
-                Text("Automatic checks are off.")
+                Text(localized("Automatic checks are off."))
                     .foregroundStyle(.secondary)
             }
 
             if let lastCheckedAt = controller.lastCheckedAt {
-                LabeledContent("Last Checked") {
+                LabeledContent(localized("Last Checked")) {
                     Text(lastCheckedAt, style: .relative)
                         .foregroundStyle(.secondary)
                 }
             }
 
-            Toggle("Check for updates automatically", isOn: $automaticChecksEnabled)
+            Toggle(localized("Check for updates automatically"), isOn: $automaticChecksEnabled)
                 .onChange(of: automaticChecksEnabled) { _, isEnabled in
                     if let updater = MacSparkleUpdaterController.shared.updater {
                         updater.automaticallyChecksForUpdates = isEnabled
@@ -77,28 +77,28 @@ struct MacUpdateSettingsSections: View {
                 }
 
             if let updater = MacSparkleUpdaterController.shared.updater {
-                Toggle("Automatically download updates", isOn: $automaticDownloadsEnabled)
+                Toggle(localized("Automatically download updates"), isOn: $automaticDownloadsEnabled)
                     .onChange(of: automaticDownloadsEnabled) { _, isEnabled in
                         updater.automaticallyDownloadsUpdates = isEnabled
                     }
-                Text("Automatic downloads are off by default. When enabled, Sparkle downloads updates in the background and asks before installing when you quit.")
+                Text(localized("Automatic downloads are off by default. When enabled, Sparkle downloads updates in the background and asks before installing when you quit."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Sparkle updates are unavailable in this build. Use the GitHub release check below.")
+                Text(localized("Sparkle updates are unavailable in this build. Use the GitHub release check below."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             if MacSparkleUpdaterController.shared.isConfigured {
-                Text("Automatic checks use the signed HTTPS GitHub feed about once a day. GitHub receives your IP address and standard request metadata.")
+                Text(localized("Automatic checks use the signed HTTPS GitHub feed about once a day. GitHub receives your IP address and standard request metadata."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Automatic checks contact GitHub at most once every 24 hours. No account credentials or telemetry are sent; GitHub may receive your IP address and standard request metadata.")
+                Text(localized("Automatic checks contact GitHub at most once every 24 hours. No account credentials or telemetry are sent; GitHub may receive your IP address and standard request metadata."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -114,7 +114,7 @@ struct MacUpdateSettingsSections: View {
 
             HStack(spacing: 12) {
                 if MacSparkleUpdaterController.shared.isConfigured {
-                    Button("Check for Updates…") {
+                    Button(localized("Check for Updates…")) {
                         MacSparkleUpdaterController.shared.checkForUpdates()
                     }
                 }
@@ -125,7 +125,7 @@ struct MacUpdateSettingsSections: View {
                 .disabled(controller.isChecking)
 
                 if let downloadURL = controller.downloadURL {
-                    Button("Download DMG") {
+                    Button(localized("Download DMG")) {
                         controller.recordBrowserOpenResult(NSWorkspace.shared.open(downloadURL))
                     }
                     .buttonStyle(.borderedProminent)
@@ -134,12 +134,12 @@ struct MacUpdateSettingsSections: View {
             .controlSize(.regular)
 
             if controller.latestRelease != nil, controller.downloadURL == nil {
-                Text("Couldn’t find a stable release with a macOS DMG.")
+                Text(localized("Couldn’t find a stable release with a macOS DMG."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else if controller.downloadURL != nil {
-                Text("Download opens the official GitHub release asset in your browser. Sparkle updates are handled separately.")
+                Text(localized("Download opens the official GitHub release asset in your browser. Sparkle updates are handled separately."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -151,9 +151,9 @@ struct MacUpdateSettingsSections: View {
         }
 
         if let release = controller.latestRelease {
-            Section("Release Notes") {
+            Section(localized("Release Notes")) {
                 if release.notes.isEmpty {
-                    Text("Release notes aren't available.")
+                    Text(localized("Release notes aren't available."))
                         .foregroundStyle(.secondary)
                 } else {
                     Text(release.notes)
@@ -165,23 +165,27 @@ struct MacUpdateSettingsSections: View {
         }
     }
 
-    private var checkButtonTitle: LocalizedStringKey {
+    private var checkButtonTitle: String {
         if controller.failure == .request || controller.failure == .noStableRelease {
-            return "Check GitHub Again"
+            return localized("Check GitHub Again")
         }
-        return "Check GitHub for Updates"
+        return localized("Check GitHub for Updates")
     }
 
-    private func message(for failure: MacUpdateFailure) -> LocalizedStringKey {
+    private func localized(_ key: String.LocalizationValue) -> String {
+        MacLocalizedString.resolve(key, locale: WallpaperInterfaceLocale.current)
+    }
+
+    private func message(for failure: MacUpdateFailure) -> String {
         switch failure {
         case .request:
-            return "Unable to check for updates. Check your internet connection and try again."
+            return localized("Unable to check for updates. Check your internet connection and try again.")
         case .noStableRelease:
-            return "Couldn’t find a stable release with a macOS DMG."
+            return localized("Couldn’t find a stable release with a macOS DMG.")
         case .invalidCurrentVersion:
-            return "Unable to determine the app version."
+            return localized("Unable to determine the app version.")
         case .browserOpen:
-            return "Couldn’t open the browser. Try again."
+            return localized("Couldn’t open the browser. Try again.")
         }
     }
 }

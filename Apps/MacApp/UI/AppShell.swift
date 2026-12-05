@@ -38,6 +38,7 @@ struct AppShell: View {
     @Binding var settingsSection: SettingsSection
     @State private var library: LibraryModel?
     @State private var recap: RecapScreenModel?
+    @State private var pendingHistoryKey: OccurrenceKey?
     @State private var libraryMode: LibraryBrowseMode = .gallery
     /// True while the active page's vertical scroll view is offset past its
     /// resting top edge. Only that state may reveal the window toolbar
@@ -76,7 +77,21 @@ struct AppShell: View {
     }
 
     private var todayPage: some View {
-        TodayView(model: model, isTopScrollOverlap: $isTopScrollOverlap)
+        TodayView(
+            model: model,
+            onOpenHistory: { key in
+                selection = .library
+                libraryMode = .gallery
+                if let library {
+                    Task {
+                        await library.reveal(date: key.localDate, market: key.market)
+                    }
+                } else {
+                    pendingHistoryKey = key
+                }
+            },
+            isTopScrollOverlap: $isTopScrollOverlap
+        )
             .task(id: pendingAction) {
                 guard let action = pendingAction else { return }
                 pendingAction = nil
@@ -132,6 +147,10 @@ struct AppShell: View {
                 currentWallpaperProtection: model.currentWallpaperProtection,
                 noteSyncActivity: model.noteSyncActivity
             )
+            if let key = pendingHistoryKey {
+                pendingHistoryKey = nil
+                await library?.reveal(date: key.localDate, market: key.market)
+            }
         }
         .onChange(of: selection) { _, _ in
             // A page change starts at a new top edge. Do not carry Today's
@@ -174,13 +193,6 @@ struct AppShell: View {
         pendingAction = action
     }
 
-    /// Switches to Settings and selects one of its tabs. The tab assignment is
-    /// unconditional: navigation from the menu or Storage must still change the
-    /// visible tab when the Settings section is already selected.
-    private func openSettings(_ section: SettingsSection) {
-        settingsSection = section
-        selection = .settings
-    }
 
     @ViewBuilder
     private var localDataState: some View {
@@ -216,13 +228,7 @@ struct AppShell: View {
                 mode: Binding(
                     get: { libraryMode },
                     set: { libraryMode = $0 }
-                ),
-                onOpenStorage: {
-                    // Storage is a Settings tab now, not a separate page or
-                    // sheet. Set the tab first so this also works when
-                    // Settings is already visible.
-                    openSettings(.storage)
-                }
+                )
             )
         } else {
             localDataState

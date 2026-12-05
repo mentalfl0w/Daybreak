@@ -2,22 +2,27 @@ import AppKit
 import DaybreakCore
 import SwiftUI
 
-/// Today is a photo-first screen: the source photograph is the primary
-/// surface and is never covered by a wall of panels. The photograph's own
-/// footer is the "today's source" strip that also hosts the wallpaper
-/// controls, while update and cache details expand from the floating badge.
-/// The daily story follows in a readable editorial column. Liquid Glass is
-/// reserved for small floating controls on macOS 26; older systems fall back
-/// to standard system materials and button styles.
+/// Today keeps the source photograph primary. Wide windows place title,
+/// copyright, source date and wallpaper controls in one floating panel;
+/// compact windows keep information over the photo and operations below.
+/// The daily story follows in a readable editorial column. macOS 26 uses
+/// Liquid Glass; older systems use system material, and Reduce Transparency
+/// uses a solid system surface.
 struct TodayView: View {
     let model: AppModel
+    let onOpenHistory: (OccurrenceKey) -> Void
     /// Owned by `AppShell` so the window toolbar backdrop can follow the real
     /// scroll offset of this page. True only when content has moved past its
     /// resting top edge; pointer hover never changes it.
     @Binding var isTopScrollOverlap: Bool
     @State private var overwriteCandidate: WallpaperGuardInfo?
     @State private var isShowingStatusDetails = false
+    @State private var historyItems: [MemoryGalleryItem] = []
+    @State private var historyArtworkURLs: [WallpaperID: URL] = [:]
+    @State private var historySourceKey: String?
     @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,6 +42,9 @@ struct TodayView: View {
         .navigationSubtitle(Text(subtitle))
         .toolbar { toolbarContent }
         .task { model.start() }
+        .task(id: historyTaskIdentity) {
+            await loadHistoryItems()
+        }
         .onChange(of: model.payload?.key) { _, _ in
             isShowingStatusDetails = false
         }
@@ -127,19 +135,28 @@ struct TodayView: View {
     private func photoFirstContent(_ payload: TodayPayload) -> some View {
         GeometryReader { geometry in
             let contentWidth = min(max(geometry.size.width - 48, 0), 1480)
+            let usesWideInformationPanel = contentWidth >= 900
+                && !dynamicTypeSize.isAccessibilitySize
             let naturalPhotoHeight = contentWidth * 9.0 / 16.0
+            let minimumPhotoHeight = contentWidth < 400
+                ? 320
+                : TodayMetrics.minimumPhotoHeight
             let heightLimit = max(
-                TodayMetrics.minimumPhotoHeight,
+                minimumPhotoHeight,
                 geometry.size.height - TodayMetrics.floatingNavigationClearance
             )
             let photoHeight = max(
-                TodayMetrics.minimumPhotoHeight,
+                minimumPhotoHeight,
                 min(naturalPhotoHeight, heightLimit)
             )
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    heroSection(for: payload, photoHeight: photoHeight)
+                    heroSection(
+                        for: payload,
+                        photoHeight: photoHeight,
+                        includesOperationsInPanel: usesWideInformationPanel
+                    )
 
                     if !model.guardBlocks.isEmpty {
                         guardBlocksCard
@@ -147,8 +164,27 @@ struct TodayView: View {
                     }
 
                     storySection(for: payload)
-                        .frame(maxWidth: 1_080, alignment: .leading)
-                        .frame(maxWidth: .infinity, alignment: .center)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if historySourceKey == payload.key.description, !historyItems.isEmpty {
+                        MemoryStackView(
+                            items: historyItems,
+                            title: "历史上的今天",
+                            artwork: { item, maxPixelSize in
+                                AnyView(
+                                    TodayMemoryStackArtwork(
+                                        url: historyArtworkURLs[item.wallpaperID],
+                                        maxPixelSize: maxPixelSize
+                                    )
+                                )
+                            },
+                            onOpen: { item in
+                                onOpenHistory(item.occurrenceID)
+                            }
+                        )
+                        .id(payload.key.description)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .frame(maxWidth: 1480, alignment: .leading)
                 .padding(.horizontal, 24)
@@ -170,21 +206,124 @@ struct TodayView: View {
         }
     }
 
-    // MARK: Hero
-
-    @ViewBuilder
-    private func heroSection(for payload: TodayPayload, photoHeight: CGFloat) -> some View {
-        if let image = model.heroImage {
-            photoCard(image: image, payload: payload, photoHeight: photoHeight)
-        } else {
-            photoPlaceholderCard(for: payload, photoHeight: photoHeight)
-        }
+    private var historyTaskIdentity: String {
+        "\(model.service == nil)-\(model.payload?.key.description ?? "none")-\(model.syncDataRevision)"
     }
 
-    private func photoCard(image: NSImage, payload: TodayPayload, photoHeight: CGFloat) -> some View {
+    private func loadHistoryItems() async {
+        guard let service = model.service, let payload = model.payload else {
+            historyItems = []
+            historyArtworkURLs = [:]
+            historySourceKey = nil
+            return
+        }
+
+        let sourceDate = payload.sourceDate
+        let snapshot = await service.repository.snapshot()
+        guard !Task.isCancelled, model.payload?.key == payload.key else { return }
+
+        let occurrences = GalleryOccurrenceSelector.uniqueSorted(
+            snapshot.occurrences.filter {
+                $0.localDate.year < sourceDate.year
+                    && $0.localDate.month == sourceDate.month
+                    && $0.localDate.day == sourceDate.day
+            },
+            preferredMarket: payload.market
+        )
+        let missingAssetIDs = Set(snapshot.missingAssets.map(\.id))
+        let repositoryRoot = service.repository.directory.standardizedFileURL
+        let repositoryPath = repositoryRoot.path.hasSuffix("/")
+            ? repositoryRoot.path
+            : repositoryRoot.path + "/"
+        var artworkURLs: [WallpaperID: URL] = [:]
+
+        for occurrence in occurrences {
+            guard let asset = [AssetKind.original, .thumbnail]
+                .compactMap({ snapshot.asset(kind: $0, for: occurrence.wallpaperID) })
+                .first(where: { !missingAssetIDs.contains($0.id) })
+            else { continue }
+            let url = repositoryRoot
+                .appendingPathComponent(asset.relativePath)
+                .standardizedFileURL
+            guard url.path.hasPrefix(repositoryPath) else { continue }
+            artworkURLs[occurrence.wallpaperID] = url
+        }
+
+        historyItems = occurrences.map { occurrence in
+            MemoryGalleryItem(
+                id: occurrence.id.description,
+                occurrenceID: occurrence.id,
+                wallpaperID: occurrence.wallpaperID,
+                dateText: historyDateText(for: occurrence.localDate),
+                title: snapshot.metadata(for: occurrence.id)?.title
+                    ?? snapshot.wallpapers.first {
+                        $0.wallpaperID == occurrence.wallpaperID
+                    }?.canonicalTitle,
+                sourceText: LocalePresentation.marketName(
+                    for: occurrence.market,
+                    in: locale
+                ),
+                isFavorite: snapshot.favoriteWallpaperIDs.contains(occurrence.wallpaperID)
+            )
+        }
+        historyArtworkURLs = artworkURLs
+        historySourceKey = payload.key.description
+    }
+
+    private func historyDateText(for date: LocalDate) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        var components = DateComponents()
+        components.year = date.year
+        components.month = date.month
+        components.day = date.day
+        guard let instant = calendar.date(from: components) else {
+            return date.iso8601
+        }
+        var style = Date.FormatStyle.dateTime
+            .weekday(.wide)
+            .year()
+            .month(.wide)
+            .day()
+        style.locale = locale
+        style.timeZone = calendar.timeZone
+        return instant.formatted(style)
+    }
+
+    // MARK: Hero
+
+    private func heroSection(
+        for payload: TodayPayload,
+        photoHeight: CGFloat,
+        includesOperationsInPanel: Bool
+    ) -> some View {
+        photoCard(
+            image: model.heroImage,
+            payload: payload,
+            photoHeight: photoHeight,
+            includesOperationsInPanel: includesOperationsInPanel
+        )
+    }
+
+    private func photoCard(
+        image: NSImage?,
+        payload: TodayPayload,
+        photoHeight: CGFloat,
+        includesOperationsInPanel: Bool
+    ) -> some View {
         VStack(spacing: 0) {
-            photoStage(image: image, payload: payload, height: photoHeight)
-            photoFooter(for: payload)
+            photoStage(
+                image: image,
+                payload: payload,
+                height: photoHeight,
+                includesOperationsInPanel: includesOperationsInPanel
+            )
+
+            if !includesOperationsInPanel {
+                photoOperations(for: payload)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+            }
         }
         .background { photoShape.fill(Color(nsColor: .controlBackgroundColor)) }
         .clipShape(photoShape)
@@ -194,78 +333,121 @@ struct TodayView: View {
         .shadow(color: .black.opacity(0.16), radius: 22, x: 0, y: 10)
     }
 
-    private func photoPlaceholderCard(for payload: TodayPayload, photoHeight: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            placeholderStage(for: payload, height: photoHeight)
-            placeholderTitleBlock(for: payload)
-            photoFooter(for: payload)
-        }
-        .background { photoShape.fill(Color(nsColor: .controlBackgroundColor)) }
-        .clipShape(photoShape)
-        .overlay {
-            photoShape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.10), radius: 18, x: 0, y: 8)
-    }
-
     private var photoShape: RoundedRectangle {
         RoundedRectangle(cornerRadius: TodayMetrics.photoRadius, style: .continuous)
     }
 
-    private func photoStage(image: NSImage, payload: TodayPayload, height: CGFloat) -> some View {
-        Color.clear
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .overlay {
-                GeometryReader { geometry in
-                ZStack(alignment: .bottomLeading) {
+    private func photoStage(
+        image: NSImage?,
+        payload: TodayPayload,
+        height: CGFloat,
+        includesOperationsInPanel: Bool
+    ) -> some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .bottomLeading) {
+                if let image {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFill()
                         .frame(width: geometry.size.width, height: height)
                         .clipped()
+                        .accessibilityLabel(
+                            "今日图片，\(payload.title ?? MacLocalizedString.resolve("来源未提供标题", locale: WallpaperInterfaceLocale.current))，\(payload.copyright ?? MacLocalizedString.resolve("版权信息不可用", locale: WallpaperInterfaceLocale.current))，来源日期 \(payload.sourceDate.iso8601)，\(model.originalImage != nil ? MacLocalizedString.resolve("原图", locale: WallpaperInterfaceLocale.current) : MacLocalizedString.resolve("预览图", locale: WallpaperInterfaceLocale.current))"
+                        )
+                        .accessibilityAddTraits(.isImage)
+                } else {
+                    placeholderStage(for: payload, height: height)
+                }
 
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: .black.opacity(0.16), location: 0.48),
-                            .init(color: .black.opacity(0.84), location: 1)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
+                photoInformationPanel(
+                    for: payload,
+                    includesOperations: includesOperationsInPanel,
+                    maximumWidth: max(
+                        0,
+                        min(
+                            geometry.size.width - 28,
+                            includesOperationsInPanel ? 1_320 : 760
+                        )
                     )
-                    .frame(height: 230)
-
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(payload.title ?? MacLocalizedString.resolve("来源未提供标题", locale: WallpaperInterfaceLocale.current))
-                            .font(.title2.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(3)
-                            .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
-                        if let copyright = payload.copyright, !copyright.isEmpty {
-                            Text(copyright)
-                                .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.76))
-                                .lineLimit(3)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
-                        }
-                    }
-                    .padding(22)
-                    .frame(maxWidth: 660, alignment: .leading)
-                }
-                .frame(width: geometry.size.width, height: height)
-                .clipped()
-                }
+                )
+                .padding(14)
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(
-                "今日图片，\(payload.title ?? MacLocalizedString.resolve("来源未提供标题", locale: WallpaperInterfaceLocale.current))，\(payload.copyright ?? MacLocalizedString.resolve("版权信息不可用", locale: WallpaperInterfaceLocale.current))，来源日期 \(payload.sourceDate.iso8601)，\(model.originalImage != nil ? MacLocalizedString.resolve("原图", locale: WallpaperInterfaceLocale.current) : MacLocalizedString.resolve("预览图", locale: WallpaperInterfaceLocale.current))"
-            )
+            .frame(width: geometry.size.width, height: height)
+            .clipped()
             .overlay(alignment: .topTrailing) {
                 statusBadge(for: payload)
                     .padding(14)
             }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+    }
+
+    private func photoInformationPanel(
+        for payload: TodayPayload,
+        includesOperations: Bool,
+        maximumWidth: CGFloat
+    ) -> some View {
+        photoInformationSurface {
+            Group {
+                if includesOperations {
+                    HStack(alignment: .center, spacing: 24) {
+                        photoMetadata(for: payload)
+                            .frame(minWidth: 240, maxWidth: .infinity, alignment: .leading)
+                        photoOperations(for: payload, alignsTowardTrailingEdge: true)
+                            .frame(minWidth: 340, maxWidth: 520, alignment: .trailing)
+                    }
+                } else {
+                    photoMetadata(for: payload)
+                }
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: maximumWidth, alignment: .leading)
+        .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 6)
+    }
+
+    private func photoMetadata(for payload: TodayPayload) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(payload.title ?? MacLocalizedString.resolve("来源未提供标题", locale: WallpaperInterfaceLocale.current))
+                .font(.title2.weight(.semibold))
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            if let copyright = payload.copyright, !copyright.isEmpty {
+                Text(copyright)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            sourceDateLabel(for: payload)
+        }
+    }
+
+    @ViewBuilder
+    private func photoInformationSurface<Content: View>(
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        if #available(macOS 26.0, *), !reduceTransparency {
+            content()
+                .glassEffect(.regular, in: shape)
+        } else if reduceTransparency {
+            content()
+                .background(Color(nsColor: .controlBackgroundColor), in: shape)
+                .overlay {
+                    shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                }
+        } else {
+            content()
+                .background(.regularMaterial, in: shape)
+                .overlay {
+                    shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                }
+        }
     }
 
     private func placeholderStage(for payload: TodayPayload, height: CGFloat) -> some View {
@@ -281,10 +463,6 @@ struct TodayView: View {
             }
             .background(Color(nsColor: .quaternaryLabelColor).opacity(0.10))
             .accessibilityElement(children: .combine)
-            .overlay(alignment: .topTrailing) {
-                statusBadge(for: payload)
-                    .padding(14)
-            }
     }
 
     @ViewBuilder
@@ -310,44 +488,16 @@ struct TodayView: View {
         }
     }
 
-    private func placeholderTitleBlock(for payload: TodayPayload) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(payload.title ?? MacLocalizedString.resolve("来源未提供标题", locale: WallpaperInterfaceLocale.current))
-                .font(.title3.weight(.semibold))
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-            if let copyright = payload.copyright, !copyright.isEmpty {
-                Text(copyright)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
 
-    private func photoFooter(for payload: TodayPayload) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 16) {
-                    sourceDateLabel(for: payload)
-                    Spacer(minLength: 12)
-                    downloadControl(for: payload)
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    sourceDateLabel(for: payload)
-                    downloadControl(for: payload)
-                }
-            }
+    private func photoOperations(
+        for payload: TodayPayload,
+        alignsTowardTrailingEdge: Bool = false
+    ) -> some View {
+        VStack(alignment: alignsTowardTrailingEdge ? .trailing : .leading, spacing: 8) {
+            downloadControl(for: payload)
 
             wallpaperControls
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
     }
 
     private var wallpaperControls: some View {
@@ -388,12 +538,15 @@ struct TodayView: View {
                     .accessibilityHidden(true)
                 Picker("目标显示器", selection: displayBinding) {
                     ForEach(model.displays) { display in
-                        Text(display.label).tag(Optional(display.id))
+                        Text(display.label)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .tag(Optional(display.id))
                     }
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .fixedSize()
+                .frame(maxWidth: 160, alignment: .leading)
                 .accessibilityLabel("目标显示器")
                 .help("选择要写入的显示器")
             }
@@ -443,12 +596,12 @@ struct TodayView: View {
 
     private func sourceDateLabel(for payload: TodayPayload) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(payload.sourceDate.iso8601)
+            Text(verbatim: historyDateText(for: payload.sourceDate))
                 .font(.caption)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-            if let isToday = payload.isSourceDateToday {
-                Text(isToday ? MacLocalizedString.resolve("今日来源", locale: WallpaperInterfaceLocale.current) : MacLocalizedString.resolve("最新来源日期", locale: WallpaperInterfaceLocale.current))
+            if let isToday = payload.isSourceDateToday, !isToday {
+                Text(MacLocalizedString.resolve("最新来源日期", locale: WallpaperInterfaceLocale.current))
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }
@@ -749,6 +902,12 @@ struct TodayView: View {
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    Color.primary.opacity(0.045),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
             }
 
             if let body = story.body, !body.isEmpty {
@@ -756,7 +915,7 @@ struct TodayView: View {
                     .font(.callout)
                     .lineSpacing(3)
                     .textSelection(.enabled)
-                    .frame(maxWidth: 900, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -776,6 +935,7 @@ struct TodayView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func distinctStoryHeading(_ story: StoryText, from photoTitle: String?) -> String? {
@@ -817,6 +977,7 @@ struct TodayView: View {
             .font(.caption2)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var guardBlocksCard: some View {
@@ -950,6 +1111,56 @@ struct TodayView: View {
             }
         }
         .modifier(TodayWarningCardStyle(padding: 14))
+    }
+}
+
+@MainActor
+private struct TodayMemoryStackArtwork: View {
+    let url: URL?
+    let maxPixelSize: CGFloat
+
+    @State private var image: NSImage?
+    private static let imageLoader = ImageAssetLoader()
+
+    var body: some View {
+        Color.clear
+            .overlay {
+                if let image {
+                    GeometryReader { proxy in
+                        Image(nsImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .clipped()
+                    }
+                } else {
+                    Rectangle()
+                        .fill(.quaternary)
+                        .overlay {
+                            Image(systemName: "photo")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                }
+            }
+            .clipped()
+            .task(id: taskIdentity) {
+                guard let url else {
+                    image = nil
+                    return
+                }
+                let decoded = try? await Self.imageLoader.image(
+                    at: url,
+                    maxPixelSize: Int(maxPixelSize.rounded(.up))
+                )
+                guard !Task.isCancelled else { return }
+                image = decoded?.image
+            }
+            .accessibilityHidden(true)
+    }
+
+    private var taskIdentity: String {
+        "\(url?.path ?? "missing")-\(Int(maxPixelSize.rounded(.up)))"
     }
 }
 

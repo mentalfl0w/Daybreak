@@ -114,6 +114,7 @@ struct LibraryTests {
     }
 
 
+
     // MARK: Month and weekday math
 
     @Test("month keys normalize and step across year boundaries")
@@ -597,7 +598,7 @@ struct LibraryTests {
         #expect(model.searchResults.first?.storyMatch?.story?.id == story.id)
         #expect(model.searchSnapshotVersion != beforeStory)
 
-        model.setSearchQuery("new archive marker")
+        model.setSearchQuery("fresh archive marker")
         await waitForSearch(model)
         #expect(model.searchResults.isEmpty)
         let beforeArchive = model.searchSnapshotVersion
@@ -607,7 +608,7 @@ struct LibraryTests {
             WallpaperMetadataRecord(
                 key: archived.id,
                 wallpaperID: archived.wallpaperID,
-                title: "New archive marker",
+                title: "Fresh archive marker",
                 copyright: "Local source",
                 originalLocale: "en-US",
                 fetchedAt: Self.fixedNow
@@ -956,6 +957,65 @@ struct LibraryTests {
         #expect(closedSearchPayload.key == target.id)
     }
 
+    @Test("a reload after a completed market switch sees newer repository records")
+    @MainActor
+    func reloadAfterMarketSwitchSeesNewRecords() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "DaybreakLibraryMarketReload-\(UUID().uuidString)",
+                isDirectory: true
+            )
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+
+        model.updateMarket(.enUS)
+        await model.load()
+        #expect(model.loadState == .ready)
+
+        let added = occurrence("2027-01-15", market: .enUS, imageID: "market-reload-added")
+        _ = try await service.repository.upsertOccurrences([added])
+
+        await model.reload()
+
+        #expect(model.galleryItems.map(\.occurrence.id) == [added.id])
+    }
+
+    @Test("rapid market switches keep the latest market reload")
+    @MainActor
+    func rapidMarketSwitchesKeepLatestReload() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "DaybreakLibraryMarketSwitchRace-\(UUID().uuidString)",
+                isDirectory: true
+            )
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let zhOccurrence = occurrence(
+            "2027-01-14",
+            market: .zhCN,
+            imageID: "market-race-zh"
+        )
+        let enOccurrence = occurrence(
+            "2027-01-15",
+            market: .enUS,
+            imageID: "market-race-en"
+        )
+        _ = try await service.repository.upsertOccurrences([zhOccurrence, enOccurrence])
+
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        model.updateMarket(.enUS)
+        model.updateMarket(.zhCN)
+        await model.load()
+
+        #expect(model.market == .zhCN)
+        #expect(model.galleryItems.map(\.occurrence.id) == [zhOccurrence.id])
+    }
+
     @Test("market switches preserve the calendar month and selected date")
     @MainActor
     func marketSwitchPreservesCalendarNavigation() async throws {
@@ -1030,6 +1090,7 @@ struct LibraryTests {
     // MARK: Thumbnail backfill
 
     @Test("one refresh caches thumbnails for every archived day, not only today")
+    @MainActor
     func refreshBackfillsArchiveThumbnails() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(
@@ -1119,6 +1180,36 @@ struct LibraryTests {
         #expect(secondOutcome.payload.hasThumbnail)
         let secondRequests = await transport.recordedImageRequests()
         #expect(secondRequests.count == 2)
+
+        let libraryModel = LibraryModel(
+            service: service,
+            market: .zhCN,
+            now: { Self.refreshNow }
+        )
+        await libraryModel.load()
+        await libraryModel.selectDate(date("2026-11-23"))
+        guard case .observed(_, let selectedPayload) = libraryModel.selection else {
+            Issue.record("The selected historical day did not provide its cached payload.")
+            return
+        }
+        #expect(selectedPayload.wallpaperID == image("SyntheticFern"))
+        #expect(!selectedPayload.hasOriginal)
+
+        let downloaded = await libraryModel.downloadOriginal(for: selectedPayload)
+        #expect(downloaded)
+
+        guard case .observed(_, let refreshedPayload) = libraryModel.selection else {
+            Issue.record("The selected historical detail was not refreshed after download.")
+            return
+        }
+        #expect(refreshedPayload.hasOriginal)
+        #expect(
+            libraryModel.galleryItems.contains {
+                $0.wallpaperID == selectedPayload.wallpaperID && $0.hasOriginal
+            }
+        )
+        let requestsAfterDownload = await transport.recordedImageRequests()
+        #expect(requestsAfterDownload.count == 3)
     }
 }
 

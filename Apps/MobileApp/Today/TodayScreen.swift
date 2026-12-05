@@ -5,8 +5,9 @@ import UIKit
 /// Picture-first Today screen for iPhone, Duo and iPad.
 ///
 /// The screen adapts to the window's available width, not to a device name or
-/// orientation: the photograph remains prominent, while its information and
-/// actions rearrange above a separate reading column. It never keeps
+/// orientation: details float over the photograph and operations move below or
+/// beside them as space allows. The story remains a separate reading column;
+/// it never keeps
 /// a second content store; every value comes from the process-wide
 /// `MobileStore`, and only transient presentation state (scrolled layout,
 /// status sheet, loaded image) belongs to this scene. The crop/export preview
@@ -32,6 +33,8 @@ struct TodayScreen: View {
     @State private var isPreparingPreview = false
     @State private var previewPreparationTask: Task<Void, Never>?
     @State private var previewAlert: PreviewAlert?
+    @State private var historyItems: [MemoryGalleryItem] = []
+    @State private var historySourceKey: String?
 
     init(
         store: MobileStore,
@@ -86,6 +89,10 @@ struct TodayScreen: View {
             .task {
                 await store.start()
                 didStart = true
+            }
+            .task(id: historyTaskIdentity) {
+                guard didStart else { return }
+                await loadHistoryItems()
             }
             .task(id: imageTaskIdentity) {
                 await loadHeroImage()
@@ -194,6 +201,10 @@ struct TodayScreen: View {
     private var contentWidth: CGFloat {
         min(max(viewportSize.width - horizontalPadding * 2, 280), 1180)
     }
+    private var usesWideHeroPanel: Bool {
+        !dynamicTypeSize.isAccessibilitySize && contentWidth >= 900
+    }
+
 
     private var photoWidth: CGFloat { contentWidth }
 
@@ -212,34 +223,42 @@ struct TodayScreen: View {
     @ViewBuilder
     private func contentLayout(_ content: TodayDisplayContent) -> some View {
         VStack(alignment: .leading, spacing: 22) {
-            hero(for: content)
+            hero(for: content, includesOperations: usesWideHeroPanel)
 
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 16) {
-                    TodayHeroDetailsView(content: content)
-                    wallpaperActions(for: content)
-                }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 24) {
-                        TodayHeroDetailsView(content: content)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        wallpaperActions(for: content)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    VStack(alignment: .leading, spacing: 16) {
-                        TodayHeroDetailsView(content: content)
-                        wallpaperActions(for: content)
-                    }
-                }
+            if !usesWideHeroPanel {
+                wallpaperActions(for: content)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             storyColumn(for: content)
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+            if historySourceKey == content.key.description, !historyItems.isEmpty {
+                MemoryStackView(
+                    items: historyItems,
+                    title: "历史上的今天",
+                    artwork: { item, maxPixelSize in
+                        AnyView(
+                            TodayMemoryStackArtwork(
+                                store: store,
+                                wallpaperID: item.wallpaperID,
+                                maxPixelSize: maxPixelSize
+                            )
+                        )
+                    },
+                    onOpen: { item in
+                        navigation.openTimeline(
+                            date: item.occurrenceID.localDate,
+                            market: item.occurrenceID.market
+                        )
+                    }
+                )
+                .id(content.key.description)
+            }
         }
     }
 
-    private func wallpaperActions(for content: TodayDisplayContent) -> some View {
+    private func wallpaperActions(for content: TodayDisplayContent) -> TodayActionsView {
         TodayActionsView(
             content: content,
             isPreparingPreview: isPreparingPreview,
@@ -250,7 +269,6 @@ struct TodayScreen: View {
             onPreview: startPreviewPreparation,
             onRequestOriginal: requestImage
         )
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func storyColumn(for content: TodayDisplayContent) -> some View {
@@ -269,15 +287,78 @@ struct TodayScreen: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func hero(for content: TodayDisplayContent) -> some View {
+    private var historyTaskIdentity: String {
+        "\(didStart)-\(store.dataRevision)-\(store.todayDisplayContent?.key.description ?? "none")"
+    }
+
+    private func loadHistoryItems() async {
+        guard let content = store.todayDisplayContent else {
+            historyItems = []
+            historySourceKey = nil
+            return
+        }
+
+        do {
+            let snapshot = try await store.timelineSnapshot()
+            guard !Task.isCancelled,
+                  store.todayDisplayContent?.key == content.key
+            else {
+                return
+            }
+
+            let timeZone = BingMarketProfile.profile(for: content.market)?.timeZone ?? .current
+            let occurrences = GalleryOccurrenceSelector.uniqueSorted(
+                snapshot.occurrences.filter {
+                    $0.localDate.year < content.sourceDate.year
+                        && $0.localDate.month == content.sourceDate.month
+                        && $0.localDate.day == content.sourceDate.day
+                },
+                preferredMarket: content.market
+            )
+            historyItems = occurrences.map { occurrence in
+                MemoryGalleryItem(
+                    id: occurrence.id.description,
+                    occurrenceID: occurrence.id,
+                    wallpaperID: occurrence.wallpaperID,
+                    dateText: TimelinePresentation.fullDate(
+                        occurrence.localDate,
+                        locale: locale,
+                        timeZone: timeZone
+                    ),
+                    title: snapshot.metadata(for: occurrence.id)?.title
+                        ?? snapshot.wallpapers.first {
+                            $0.wallpaperID == occurrence.wallpaperID
+                        }?.canonicalTitle,
+                    sourceText: TimelinePresentation.marketShortName(
+                        for: occurrence.market,
+                        in: locale
+                    ),
+                    isFavorite: snapshot.favoriteWallpaperIDs.contains(occurrence.wallpaperID)
+                )
+            }
+            historySourceKey = content.key.description
+        } catch {
+            guard !Task.isCancelled,
+                  store.todayDisplayContent?.key == content.key
+            else {
+                return
+            }
+            historyItems = []
+            historySourceKey = content.key.description
+        }
+    }
+
+    private func hero(for content: TodayDisplayContent, includesOperations: Bool) -> some View {
         TodayHeroView(
             content: content,
             height: heroHeight,
             image: heroImageKey == content.key ? heroImage : nil,
             isLoadingImage: isLoadingHeroImage || store.isDownloadingOriginal,
             onRequestImage: requestImage,
+            operations: includesOperations ? wallpaperActions(for: content) : nil
         )
     }
+
 
 
     // MARK: States
@@ -499,6 +580,63 @@ struct TodayScreen: View {
             onSetWallpaperRequested: nil,
             onDismiss: nil
         )
+    }
+}
+
+@MainActor
+private struct TodayMemoryStackArtwork: View {
+    let store: MobileStore
+    let wallpaperID: WallpaperID
+    let maxPixelSize: CGFloat
+
+    @State private var image: TimelineDecodedImage?
+
+    var body: some View {
+        Color.clear
+            .overlay {
+                if let image {
+                    Image(decorative: image.cgImage, scale: 1)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Rectangle()
+                        .fill(.quaternary)
+                        .overlay {
+                            Image(systemName: "photo")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                }
+            }
+            .clipped()
+            .task(id: taskIdentity) {
+                var url = await store.timelineAssetURL(
+                    kind: .original,
+                    wallpaperID: wallpaperID
+                )
+                if url == nil {
+                    url = await store.timelineAssetURL(
+                        kind: .thumbnail,
+                        wallpaperID: wallpaperID
+                    )
+                }
+                let decoded: TimelineDecodedImage?
+                if let url {
+                    decoded = try? await TimelineImageLoader.shared.image(
+                        at: url,
+                        maxPixelSize: Int(maxPixelSize.rounded(.up))
+                    )
+                } else {
+                    decoded = nil
+                }
+                guard !Task.isCancelled else { return }
+                image = decoded
+            }
+            .accessibilityHidden(true)
+    }
+
+    private var taskIdentity: String {
+        "\(wallpaperID.description)-\(Int(maxPixelSize.rounded(.up)))-\(store.dataRevision)"
     }
 }
 

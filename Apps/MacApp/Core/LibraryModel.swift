@@ -175,6 +175,8 @@ final class LibraryModel {
     private(set) var selection: LibrarySelection?
     private(set) var loadState: LibraryLoadState = .idle
     private(set) var isUpdatingFavorite = false
+    private(set) var downloadingOriginalKeys: Set<OccurrenceKey> = []
+    private(set) var originalDownloadErrors: [OccurrenceKey: String] = [:]
     private(set) var isLoadingSelection = false
     private(set) var message: String?
     private(set) var errorMessage: String?
@@ -195,6 +197,7 @@ final class LibraryModel {
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var searchGeneration = 0
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
+    @ObservationIgnored private var reloadTaskID: UUID?
     @ObservationIgnored private var generation = 0
 
     init(
@@ -409,8 +412,9 @@ final class LibraryModel {
     // MARK: Loading
 
     func load() async {
-        reloadTask?.cancel()
-        reloadTask = nil
+        while let task = reloadTask {
+            await task.value
+        }
         await performReload()
     }
 
@@ -437,9 +441,18 @@ final class LibraryModel {
             }
         }
         reloadTask?.cancel()
+        let taskID = UUID()
+        reloadTaskID = taskID
         reloadTask = Task { [weak self] in
-            await self?.performReload()
+            guard let self else { return }
+            defer { self.finishReloadTask(id: taskID) }
+            await self.performReload()
         }
+    }
+    private func finishReloadTask(id: UUID) {
+        guard reloadTaskID == id else { return }
+        reloadTask = nil
+        reloadTaskID = nil
     }
 
     private func resetForMarketChange() {
@@ -454,6 +467,8 @@ final class LibraryModel {
     }
 
     private func performReload() async {
+        guard !Task.isCancelled else { return }
+
         generation += 1
         let token = generation
         errorMessage = nil
@@ -602,6 +617,7 @@ final class LibraryModel {
         }
         reloadTask?.cancel()
         reloadTask = nil
+        reloadTaskID = nil
         market = resolved
         resetForMarketChange()
         selectedDate = date
@@ -616,6 +632,7 @@ final class LibraryModel {
     func reveal(occurrence: WallpaperOccurrence) async {
         reloadTask?.cancel()
         reloadTask = nil
+        reloadTaskID = nil
         let resolvedMarket = BingMarketProfile.profile(for: occurrence.market)?.market
             ?? occurrence.market
         if resolvedMarket != market {
@@ -779,6 +796,34 @@ final class LibraryModel {
             selection = .observed(day, payload)
         } else {
             selection = .observedWithoutPayload(day)
+        }
+    }
+
+    // MARK: Original downloads
+
+    func isDownloadingOriginal(for payload: TodayPayload) -> Bool {
+        downloadingOriginalKeys.contains(payload.key)
+    }
+
+    func originalDownloadError(for payload: TodayPayload) -> String? {
+        originalDownloadErrors[payload.key]
+    }
+
+    func downloadOriginal(for payload: TodayPayload) async -> Bool {
+        let key = payload.key
+        guard downloadingOriginalKeys.insert(key).inserted else { return false }
+        originalDownloadErrors[key] = nil
+        defer { downloadingOriginalKeys.remove(key) }
+
+        do {
+            _ = try await service.downloadOriginal(for: payload)
+            await reload()
+            return !Task.isCancelled
+        } catch is CancellationError {
+            return false
+        } catch {
+            originalDownloadErrors[key] = Self.describe(error)
+            return false
         }
     }
 

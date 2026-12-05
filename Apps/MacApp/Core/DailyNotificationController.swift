@@ -368,40 +368,28 @@ enum DailyWallpaperNotificationPolicy {
 
     /// Builds the notification from genuine source fields only.
     ///
-    /// Title: story title, then story headline, then the image title. Body:
-    /// headline and quick fact (or the story description when neither exists).
-    /// Copyright is attribution, never an introduction, and is never used here.
+    /// The photo title stays the title. A strictly matched story contributes
+    /// one short source field; copyright remains a separate attribution.
     static func request(
         for payload: TodayPayload,
         locale: Locale
     ) -> DailyWallpaperNotificationRequest {
         let story = payload.storyMatch?.story
         let availableStory = payload.storyMatch?.availableStory
-        let title = firstNonEmpty([story?.title, story?.headline, payload.title])
+        let title = firstNonEmpty([payload.title])
             ?? MacLocalizedString.resolve("今日 Bing 壁纸已应用", locale: locale)
-
-        var parts: [String] = []
-        func append(_ value: String?) {
-            guard let value else { return }
-            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty,
-                  trimmed != title,
-                  !parts.contains(trimmed)
-            else {
-                return
-            }
-            parts.append(trimmed)
-        }
-        if let availableStory {
-            append(availableStory.headline)
-            append(availableStory.quickFact)
-            if parts.isEmpty {
-                append(availableStory.body)
-            }
-        }
-        let body = parts.isEmpty
-            ? MacLocalizedString.resolve("已应用今天的必应壁纸。来源未提供可读的每日介绍。", locale: locale)
-            : parts.joined(separator: "\n")
+        let sourceSummary = [
+            availableStory?.quickFact,
+            availableStory?.headline,
+            availableStory?.body
+        ].compactMap { firstNonEmpty([$0]) }
+            .first { $0.caseInsensitiveCompare(title) != .orderedSame }
+        let description = sourceSummary
+            ?? MacLocalizedString.resolve("来源未提供故事介绍。", locale: locale)
+        let attribution = firstNonEmpty([payload.copyright, story?.copyright])
+        let body = [description, attribution]
+            .compactMap { $0 }
+            .joined(separator: "\n\n")
 
         return DailyWallpaperNotificationRequest(
             occurrenceDescription: payload.key.description,

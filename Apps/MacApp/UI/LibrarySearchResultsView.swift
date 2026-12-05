@@ -15,7 +15,16 @@ struct LibrarySearchResultsView: View {
     var body: some View {
         switch model.searchState {
         case .idle:
-            EmptyView()
+            VStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 30, weight: .light))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text("搜索标题、故事和日期")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 220)
         case .loading:
             ProgressView()
                 .frame(maxWidth: .infinity, minHeight: 220)

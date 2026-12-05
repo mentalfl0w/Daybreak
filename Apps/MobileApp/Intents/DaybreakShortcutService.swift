@@ -391,12 +391,16 @@ struct DaybreakWallpaperNotificationService: Sendable {
         }
 
         let story = snapshot.storyMatch?.story
+        let availableStory = snapshot.storyMatch?.availableStory
         let payload = DaybreakWallpaperNotificationContent.make(
-            title: snapshot.title ?? story?.title ?? story?.headline,
+            title: snapshot.title,
             copyright: snapshot.copyright ?? story?.copyright,
-            quickFact: snapshot.storyMatch?.availableStory?.quickFact,
+            headline: availableStory?.headline,
+            storyDescription: availableStory?.body,
+            quickFact: availableStory?.quickFact,
             market: reference.market,
             sourceDate: reference.sourceDate,
+            now: Date(),
             locale: DaybreakShortcutLocale.current
         )
 
@@ -570,29 +574,43 @@ struct DaybreakWallpaperNotificationContent: Equatable, Sendable {
     static func make(
         title: String?,
         copyright: String?,
+        headline: String?,
+        storyDescription: String?,
         quickFact: String?,
         market: Market,
         sourceDate: LocalDate,
+        now: Date,
         locale: Locale
     ) -> DaybreakWallpaperNotificationContent {
         let displayTitle = trimmed(title)
             ?? MobileLocalizedString.resolve("Daybreak 壁纸", locale: locale)
-        var caption = [
-            DaybreakShortcutDisplay.marketName(market, locale: locale),
-            DaybreakShortcutDisplay.shortDate(sourceDate, locale: locale)
-        ]
-        if let copyright = trimmed(copyright) {
-            caption.append(copyright)
-        }
-        let body = trimmed(quickFact)
+        let currentMarketDate = BingMarketProfile.profile(for: market)
+            .flatMap { LocalDate(date: now, timeZone: $0.timeZone) }
+        let isHistorical = currentMarketDate.map { sourceDate < $0 } ?? false
+        let subtitle = isHistorical
+            ? [
+                DaybreakShortcutDisplay.marketName(market, locale: locale),
+                DaybreakShortcutDisplay.shortDate(sourceDate, locale: locale),
+                trimmed(copyright)
+            ]
+            .compactMap { $0 }
+            .joined(separator: " · ")
+            : ""
+        let summary = [quickFact, headline, storyDescription]
+            .compactMap { trimmed($0) }
+            .first { $0.caseInsensitiveCompare(displayTitle) != .orderedSame }
             ?? MobileLocalizedString.resolve(
                 "这张图片没有可用的来源知识点。",
                 locale: locale
             )
+        let bodyAttribution = isHistorical ? nil : trimmed(copyright)
+        let body = [summary, bodyAttribution]
+            .compactMap { $0 }
+            .joined(separator: "\n\n")
 
         return DaybreakWallpaperNotificationContent(
             title: displayTitle,
-            subtitle: caption.joined(separator: " · "),
+            subtitle: subtitle,
             body: body
         )
     }
