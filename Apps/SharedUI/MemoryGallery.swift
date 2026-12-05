@@ -1,0 +1,839 @@
+#if os(macOS)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
+import DaybreakCore
+import SwiftUI
+
+/// A small, platform-neutral content record for the Memories prototype.
+/// The caller supplies the existing platform image loader so this view never
+/// decides whether a thumbnail or original should be decoded.
+struct MemoryGalleryItem: Identifiable, Hashable, Sendable {
+    let id: String
+    let occurrenceID: OccurrenceKey
+    let wallpaperID: WallpaperID
+    let dateText: String
+    let title: String?
+    let sourceText: String?
+    let isFavorite: Bool
+
+    fileprivate var displayTitle: Text {
+        title.map { Text(verbatim: $0) } ?? Text("未保存标题")
+    }
+
+    fileprivate var dateAndSource: Text {
+        Text(verbatim: sourceText.map { "\(dateText) · \($0)" } ?? dateText)
+    }
+
+    fileprivate var spokenTitle: Text {
+        Text("\(displayTitle), \(dateAndSource)")
+    }
+}
+enum MemoryGallerySelection {
+    static func reconcile(
+        selectedID: String?,
+        previousItems: [MemoryGalleryItem],
+        updatedItems: [MemoryGalleryItem],
+        monthChanged: Bool = false
+    ) -> String? {
+        guard let firstID = updatedItems.first?.id else { return nil }
+        guard !monthChanged, let selectedID else { return firstID }
+        if updatedItems.contains(where: { $0.id == selectedID }) {
+            return selectedID
+        }
+        guard let oldIndex = previousItems.firstIndex(where: { $0.id == selectedID }) else {
+            return firstID
+        }
+
+        let updatedIDs = Set(updatedItems.map(\.id))
+        for item in previousItems.dropFirst(oldIndex + 1) where updatedIDs.contains(item.id) {
+            return item.id
+        }
+        for item in previousItems[..<oldIndex].reversed() where updatedIDs.contains(item.id) {
+            return item.id
+        }
+        return updatedItems[min(oldIndex, updatedItems.count - 1)].id
+    }
+}
+
+
+private struct MemoryGalleryViewportGeometry: Equatable {
+    let width: CGFloat
+    let leadingInset: CGFloat
+    let trailingInset: CGFloat
+}
+
+private struct MemoryGalleryCenteredTargetBehavior: ScrollTargetBehavior {
+    let stride: CGFloat
+    let count: Int
+    var origin: CGFloat = 0
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        let index = MemoryGalleryFocus.nearestIndex(offset: target.rect.minX - origin, stride: stride, count: count)
+        target.rect.origin.x = origin + CGFloat(index) * stride
+        target.rect.size.width = context.containerSize.width
+        target.anchor = .topLeading
+    }
+}
+
+
+struct MemoryGalleryView: View {
+    let items: [MemoryGalleryItem]
+    let monthID: String
+    var title: LocalizedStringKey = "回忆"
+    var showsHeader: Bool = true
+    var contentMargin: CGFloat = 24
+    var viewportHeight: CGFloat? = nil
+    let artwork: (MemoryGalleryItem, CGFloat) -> AnyView
+    let onOpen: (MemoryGalleryItem) -> Void
+    var onToggleFavorite: ((MemoryGalleryItem) -> Void)? = nil
+    @State private var selectedID: String?
+    @State private var lastSelectedID: String?
+    @State private var selectedMonthID: String?
+    @State private var visibleID: String?
+    @State private var scrollRequest = 0
+    @State private var viewportGeometry = MemoryGalleryViewportGeometry(
+        width: 320,
+        leadingInset: 0,
+        trailingInset: 0
+    )
+    @State private var focusByID: [String: CGFloat] = [:]
+    #if os(iOS)
+    @State private var scrollPosition = ScrollPosition()
+    @State private var windowCenterDelta: CGFloat = 0
+    @Environment(\.layoutDirection) private var layoutDirection
+    #endif
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var safeContentWidth: CGFloat {
+        safeContentWidth(for: viewportGeometry)
+    }
+    private func safeContentWidth(for geometry: MemoryGalleryViewportGeometry) -> CGFloat {
+        MemoryGalleryFocus.contentWidth(
+            viewportWidth: geometry.width,
+            leadingInset: geometry.leadingInset,
+            trailingInset: geometry.trailingInset
+        )
+    }
+    private var cardWidth: CGFloat {
+        cardWidth(for: viewportGeometry)
+    }
+    private func cardWidth(for geometry: MemoryGalleryViewportGeometry) -> CGFloat {
+        let height = viewportHeight.map { max($0 * 0.64, 128) }
+        return MemoryGalleryLayout.cardWidth(
+            viewportWidth: safeContentWidth(for: geometry),
+            viewportHeight: height
+        )
+    }
+    private var centeringMargin: CGFloat {
+        MemoryGalleryFocus.centeringMargin(contentWidth: safeContentWidth, itemWidth: stride)
+    }
+    private var cardSpacing: CGFloat {
+        MemoryGalleryLayout.cardSpacing(cardWidth: cardWidth, reduceMotion: reduceMotion)
+    }
+    private var stride: CGFloat { max(1, cardWidth + cardSpacing) }
+    private var requestedIndex: Int { items.firstIndex { $0.id == selectedID } ?? 0 }
+    private var imageHeight: CGFloat { cardWidth * 9 / 16 }
+
+    private var galleryVerticalInset: CGFloat { MemoryGalleryLayout.verticalInset }
+    private var focusedIndex: Int {
+        guard let selectedID = visibleID ?? selectedID,
+              let index = items.firstIndex(where: { $0.id == selectedID })
+        else { return 0 }
+        return index
+    }
+
+    var body: some View {
+        if items.isEmpty {
+            EmptyView()
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                if showsHeader {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(title)
+                            .font(.headline)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 8)
+                        if items.count > 1 {
+                            Text("\(focusedIndex + 1) / \(items.count)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .padding(.horizontal, contentMargin)
+                }
+
+                galleryTrack
+                .frame(height: imageHeight + 2 * galleryVerticalInset)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(Text(title))
+                #if os(macOS)
+                .focusable()
+                .onMoveCommand { direction in
+                    switch direction {
+                    case .left:
+                        moveSelection(by: -1)
+                    case .right:
+                        moveSelection(by: 1)
+                    default:
+                        break
+                    }
+                }
+                #endif
+                .onGeometryChange(for: MemoryGalleryViewportGeometry.self) { proxy in
+                    MemoryGalleryViewportGeometry(
+                        width: proxy.size.width,
+                        leadingInset: proxy.safeAreaInsets.leading,
+                        trailingInset: proxy.safeAreaInsets.trailing
+                    )
+                } action: { geometry in
+                    guard geometry.width.isFinite, geometry.width > 0, viewportGeometry != geometry else { return }
+                    selectedID = visibleID ?? selectedID
+                    viewportGeometry = geometry
+                    scrollRequest += 1
+                }
+
+                if dynamicTypeSize.isAccessibilitySize {
+                    let focusedItem = items[focusedIndex]
+                    VStack(alignment: .leading, spacing: 4) {
+                        focusedItem.displayTitle.font(.headline)
+                        focusedItem.dateAndSource.foregroundStyle(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, contentMargin)
+                }
+            }
+            .onAppear {
+                let monthChanged = selectedMonthID != monthID
+                selectedID = MemoryGallerySelection.reconcile(
+                    selectedID: visibleID ?? selectedID ?? lastSelectedID,
+                    previousItems: items,
+                    updatedItems: items,
+                    monthChanged: monthChanged
+                )
+                lastSelectedID = selectedID
+                selectedMonthID = monthID
+                scrollRequest += 1
+            }
+            .onChange(of: monthID) { _, newMonthID in
+                selectedID = MemoryGallerySelection.reconcile(
+                    selectedID: selectedID,
+                    previousItems: items,
+                    updatedItems: items,
+                    monthChanged: true
+                )
+                lastSelectedID = selectedID
+                selectedMonthID = newMonthID
+                visibleID = nil
+                scrollRequest += 1
+            }
+            .onChange(of: items) { oldItems, updatedItems in
+                let monthChanged = selectedMonthID != monthID
+                guard monthChanged || oldItems.map(\.id) != updatedItems.map(\.id) else { return }
+                selectedID = MemoryGallerySelection.reconcile(
+                    selectedID: visibleID ?? selectedID ?? lastSelectedID,
+                    previousItems: oldItems,
+                    updatedItems: updatedItems,
+                    monthChanged: monthChanged
+                )
+                lastSelectedID = selectedID
+                selectedMonthID = monthID
+                visibleID = nil
+                scrollRequest += 1
+            }
+            .onChange(of: stride) {
+                selectedID = visibleID ?? selectedID
+                scrollRequest += 1
+            }
+        }
+    }
+
+    private var galleryTrack: some View {
+        ScrollView(.horizontal) {
+            // These edges are part of the scrollable track. Scroll view insets
+            // move the coordinate origin used by point-based positioning.
+            HStack(spacing: 0) {
+                trackEdge(width: leadingTrackMargin)
+                galleryCards
+                trackEdge(width: trailingTrackMargin)
+            }
+            .padding(.vertical, galleryVerticalInset)
+        }
+        .scrollIndicators(.hidden)
+        .scrollTargetBehavior(MemoryGalleryCenteredTargetBehavior(stride: stride, count: items.count, origin: snapOrigin))
+        #if os(iOS)
+        .scrollPosition($scrollPosition)
+        .onChange(of: scrollRequest) {
+            scrollPosition.scrollTo(x: snapOrigin + CGFloat(requestedIndex) * stride)
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            if layoutDirection == .rightToLeft {
+                let end = geometry.contentSize.width - geometry.containerSize.width
+                    + geometry.contentInsets.leading
+                return end - geometry.contentOffset.x - snapOrigin
+            }
+            return geometry.contentOffset.x + geometry.contentInsets.leading - snapOrigin
+        } action: { _, offset in
+            updateFocus(at: offset)
+        }
+        .background {
+            MemoryGalleryMobileScrollObserver(onCenterDelta: updateWindowCenterDelta)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        #endif
+    }
+
+    private var leadingTrackMargin: CGFloat {
+        #if os(iOS)
+        windowTrack.leadingMargin
+        #else
+        centeringMargin
+        #endif
+    }
+
+    private var trailingTrackMargin: CGFloat {
+        #if os(iOS)
+        windowTrack.trailingMargin
+        #else
+        centeringMargin
+        #endif
+    }
+
+    private var snapOrigin: CGFloat {
+        #if os(iOS)
+        windowTrack.snapOrigin
+        #else
+        0
+        #endif
+    }
+
+    private func trackEdge(width: CGFloat) -> some View {
+        Color.clear.frame(width: width, height: 0)
+            .accessibilityHidden(true)
+    }
+
+    private var galleryCards: some View {
+        // Give the lazy layout fixed-width slots. The artwork can extend past
+        // its slot so the scaled neighbors still have the intended visual gap.
+        LazyHStack(alignment: .center, spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                let focus = focus(for: item.id)
+                ZStack {
+                    MemoryGalleryCard(
+                        item: item,
+                        width: cardWidth,
+                        imageHeight: imageHeight,
+                        artwork: artwork,
+                        focus: focus,
+                        position: index + 1,
+                        count: items.count,
+                        onOpen: { onOpen(item) },
+                        onToggleFavorite: onToggleFavorite.map { toggle in { toggle(item) } }
+                    )
+                    .scaleEffect(
+                        reduceMotion ? 1
+                            : MemoryGalleryLayout.minimumCardScale + focus * (1 - MemoryGalleryLayout.minimumCardScale),
+                        anchor: .center
+                    )
+                    .opacity(0.75 + focus * 0.25)
+                }
+                .frame(width: stride, height: imageHeight)
+                .id(item.id)
+            }
+        }
+        #if os(macOS)
+        .background {
+            MemoryGalleryMacScrollObserver(
+                request: .init(
+                    index: requestedIndex,
+                    revision: scrollRequest,
+                    stride: stride,
+                    count: items.count
+                ),
+                onOffset: updateFocus
+            )
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    private var windowTrack: MemoryGalleryFocus.WindowTrack {
+        let direction: CGFloat = layoutDirection == .rightToLeft ? -1 : 1
+        return MemoryGalleryFocus.windowTrack(
+            viewportWidth: viewportGeometry.width,
+            stride: stride,
+            centerShift: direction * windowCenterDelta
+        )
+    }
+
+    private func updateWindowCenterDelta(_ delta: CGFloat) {
+        guard abs(delta - windowCenterDelta) > 0.125 else { return }
+        selectedID = visibleID ?? selectedID
+        windowCenterDelta = delta
+        scrollRequest += 1
+    }
+    #endif
+
+    private func updateFocus(at offset: CGFloat) {
+        guard !items.isEmpty else { return }
+        let index = MemoryGalleryFocus.nearestIndex(offset: offset, stride: stride, count: items.count)
+        visibleID = items[index].id
+        lastSelectedID = visibleID
+        focusByID = MemoryGalleryFocus.values(
+            firstCardMinX: -offset,
+            focusCenterX: cardWidth / 2,
+            cardWidth: cardWidth,
+            spacing: cardSpacing,
+            orderedIDs: items.map(\.id)
+        )
+    }
+
+    private func focus(for id: String) -> CGFloat {
+        let selectionFocus: CGFloat = id == (visibleID ?? selectedID ?? items.first?.id) ? 1 : 0
+        return reduceMotion ? selectionFocus : (focusByID[id] ?? selectionFocus)
+    }
+
+    private func moveSelection(by offset: Int) {
+        let nextIndex = focusedIndex + offset
+        guard items.indices.contains(nextIndex) else { return }
+        let nextID = items[nextIndex].id
+        if reduceMotion {
+            selectedID = nextID
+            scrollRequest += 1
+        } else {
+            withAnimation(.snappy(duration: 0.25)) {
+                selectedID = nextID
+                scrollRequest += 1
+            }
+        }
+    }
+}
+
+
+private struct MemoryGalleryCard: View {
+    let item: MemoryGalleryItem
+    let width: CGFloat
+    let imageHeight: CGFloat
+    let artwork: (MemoryGalleryItem, CGFloat) -> AnyView
+    let focus: CGFloat
+    let position: Int
+    let count: Int
+    let onOpen: () -> Void
+    let onToggleFavorite: (() -> Void)?
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                Button(action: onOpen) {
+                    ZStack(alignment: .bottomLeading) {
+                        artwork(item, width * 1.5)
+                            .frame(width: width, height: imageHeight)
+                            .clipped()
+
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            VStack(alignment: .leading, spacing: 4) {
+                                item.displayTitle.font(.headline).lineLimit(2)
+                                item.dateAndSource.font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .memoryGalleryGlass(cornerRadius: 12)
+                            .padding(10)
+                            .opacity(Double(focus * focus))
+                        }
+                    }
+                    .frame(width: width, height: imageHeight)
+                    .background(Color.primary.opacity(0.04))
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .strokeBorder(.white.opacity(0.16), lineWidth: 1)
+                    }
+                    .shadow(color: .black.opacity(0.18), radius: 20, y: 10)
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(item.spokenTitle)
+                .accessibilityValue(item.isFavorite ? Text("\(position) / \(count), 已收藏") : Text("\(position) / \(count)"))
+                .accessibilityHint(Text("打开这张图片的详情"))
+
+                if let onToggleFavorite {
+                    Button(action: onToggleFavorite) {
+                        Image(systemName: item.isFavorite ? "heart.fill" : "heart")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(item.isFavorite ? .pink : .secondary)
+                            .padding(9)
+                            .background(.regularMaterial, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .contentShape(Rectangle())
+                    .help(item.isFavorite ? "取消收藏" : "收藏")
+                    .accessibilityLabel(Text(item.isFavorite ? "取消收藏" : "收藏"))
+                    .accessibilityHint(Text("只更改收藏状态"))
+                    .padding(12)
+                } else if item.isFavorite {
+                    Image(systemName: "heart.fill")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.pink)
+                        .padding(9)
+                        .background(.regularMaterial, in: Circle())
+                        .padding(12)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+    }
+}
+
+
+struct MemoryStackView: View {
+    let items: [MemoryGalleryItem]
+    var title: LocalizedStringKey = "记忆卡片"
+    let artwork: (MemoryGalleryItem, CGFloat) -> AnyView
+    let onOpen: (MemoryGalleryItem) -> Void
+    private let initialIndex: Int
+
+    @State private var index: Int
+    @State private var availableWidth: CGFloat = 320
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var currentIndex: Int { min(index, max(items.count - 1, 0)) }
+
+    init(
+        items: [MemoryGalleryItem],
+        title: LocalizedStringKey = "记忆卡片",
+        initialIndex: Int = 0,
+        artwork: @escaping (MemoryGalleryItem, CGFloat) -> AnyView,
+        onOpen: @escaping (MemoryGalleryItem) -> Void
+    ) {
+        self.items = items
+        self.title = title
+        self.initialIndex = initialIndex
+        self.artwork = artwork
+        self.onOpen = onOpen
+        self._index = State(initialValue: min(max(initialIndex, 0), max(items.count - 1, 0)))
+    }
+    private var cardWidth: CGFloat {
+        min(max(availableWidth * 0.76, 1), 520)
+    }
+
+    private var cardHeight: CGFloat { cardWidth * 9 / 16 }
+    // Reserve only the actual rotated rear-card bounds and shadow clearance.
+    private var stackHeight: CGFloat {
+        guard visibleItems.count > 1 else { return cardHeight + 24 }
+        let angle = CGFloat(7 * Double.pi / 180)
+        let rotatedHeight = 0.94 * (cardHeight * cos(angle) + cardWidth * sin(angle))
+        return max(cardHeight, rotatedHeight + 8) + 24
+    }
+
+    private var visibleItems: ArraySlice<MemoryGalleryItem> {
+        guard !items.isEmpty else { return [] }
+        let end = min(currentIndex + 3, items.count)
+        return items[currentIndex..<end]
+    }
+
+    var body: some View {
+        if items.isEmpty {
+            EmptyView()
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .center, spacing: 4) {
+                    Text(title)
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 8)
+                    if items.count > 1 {
+                        Button { retreat() } label: {
+                            Image(systemName: "chevron.backward")
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("上一张"))
+                        .disabled(currentIndex == 0)
+
+                        Text("\(currentIndex + 1) / \(items.count)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+
+                        Button { advance() } label: {
+                            Image(systemName: "chevron.forward")
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("下一张"))
+                        .disabled(currentIndex + 1 == items.count)
+                    }
+                }
+
+                ZStack {
+                    ForEach(Array(visibleItems.enumerated()).reversed(), id: \.element.id) { offset, item in
+                        stackCard(item, width: cardWidth, height: cardHeight, offset: offset)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: stackHeight)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 24)
+                        .onEnded { value in
+                            guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                            if value.translation.width < -60 {
+                                advance()
+                            } else if value.translation.width > 60 {
+                                retreat()
+                            }
+                        }
+                )
+
+                if dynamicTypeSize.isAccessibilitySize {
+                    let item = items[currentIndex]
+                    VStack(alignment: .leading, spacing: 4) {
+                        historyTitle(for: item).font(.headline)
+                        item.displayTitle.foregroundStyle(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(true)
+                }
+            }
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { availableWidth = proxy.size.width }
+                        .onChange(of: proxy.size.width) { _, width in
+                            availableWidth = width
+                        }
+                }
+            }
+            .onChange(of: items) { _, updatedItems in
+                index = min(index, max(updatedItems.count - 1, 0))
+            }
+        }
+    }
+
+    private func stackCard(
+        _ item: MemoryGalleryItem,
+        width: CGFloat,
+        height: CGFloat,
+        offset: Int
+    ) -> some View {
+        let scale: CGFloat = offset == 0 ? 1 : (offset == 1 ? 0.94 : 0.91)
+        let direction: CGFloat = offset == 1 ? -1 : 1
+        let x: CGFloat = offset == 0 ? 0 : direction * width * 0.09
+        let y: CGFloat = offset == 0 ? 0 : 4
+        let rotation: Double = offset == 0 ? 0 : (offset == 1 ? -7 : 7)
+
+        return Button {
+            if offset == 0 {
+                onOpen(item)
+            }
+        } label: {
+            ZStack(alignment: .bottom) {
+                artwork(item, width * 1.5)
+                    .frame(width: width, height: height)
+                    .clipped()
+
+                if offset == 0, !dynamicTypeSize.isAccessibilitySize {
+                    HStack(alignment: .top, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            historyTitle(for: item).font(.headline)
+                            item.displayTitle
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.right")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .memoryGalleryGlass(cornerRadius: 16)
+                    .padding(10)
+                }
+            }
+            .frame(width: width, height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(.white.opacity(offset == 0 ? 0.18 : 0.10), lineWidth: 1)
+            }
+            .shadow(
+                color: .black.opacity(offset == 0 ? 0.14 : 0.10),
+                radius: offset == 0 ? 10 : 7,
+                y: 5
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(offset != 0)
+        .scaleEffect(scale)
+        .offset(x: x, y: y)
+        .rotationEffect(.degrees(rotation))
+        .zIndex(Double(3 - offset))
+        .accessibilityLabel(item.spokenTitle)
+        .accessibilityHint(Text("打开这张图片的详情"))
+        .accessibilityValue(Text("\(currentIndex + 1) / \(items.count)"))
+        .accessibilityAdjustableAction { direction in
+            guard offset == 0 else { return }
+            switch direction {
+            case .increment:
+                advance()
+            case .decrement:
+                retreat()
+            @unknown default:
+                break
+            }
+        }
+        .accessibilityHidden(offset != 0)
+
+    }
+    private func historyTitle(for item: MemoryGalleryItem) -> Text {
+        Text("\(String(item.occurrenceID.localDate.year)) 年的今天")
+    }
+
+    private func advance() {
+        guard currentIndex + 1 < items.count else { return }
+        changeIndex(currentIndex + 1)
+    }
+
+    private func retreat() {
+        guard currentIndex > 0 else { return }
+        changeIndex(currentIndex - 1)
+    }
+
+    private func changeIndex(_ newIndex: Int) {
+        if reduceMotion {
+            index = newIndex
+        } else {
+            withAnimation(.snappy(duration: 0.32)) {
+                index = newIndex
+            }
+        }
+    }
+}
+
+private struct MemoryGalleryGlassModifier: ViewModifier {
+    let cornerRadius: CGFloat
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if reduceTransparency || contrast == .increased {
+            #if os(macOS)
+            content.background(Color(nsColor: .windowBackgroundColor), in: shape)
+            #else
+            content.background(Color(uiColor: .systemBackground), in: shape)
+            #endif
+        } else if #available(macOS 26, iOS 26, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content.background(.regularMaterial, in: shape)
+        }
+    }
+}
+
+private extension View {
+    func memoryGalleryGlass(cornerRadius: CGFloat) -> some View {
+        modifier(MemoryGalleryGlassModifier(cornerRadius: cornerRadius))
+    }
+}
+
+private struct MemoryStackPreviewMatrix: View {
+    private let records: [MemoryGalleryItem]
+
+    init() {
+        records = [2025, 2024, 2023, 2022].map { year in
+            let date = LocalDate(year: year, month: 12, day: 5)!
+            let occurrenceID = OccurrenceKey(source: .bing, market: .zhCN, localDate: date)
+            return MemoryGalleryItem(
+                id: occurrenceID.description,
+                occurrenceID: occurrenceID,
+                wallpaperID: WallpaperID(source: .bing, sourceImageID: "memory-preview-\(year)"),
+                dateText: date.iso8601,
+                title: "Synthetic memory · \(year)",
+                sourceText: "Bing",
+                isFavorite: false
+            )
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                previewCase("Empty", items: [], width: 320)
+                previewCase("One card · compact", items: Array(records.prefix(1)), width: 320)
+                previewCase("Two cards · wide", items: Array(records.prefix(2)), width: 560)
+                previewCase("Three cards", items: Array(records.prefix(3)), width: 440)
+                previewCase("Four cards · second card", items: records, width: 440, initialIndex: 1)
+            }
+            .padding(20)
+        }
+        .frame(width: 640, height: 1_020)
+    }
+
+    @ViewBuilder
+    private func previewCase(
+        _ label: String,
+        items: [MemoryGalleryItem],
+        width: CGFloat,
+        initialIndex: Int = 0
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            MemoryStackView(
+                items: items,
+                title: "历史上的今天",
+                initialIndex: initialIndex,
+                artwork: previewArtwork,
+                onOpen: { _ in }
+            )
+            .frame(width: width)
+        }
+    }
+
+    private func previewArtwork(_ item: MemoryGalleryItem, _ size: CGFloat) -> AnyView {
+        let year = item.occurrenceID.localDate.year
+        let path = "/tmp/daybreak-memory-stack-preview/memory-\(year).jpg"
+#if os(macOS)
+        if let image = NSImage(contentsOfFile: path) {
+            return AnyView(
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+            )
+        }
+#elseif canImport(UIKit)
+        if let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+           let image = UIImage(data: data) {
+            return AnyView(
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            )
+        }
+#endif
+        return AnyView(Color.black.opacity(0.82))
+    }
+}
+
+#Preview("Memory stack matrix · light") {
+    MemoryStackPreviewMatrix().preferredColorScheme(.light)
+}
+
+#Preview("Memory stack matrix · dark") {
+    MemoryStackPreviewMatrix().preferredColorScheme(.dark)
+}
