@@ -1132,6 +1132,23 @@
         }
       }
     },
+    "个有记录的日期": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "days with records"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日分の記録あり"
+          }
+        }
+      }
+    },
     "中国区": {
       "extractionState": "manual",
       "localizations": {
@@ -4804,6 +4821,23 @@
         }
       }
     },
+    "图库、日历或回顾。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gallery, calendar, or recap."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ギャラリー、カレンダー、または振り返り。"
+          }
+        }
+      }
+    },
     "图库与日历只读取本机缓存，不会联网补造缺失日期。": {
       "extractionState": "manual",
       "localizations": {
@@ -6062,6 +6096,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "この日のストーリーは存在しますが、画像の識別情報、地域、ソース日付で厳密に一致させられないため、取り違えを避けるため表示しません。"
+          }
+        }
+      }
+    },
+    "总天数按不同日期计，同一天跨地区只算一次。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The total counts distinct dates; the same date is counted only once across regions."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合計日数は異なる日付で数え、同じ日付は地域が異なっても 1 日として数えます。"
           }
         }
       }
@@ -7868,6 +7919,23 @@
         }
       }
     },
+    "本机未记录，不代表当天没有发布图片。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A day not recorded on this Mac doesn't mean that no image was published."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Mac に記録がない日は、その日に画像が公開されなかったことを意味しません。"
+          }
+        }
+      }
+    },
     "本机未记录；不代表来源当天没有发布": {
       "extractionState": "manual",
       "localizations": {
@@ -8323,6 +8391,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "画像のソースページを表示"
+          }
+        }
+      }
+    },
+    "查看本月日历": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View this month's calendar"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今月のカレンダーを表示"
           }
         }
       }
@@ -9789,6 +9874,23 @@
         }
       }
     },
+    "统计口径与地区": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Counting rules and regions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "集計方法と地域"
+          }
+        }
+      }
+    },
     "统计在刷新内容或下载原图后更新。": {
       "extractionState": "manual",
       "localizations": {
@@ -10584,6 +10686,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "記録はありますが、詳細を読み取れません"
+          }
+        }
+      }
+    },
+    "记录概况": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Coverage summary"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "記録の概要"
           }
         }
       }
@@ -12492,6 +12611,23 @@
         }
       }
     },
+    "本年留影": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Year in Photos"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今年の写真"
+          }
+        }
+      }
+    },
     "本年记录": {
       "extractionState": "manual",
       "localizations": {
@@ -12641,6 +12777,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "この集計範囲には地域の記録がありません。"
+          }
+        }
+      }
+    },
+    "浏览本月图库": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browse this month's gallery"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今月のギャラリーを見る"
           }
         }
       }
@@ -13907,6 +14060,23 @@
         }
       }
     },
+    "打开这张图片的详情": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open details for this image"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この画像の詳細を開く"
+          }
+        }
+      }
+    },
     "执行时机": {
       "localizations": {
         "en": {
@@ -14559,6 +14729,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "システムの地域と言語に完全に一致する Bing 地域がないため、言語に基づき %@ を使用します。システム地域のコンテンツではありません。"
+          }
+        }
+      }
+    },
+    "首次观察日前的补录不计入。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Records backfilled before the first observed date aren't included."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最初に観察された日付より前の記録は、後から追加しても集計されません。"
           }
         }
       }
@@ -19026,6 +19213,29 @@
         }
       }
     },
+    "Checking…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检查…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認中…"
+          }
+        }
+      }
+    },
     "You're up to date": {
       "extractionState": "manual",
       "localizations": {
@@ -19137,6 +19347,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "アップデートを自動で確認"
+          }
+        }
+      }
+    },
+    "Automatic checks contact GitHub at most once every 24 hours. No account credentials or telemetry are sent; GitHub may receive your IP address and standard request metadata.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动检查每 24 小时最多联系 GitHub 一次。不会发送账户凭据或遥测数据；GitHub 可能会收到你的 IP 地址和标准请求元数据。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic checks contact GitHub at most once every 24 hours. No account credentials or telemetry are sent; GitHub may receive your IP address and standard request metadata."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動確認では GitHub に接続する頻度は 24 時間に 1 回までです。アカウント認証情報やテレメトリは送信されません。GitHub は IP アドレスと標準的なリクエストメタデータを受信する場合があります。"
           }
         }
       }
@@ -19468,6 +19701,23 @@
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Month in Photos" } },
         "ja": { "stringUnit": { "state": "translated", "value": "月の写真" } }
+      }
+    },
+    "本月收藏": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This month's favorites"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今月のお気に入り"
+          }
+        }
       }
     },
     "本月留影": {

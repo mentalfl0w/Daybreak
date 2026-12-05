@@ -10,6 +10,12 @@
 - 后续修复移除收藏回顾的重复标题和独立取消收藏按钮，区分返回今天与日历导航，并使用不限定当前月份的 Gallery 标题。视觉和真机验收仍待完成。
 - 将可执行的布局、无障碍和本地化规则写入中英文产品设计文档及架构决策。macOS Debug、未签名 iOS Debug build-for-testing 和 287 项 DaybreakCore 测试通过；真机、VoiceOver、真实壁纸和应用宿主检查仍为 **Not tested**。
 
+## 1.5.1 — 2026-12-06
+
+- 将 macOS String Catalog 加入应用 target，补齐设置、回顾和图库文案的简体中文、英文及日文；AppModel 文案改为跟随所选界面语言解析。
+- 将 iOS 资源目录加入移动端 target，使主屏幕 `AppIcon` 和关于页 `AboutAppIcon` 正确打包。
+- 使用 Xcode 27.2 通过 macOS 和 iOS 未签名 build-for-testing；编译产物检查覆盖 78 条 macOS 更新文案，iOS 资源目录包含两组图标。应用宿主测试和最终 iOS 真机界面验证仍为 **Not tested**。
+
 ## 1.4.0 — 2026-12-04
 
 - macOS、iPhone 和 iPad 的时光页增加本地归档搜索，支持地区与收藏筛选；同图结果合并展示，同时保留各条来源记录。搜索不联网，不修改仓库与同步格式。
