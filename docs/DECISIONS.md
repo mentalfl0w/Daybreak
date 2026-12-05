@@ -2,6 +2,9 @@
 
 ## Accepted decisions
 
+### Cross-platform UI layout contracts
+Production SwiftUI surfaces keep photography content, safe interaction bounds, ordinary content margins and shadow/animation drawing bounds as separate contracts. Shared Gallery views own horizontal scrolling and selection continuity; page hosts own navigation and context-sensitive toolbar actions. Favorites use one title/summary owner and a sibling favorite action, so a detail action never contains another button. This preserves native toolbar behavior, Dynamic Type, VoiceOver and responsive macOS/iPhone/iPad composition without changing recap, repository or wallpaper semantics.
+
 ### Public Apple APIs only
 macOS wallpaper operations use public `NSWorkspace` and display APIs. The app does not edit Dock or WallpaperAgent databases and does not promise atomic updates across inactive Spaces.
 

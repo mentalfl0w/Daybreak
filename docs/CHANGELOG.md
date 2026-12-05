@@ -4,6 +4,12 @@
 
 This changelog consolidates development records. Test and build entries reflect evidence recorded on the dates shown; they do not establish that later edits or every device scenario were verified.
 
+## Unreleased — 2026-12-05
+
+- Refined production navigation, Gallery, annual recap, favorites, macOS update settings and menu-bar actions. Subsequent device feedback identified regressions in Gallery focus and toolbar presentation, and a macOS screenshot showed that favorite composition was not yet correct.
+- The follow-up removes duplicate favorite headings and the separate removal control, distinguishes return-to-today from calendar navigation, and uses a month-neutral Gallery title. Visual and device acceptance remains pending.
+- Added the executable layout, accessibility and localization rules to the English and Chinese product design documents. macOS Debug and unsigned iOS Debug build-for-testing passed with Xcode 27.2 SDKs; DaybreakCore passed 287 tests. Physical-device, VoiceOver, live wallpaper and hosted-app checks remain **Not tested**.
+
 ## 1.4.0 — 2026-12-04
 
 - Added local archive search to Timeline on macOS, iPhone and iPad, with region and favorites filters and grouped image results that retain individual source occurrences. Search does not fetch content or change the repository and sync formats.

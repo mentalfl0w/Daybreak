@@ -11,6 +11,24 @@ Photography surfaces should respect the source composition during browsing. Wall
 
 Reserve Liquid Glass or system materials for navigation, floating controls and focused actions. Keep the photograph clear and avoid nesting translucent containers. Support Dynamic Type, VoiceOver, increased contrast, reduced transparency and reduced motion.
 
+## Layout contracts
+
+Treat drawing bounds, safe layout bounds and ordinary content margins as separate contracts. Let image tracks extend beneath an applicable sidebar, toolbar or floating control when native scrolling supports it. Keep titles, metadata, reading text and focused actions inside safe layout bounds. Use `contentMargins`, `safeAreaInset`, `safeAreaPadding` and scroll-edge APIs only at the view layer that owns the corresponding boundary. Avoid fixed device widths, orientation branches and compensating offsets.
+
+Native controls own navigation, focus, material and accessibility behavior. Custom surfaces are limited to product-specific photography presentation and focused information. Every layout must remain usable when the window changes size, Dynamic Type grows, transparency is reduced or motion is reduced.
+
+Visual acceptance requires checking the actual production view at compact, intermediate and expanded widths, including first, middle and last gallery cards, window resizing, long localized labels and VoiceOver labels. Code review, compilation and automated tests are separate evidence from visual or physical-device validation.
+
+
+## Gallery and action semantics
+
+Monthly Gallery is named “Month in Photos” (月度留影 / 月の写真), so historical months do not imply the current month. All platforms select the same representative occurrences: source-local date descending, preferred current market first for equal dates, deterministic market and identity tie-breakers, then image-level deduplication while retaining the selected occurrence identity. Favorites do not change ordinary date ordering.
+
+The focused card is centered at full scale and opacity; neighboring real cards remain smaller and quieter, with continuous center-distance transitions and no fabricated filler cards. Card size considers both available width and readable height. Native scrolling and platform-specific composition remain intact on macOS, iPhone, Duo and iPad.
+
+Gallery information is a compact two-line layer: title, then source date and market. Liquid Glass is limited to this focused information layer on supported systems, with system Material fallback and reduced-transparency alternatives. Adjacent information fades with focus; long localized titles and accessibility text expand naturally.
+
+User-facing actions describe their purpose. “Set Wallpaper” starts the existing Shortcuts handoff and does not claim final system wallpaper success; “Shortcuts” remains the name for configuring that automation. Preview, favorite, source sharing and wallpaper handoff remain separate actions, and action grids use equal-width cells when space permits.
 ## States and copy
 
 Normal content should not repeat internal cache or matching status. Loading, empty and error states should state what happened and the next useful action. Warnings belong beside an action that can affect permissions, storage, synchronization or the current wallpaper.
@@ -23,11 +41,12 @@ On macOS, keep the main window photo-first and let the menu bar offer a small se
 
 Timeline, Library and Recap should feel like a visual archive. Thumbnails, representative images and favorites lead the page; coverage and counts support the story without becoming a dashboard.
 
-Today keeps the photograph prominent and gives the story a separate readable measure. Place the title, date, attribution and actions beneath or alongside the image according to available width; do not reserve a full column for a few actions. Keep the actual source date when it differs from today.
+Today keeps the photograph prominent and gives the story a separate readable measure. Place the title, source date and attribution in a compact photo overlay; use the available width to place actions alongside it or below the image. Keep the actual source date when it differs from today.
 
 Gallery records and annual recap days have different scopes: the gallery can include older archived records, while recap coverage uses the local observation window. Explain the distinction without changing the underlying counts or implying that unobserved dates had no content.
 
 Timeline search operates on the local archive across all regions by default, with current-region and favorites filters. Group repeated images visually while retaining a selectable result for every matching source date and region. Distinguish an empty query, loading and no matches; leaving search preserves the previous timeline browsing state.
+On macOS and mobile, Timeline uses the same three internal modes: Calendar for date navigation, Gallery for the visual archive, and Recap for monthly, annual and favorites coverage. Recap coverage remains based on local observations; gallery history can extend beyond that window.
 
 Open daily source pages in the app without changing the selected date or replacing the underlying reading surface. macOS uses a WebKit sheet; mobile uses the system Safari view. Offer an external browser for pages that cannot load. Validate the initial address and never expose application data through a web bridge.
 
@@ -55,5 +74,7 @@ Keep permission states distinct from operation results. Pair an error with a pra
 | --- | --- | --- | --- |
 | Today | 今日 | Today | 今日 |
 | Timeline | 时光 | Timeline | タイムライン |
+| Monthly Gallery | 月度留影 | Month in Photos | 月の写真 |
+| Set Wallpaper | 设置壁纸 | Set Wallpaper | 壁紙を設定 |
 
 Use these names consistently in settings, shortcuts and help. Update all supported catalog translations when changing user-facing copy; retain keys used through dynamic localization lookup unless every caller has been checked.
