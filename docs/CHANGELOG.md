@@ -10,6 +10,12 @@ This changelog consolidates development records. Test and build entries reflect 
 - The follow-up removes duplicate favorite headings and the separate removal control, distinguishes return-to-today from calendar navigation, and uses a month-neutral Gallery title. Visual and device acceptance remains pending.
 - Added the executable layout, accessibility and localization rules to the English and Chinese product design documents. macOS Debug and unsigned iOS Debug build-for-testing passed with Xcode 27.2 SDKs; DaybreakCore passed 287 tests. Physical-device, VoiceOver, live wallpaper and hosted-app checks remain **Not tested**.
 
+## 1.5.1 — 2026-12-06
+
+- Included the macOS String Catalog in the app target and completed missing zh-Hans, English and Japanese settings, recap and library copy. App-model messages now resolve through the selected interface language.
+- Included the iOS asset catalog in the mobile target so the Home Screen `AppIcon` and About `AboutAppIcon` are packaged.
+- macOS and iOS unsigned build-for-testing passed with Xcode 27.2. Compiled bundle checks covered 78 macOS update strings and the iOS asset catalog contained both icon sets. Hosted macOS tests and final iOS device UI verification remain **Not tested**.
+
 ## 1.4.0 — 2026-12-04
 
 - Added local archive search to Timeline on macOS, iPhone and iPad, with region and favorites filters and grouped image results that retain individual source occurrences. Search does not fetch content or change the repository and sync formats.
