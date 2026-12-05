@@ -556,6 +556,63 @@ struct CoreInterfaceLocaleRegressionTests {
         }
     }
 
+    @Test("Mac recap and library labels resolve from the catalog in all supported languages")
+    func recapAndLibraryLabelsUseCatalog() {
+        let cases: [(key: String, zhHans: String, english: String, japanese: String)] = [
+            ("记录概况", "记录概况", "Coverage summary", "記録の概要"),
+            ("本年留影", "本年留影", "This Year in Photos", "今年の写真"),
+            ("查看本月日历", "查看本月日历", "View this month's calendar", "今月のカレンダーを表示"),
+            ("浏览本月图库", "浏览本月图库", "Browse this month's gallery", "今月のギャラリーを見る"),
+            ("本月收藏", "本月收藏", "This month's favorites", "今月のお気に入り"),
+            ("个有记录的日期", "个有记录的日期", "days with records", "日分の記録あり"),
+            (
+                "总天数按不同日期计，同一天跨地区只算一次。",
+                "总天数按不同日期计，同一天跨地区只算一次。",
+                "The total counts distinct dates; the same date is counted only once across regions.",
+                "合計日数は異なる日付で数え、同じ日付は地域が異なっても 1 日として数えます。"
+            ),
+            (
+                "首次观察日前的补录不计入。",
+                "首次观察日前的补录不计入。",
+                "Records backfilled before the first observed date aren't included.",
+                "最初に観察された日付より前の記録は、後から追加しても集計されません。"
+            ),
+            (
+                "本机未记录，不代表当天没有发布图片。",
+                "本机未记录，不代表当天没有发布图片。",
+                "A day not recorded on this Mac doesn't mean that no image was published.",
+                "この Mac に記録がない日は、その日に画像が公開されなかったことを意味しません。"
+            ),
+            ("统计口径与地区", "统计口径与地区", "Counting rules and regions", "集計方法と地域"),
+            ("打开这张图片的详情", "打开这张图片的详情", "Open details for this image", "この画像の詳細を開く"),
+            ("图库、日历或回顾。", "图库、日历或回顾。", "Gallery, calendar, or recap.", "ギャラリー、カレンダー、または振り返り。")
+        ]
+        for entry in cases {
+            #expect(localized(entry.key, "zh-Hans") == entry.zhHans)
+            #expect(localized(entry.key, "en") == entry.english)
+            #expect(localized(entry.key, "ja") == entry.japanese)
+        }
+    }
+
+    @Test("Update settings copy resolves from the Mac catalog in every supported language")
+    func updateSettingsCopyUsesCatalog() {
+        let cases: [(key: String, zhHans: String, english: String, japanese: String)] = [
+            ("Updates", "更新", "Updates", "アップデート"),
+            ("Checking…", "正在检查…", "Checking…", "確認中…"),
+            (
+                "Automatic checks contact GitHub at most once every 24 hours. No account credentials or telemetry are sent; GitHub may receive your IP address and standard request metadata.",
+                "自动检查每 24 小时最多联系 GitHub 一次。不会发送账户凭据或遥测数据；GitHub 可能会收到你的 IP 地址和标准请求元数据。",
+                "Automatic checks contact GitHub at most once every 24 hours. No account credentials or telemetry are sent; GitHub may receive your IP address and standard request metadata.",
+                "自動確認では GitHub に接続する頻度は 24 時間に 1 回までです。アカウント認証情報やテレメトリは送信されません。GitHub は IP アドレスと標準的なリクエストメタデータを受信する場合があります。"
+            )
+        ]
+        for entry in cases {
+            #expect(localized(entry.key, "zh-Hans") == entry.zhHans)
+            #expect(localized(entry.key, "en") == entry.english)
+            #expect(localized(entry.key, "ja") == entry.japanese)
+        }
+    }
+
     @Test("Dates, byte counts and percentages follow the supplied locale")
     @MainActor
     func formattingFollowsExplicitLocale() throws {

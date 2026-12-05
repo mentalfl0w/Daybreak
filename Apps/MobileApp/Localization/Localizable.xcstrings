@@ -12787,6 +12787,69 @@
         "en": { "stringUnit": { "state": "translated", "value": "Preview Wallpaper" } },
         "ja": { "stringUnit": { "state": "translated", "value": "壁紙をプレビュー" } }
       }
+    },
+    "首次观察日前的补录不计入。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Backfilled records before the first observation date are not counted." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "初回観測日より前に遡って追加した記録は集計されません。" } }
+      }
+    },
+    "统计涵盖本机有记录的所有地区；同一天只计一次，日期格仍显示当前地区。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Statistics include every region with records on this device. Each date is counted only once, while date cells still show the current region." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "統計には、このデバイスに記録があるすべての地域が含まれます。同じ日付は1回だけ数え、日付セルには引き続き現在の地域が表示されます。" } }
+      }
+    },
+    "只更改收藏状态": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Only changes the favorite status." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "お気に入り状態のみを変更します。" } }
+      }
+    },
+    "月历": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Monthly calendar" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "月間カレンダー" } }
+      }
+    },
+    "打开当前回顾月份的月历": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Open the calendar for the month currently shown in Recap." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "振り返りで現在表示中の月のカレンダーを開きます。" } }
+      }
+    },
+    "打开当前回顾年份的年历": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Open the year calendar for the year currently shown in Recap." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "振り返りで現在表示中の年のカレンダーを開きます。" } }
+      }
+    },
+    "打开当前记录月份的月历": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Open the calendar for the month containing the current record." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "現在の記録がある月のカレンダーを開きます。" } }
+      }
+    },
+    "打开年历": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Open the year calendar." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "年間カレンダーを開きます。" } }
+      }
+    },
+    "打开所选月份的月历": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Open the calendar for the selected month." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "選択した月のカレンダーを開きます。" } }
+      }
     }
   },
   "version": "1.0"

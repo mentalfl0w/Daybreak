@@ -2048,12 +2048,10 @@ final class AppModel {
 // MARK: - App-language copy
 
 private extension String {
-    /// `String(localized:)` defaults to the system language. User-facing model
-    /// copy must follow the in-app interface choice instead.
+    /// Resolves user-facing model copy in the in-app interface language.
     init(appModelLocalized key: String.LocalizationValue) {
         self.init(
-            localized: key,
-            locale: WallpaperInterfaceLocale.current
+            MacLocalizedString.resolve(key, locale: WallpaperInterfaceLocale.current)
         )
     }
 }
