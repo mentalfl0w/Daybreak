@@ -29,6 +29,10 @@ The focused card is centered at full scale and opacity; neighboring real cards r
 Gallery information is a compact two-line layer: title, then source date and market. Liquid Glass is limited to this focused information layer on supported systems, with system Material fallback and reduced-transparency alternatives. Adjacent information fades with focus; long localized titles and accessibility text expand naturally.
 
 User-facing actions describe their purpose. “Set Wallpaper” starts the existing Shortcuts handoff and does not claim final system wallpaper success; “Shortcuts” remains the name for configuring that automation. Preview, favorite, source sharing and wallpaper handoff remain separate actions, and action grids use equal-width cells when space permits.
+## Widget presentations
+
+Favorites uses an album stack made only from distinct saved images; sparse sets show only the records that exist. Smaller Monthly Recap families keep their existing coverage layout and show observed dates when space allows. Extra-large families use a photo-led composition from up to five distinct, locally cached month occurrences. Each photo shows its source date and region. The widget omits photos that are not cached locally. Wide and portrait layouts fit measured widget bounds. Coverage and counts still come only from local records. The largest Today family may show a source quick fact only from an available, exact story match; it retains the original wording and labels a missing fact unavailable. Display market as a locale-aware region name while keeping the exact source market internally for matching and links. Widget layouts and accessibility labels follow the selected zh-Hans, English or Japanese interface language.
+
 ## States and copy
 
 Normal content should not repeat internal cache or matching status. Loading, empty and error states should state what happened and the next useful action. Warnings belong beside an action that can affect permissions, storage, synchronization or the current wallpaper.

@@ -26,9 +26,30 @@ xcodebuild -project Daybreak.xcodeproj -scheme Daybreak \
 使用已安装的 iOS 设备 SDK 编译应用（不签名）：
 
 ```sh
-xcodebuild -project Daybreak.xcodeproj -scheme DaybreakMobile \
+xcodebuild -project Daybreak.xcodeproj -scheme DaybreakMobile \\
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
+
+### 可选 WidgetKit App Group
+
+`DaybreakMobile` scheme 会嵌入 WidgetKit extension。App Group 默认关闭，
+`DAYBREAK_WIDGET_APP_GROUP_IDENTIFIER` 和 `DAYBREAK_WIDGET_ENTITLEMENTS` 均为空。
+标准侧载构建不会申请该权限，主应用仍可正常运行。小组件会提示共享存储不可用。
+
+启用小组件时，请使用签名团队能够配置的 App Group 标识。在 Xcode 中，主应用和 Widget extension 两个 target 都要设置这两个构建项。你也可以通过 `xcodebuild` 命令行一次传入两项。不要提交团队标识、描述文件或本机覆盖值。
+下面的示例只编译代码。请将示例标识换成你已注册的 App Group：
+
+```sh
+xcodebuild -project Daybreak.xcodeproj -scheme DaybreakMobile \\
+  -destination 'generic/platform=iOS' \\
+  DAYBREAK_WIDGET_APP_GROUP_IDENTIFIER=group.example.daybreak \\
+  DAYBREAK_WIDGET_ENTITLEMENTS=Apps/MobileApp/Widget/DaybreakWidget.entitlements \\
+  CODE_SIGNING_ALLOWED=NO build-for-testing
+```
+
+安装和验证小组件时，两个 target 必须使用同一 App Group 权限。主应用会在小组件相关的本地仓库数据或界面语言变化、以及返回前台刷新后，发布一个有界原子快照。快照包括“今日”“收藏”、月度/年度回顾和“历史上的今天”；图片只取自应用本地缓存，并在共享前缩小尺寸。
+
+WidgetKit 决定实际刷新时间。“历史上的今天”点击图片后会跳转到该图片准确的来源地区和日期。若侧载签名方式无法配置 App Group，请将两个构建项留空。真机签名、App Group 配置、小组件刷新和点击跳转仍为 **Not tested**。
 
 测试 macOS 通知时，未签名构建不能等同于已安装的应用。在一次实际测试中，
 签名标识为 `dev.daybreak.mac` 的 ad-hoc 构建显示通知已授权。此前失败的原因

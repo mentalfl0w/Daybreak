@@ -145,3 +145,13 @@
 - 证据：`WallpaperDisplayCoordinator.swift`、`WallpaperRepositoryStorage.swift`、`WallpaperRepositoryValidation.swift`、`WallpaperRepositoryProtection.swift`、`BingRequestExecutor.swift`、`BingHTTPTransport.swift`、`BingImageValidator.swift` 和 `scripts/check-import-boundaries.sh`。
 - 后果：应用入口保持稳定，内部职责可以独立测试和演进。新增功能应优先加入已有协作者或新的聚焦协作者，不应继续扩大入口对象。
 - 测试：DaybreakCore、MacIntegration、无签名 macOS 与 iOS Release 构建，以及模块边界检查均已执行。
+## ADR-019：可选 WidgetKit App Group 共享快照
+
+- 日期：2026-12-12。状态：已接受。
+- 决策：App Group 共享作为移动端可选构建能力。默认主应用和嵌入的 WidgetKit extension 均不带 App Group 权限；用户配置已获授权的 group 后，主应用原子发布只读 occurrence 快照和有界缩略图。当前使用 schema v6，可读取 v1-v5 快照；每次最多缓存 22 个图片资源。小组件显示来源地区和来源日期，不把设备日期当作壁纸日期；“今日”只从严格匹配到当前 occurrence 的可用故事读取 QuickFact，并保留来源原文，市场名称按界面语言本地化而内部标识保持精确。
+- 替代方案：所有移动端安装都必须具备 App Group 权限，或让 extension 独立联网抓图。前者会排除不具备该签名能力的侧载方式；后者会削弱离线行为并重复 Provider 逻辑，因此不采用。
+- 证据：16 项 `DaybreakWidgetSnapshotStore` 定向测试通过；iPhoneOS 27.2 SDK 下 iOS generic-device 无签名 `build` 和 `build-for-testing` 均通过，构建无警告。XcodeGen 项目生成成功。没有可用 iOS Simulator，因此移动端 publisher、deep-link 和 quick-fact 投影测试仅编译、未执行；未安装模拟器运行时。实际 App Group 配置、真机呈现、VoiceOver、刷新和点击跳转仍为 **Not tested**。
+- 风险：小组件可用性取决于签名团队的权限配置，WidgetKit 刷新由系统控制。共享容器缺失时只关闭小组件数据共享，不影响主应用。
+- 后果：`DAYBREAK_WIDGET_APP_GROUP_IDENTIFIER` 和 `DAYBREAK_WIDGET_ENTITLEMENTS` 默认留空。具备 App Groups 能力的用户可在本机同时配置两项；不得提交团队或描述文件信息。
+- 测试：16 项独立快照存储测试通过。真机签名、添加小组件、视觉呈现、VoiceOver、刷新和点击跳转均为 **Not tested**。
+

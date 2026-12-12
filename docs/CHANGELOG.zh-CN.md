@@ -4,6 +4,12 @@
 
 本记录汇总开发历史。测试和构建条目只反映相应日期记录的证据，不能证明后续改动或所有设备场景都已验证。
 
+## 1.6.0 — 2026-12-13
+
+- 将可选 iOS WidgetKit extension 扩展为五种独立配置：“今日壁纸”“收藏”“本月回顾”“年度回顾”和“历史上的今天”。收藏小组件仅以真实已收藏图片组成相册叠片；本月回顾按可用尺寸排列本地覆盖、计数和已记录日期；最大尺寸的“今日壁纸”只展示严格匹配到的缓存 QuickFact，缺失时明确显示不可用。市场标识在数据中保持原样用于匹配，界面按所选语言显示本地化地区名称。小组件正文及 Gallery 名称、说明均已本地化为简体中文、英语和日语。schema v6 增加可选 QuickFact，兼容 v1-v5 快照，最多缓存 22 个图片资源；同时保留本地回顾覆盖与缩略图限制。五种小组件均支持 small、medium、large 和 extra-large，并在 iOS 27 上支持 extra-large portrait。
+- `swift test --package-path Packages/DaybreakCore --filter DaybreakWidgetSnapshotStoreTests` 的 16 项定向测试通过。XcodeGen 生成成功；iOS generic-device 无签名 `build` 和 `build-for-testing` 均使用 iPhoneOS 27.2 SDK 通过，Xcode 构建无警告。Core 测试构建仍报告 `RepositoryTests.swift:1838` 中一个与本次改动无关的未使用变量警告。当前没有可用的 iOS Simulator，移动端 publisher、deep-link 和 QuickFact 投影测试已编译但未执行；未下载模拟器运行时。真机签名、App Group 配置、小组件视觉呈现、VoiceOver、刷新及点击跳转仍为 **Not tested**。
+
+
 ## 未发布 — 2026-12-05
 
 - 调整生产导航、Gallery、年度回顾、收藏回顾、macOS 更新设置和菜单栏操作。后续真机反馈发现 Gallery 焦点与工具栏回归，macOS 截图也确认收藏回顾组合此前并未正确完成。
