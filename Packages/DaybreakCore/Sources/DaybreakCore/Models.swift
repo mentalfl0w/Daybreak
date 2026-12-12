@@ -783,6 +783,38 @@ public enum StoryMatch: Hashable, Sendable {
         return story
     }
 
+    /// Returns only an available quick fact attached to this exact occurrence.
+    /// URL-corroborated matches also require the same occurrence's metadata URL.
+    public func availableQuickFact(
+        for occurrence: WallpaperOccurrence,
+        metadata: WallpaperMetadataRecord? = nil
+    ) -> String? {
+        guard case .matched(let story, let evidence) = self,
+              story.isAvailable,
+              story.source == occurrence.source,
+              story.market == occurrence.market,
+              story.date == occurrence.localDate
+        else {
+            return nil
+        }
+
+        switch evidence {
+        case .imageIdentityMarketAndDate:
+            guard story.associatedWallpaperID == occurrence.wallpaperID else { return nil }
+        case .sourceURLCorroboration:
+            guard story.associatedWallpaperID == nil,
+                  let metadata,
+                  metadata.key == occurrence.id,
+                  metadata.wallpaperID == occurrence.wallpaperID,
+                  let sourceURL = metadata.sourceURL,
+                  story.sourceURL == sourceURL
+            else {
+                return nil
+            }
+        }
+        return story.quickFact
+    }
+
     public var isMatched: Bool {
         if case .matched(_, _) = self { return true }
         return false
