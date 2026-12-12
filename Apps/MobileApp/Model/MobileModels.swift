@@ -186,6 +186,13 @@ public struct MobileTodaySnapshot: Hashable, Sendable {
     public var key: OccurrenceKey { occurrence.id }
     public var isSourceDateToday: Bool { sourceDate == marketToday }
     public var title: String? { metadata?.title ?? wallpaper?.canonicalTitle }
+
+    /// A quick fact from the available story attached to this exact occurrence.
+    /// Titles, descriptions and credits are never substituted for this field.
+    var sourceQuickFact: String? {
+        storyMatch?.availableQuickFact(for: occurrence, metadata: metadata)
+    }
+
     public var copyright: String? { metadata?.copyright ?? wallpaper?.copyright }
     public var sourceURL: URL? { metadata?.sourceURL ?? wallpaper?.sourceURL }
     public var hasThumbnail: Bool { thumbnailURL != nil }
