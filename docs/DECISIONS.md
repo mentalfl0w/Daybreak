@@ -14,6 +14,11 @@ Each device owns a local repository. The repository stores versioned metadata, o
 ### Optional folder sync
 Users can select a shared folder, including an iCloud Drive folder, through public document-picker and file-coordination APIs. Sync exchanges versioned operations and content-addressed assets. It does not require CloudKit, an app-specific container, App Groups or paid entitlements. Bookmarks stay device-local.
 
+### Optional mobile WidgetKit snapshot
+
+The mobile app can publish a small, versioned, read-only snapshot and thumbnail to an App Group container. The source occurrence keeps the image, market and source date. The widget does not derive the displayed date from the device clock. Both targets use empty App Group and entitlement settings by default. If the signing team cannot provision App Groups, the main app still works and the widget reports unavailable storage.
+
+
 ### Mobile wallpaper workflow
 iOS and iPadOS expose App Intents and Shortcuts integration. The app does not claim that an app API directly changes system wallpaper. System confirmation, preview, automation timing and crop behavior remain platform-dependent. Daybreak Apply and Daybreak Daily can append the `Send Daybreak Wallpaper Notification` App Intent after the system `Set Wallpaper Photo` action, passing the same `IntentFile` returned by the Daybreak image intent; the notification recovers metadata from that file's encoded wallpaper identity and attaches a thumbnail generated from that exact image. Users must authorize notifications in the app's Shortcuts guide. A submitted notification does not verify the system wallpaper action. The iCloud shortcuts are externally hosted, have no source templates in this repository, and cannot be silently updated by the app; users must manually add the action using the guide if a shared shortcut lacks it.
 
@@ -37,7 +42,7 @@ In disposable ad-hoc-signed Sparkle 2.10.1 hosts, an EdDSA-signed archive was ac
 - Long-term stability and field coverage of the Bing homepage model across `zh-CN`, `en-US` and `ja-JP`.
 - End-to-end App Intent, Shortcuts and wallpaper behavior on authorized devices, including Duo crop behavior.
 - Complete multi-display and multi-Space reconciliation under display changes and Mission Control.
-- Sideload entitlement persistence and optional widget capabilities.
+- Real-device provisioning and refresh behavior for the optional App Group widget; the default no-entitlement build is covered by project configuration and compile checks.
 - A future multi-process repository implementation and migration strategy.
 
 ## Evidence rule
@@ -52,3 +57,13 @@ A build, test or device behavior is reported as verified only when its command o
 - Evidence: `WallpaperDisplayCoordinator.swift`, `WallpaperRepositoryStorage.swift`, `WallpaperRepositoryValidation.swift`, `WallpaperRepositoryProtection.swift`, `BingRequestExecutor.swift`, `BingHTTPTransport.swift`, `BingImageValidator.swift`, and `scripts/check-import-boundaries.sh`.
 - Consequence: Existing entry points remain stable while internal responsibilities can evolve and be tested independently. New behavior should extend a focused collaborator instead of enlarging an entry-point object.
 - Tests: `swift test --package-path Packages/DaybreakCore`, `swift test --package-path Platform/MacIntegration`, unsigned macOS and iOS Release builds, and the import-boundary check were executed.
+## Optional WidgetKit App Group transport
+
+- Date: 2026-12-12. Status: accepted for the mobile widget.
+- Decision: Keep App Group sharing as an opt-in build capability. The default mobile app and embedded WidgetKit extension have no App Group entitlement. When configured, the host publishes one versioned, read-only schema-v6 aggregate snapshot for Today, Favorites, Monthly Recap, Annual Recap and On This Day, with at most twenty-two cached image assets written before the JSON is atomically replaced. The data comes from one local repository snapshot and recap projections; the extension never fetches network content. Recaps expose local observation coverage, and On This Day matches exact market-local dates across prior stored years, including leap-day eligibility. Today preserves its exact source market and date; a quick fact is available only from an exact, available story match and retains the source text. The widget localizes the display region without changing the exact market used for joins and deep links. Schema v6 accepts v1-v5 snapshots; unknown observation boundaries remain unknown. The extension displays recorded source dates, never a device-derived date.
+- Alternative: Require App Groups for all mobile installs, or have the widget fetch network content independently. Rejected because signing capability is not available to every sideload setup, while extension-owned fetches would weaken offline behavior and duplicate provider logic.
+- Evidence: 16 focused `DaybreakWidgetSnapshotStore` tests pass; unsigned generic-iOS build and build-for-testing compile the host, extension and mobile test targets with the iPhoneOS 27.2 SDK and no build warnings. XcodeGen project generation succeeds. No iOS Simulator was available, so mobile publisher/deep-link tests were compiled but not executed. App Group provisioning, widget presentation, VoiceOver and tap-through remain **Not tested**.
+- Risk: Widget availability depends on developer provisioning and system-controlled WidgetKit refresh timing. Missing group access disables shared content without affecting the host app.
+- Consequence: Keep build settings `DAYBREAK_WIDGET_APP_GROUP_IDENTIFIER` and `DAYBREAK_WIDGET_ENTITLEMENTS` empty by default. Users who can provision App Groups may set both locally; do not commit team or provisioning data.
+- Tests: Sixteen isolated snapshot-store tests passed. Unsigned generic-iOS `build` and `build-for-testing` passed; mobile publisher, deep-link and quick-fact projection tests compile but were not executed because no iOS Simulator was available. No simulator runtime was downloaded. Physical-device signing, widget installation, visual presentation, VoiceOver, refresh and tap-through remain **Not tested**.
+

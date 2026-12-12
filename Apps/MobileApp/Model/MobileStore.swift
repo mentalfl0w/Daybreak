@@ -33,21 +33,29 @@ public final class MobileStore {
 
     // MARK: Observable state
 
-    public private(set) var settings: MobileSettings
+    public private(set) var settings: MobileSettings {
+        didSet { scheduleWidgetSnapshotPublication() }
+    }
     public private(set) var effectiveMarket: Market
-    public private(set) var today: MobileTodaySnapshot?
+    public private(set) var today: MobileTodaySnapshot? {
+        didSet { scheduleWidgetSnapshotPublication() }
+    }
     public private(set) var isLoadingCache = false
     public private(set) var isRefreshing = false
     public private(set) var isDownloadingOriginal = false
     public private(set) var isUpdatingMarket = false
     public private(set) var lastError: MobileStoreError?
-    public private(set) var favoriteWallpaperIDs: Set<WallpaperID> = []
+    public private(set) var favoriteWallpaperIDs: Set<WallpaperID> = [] {
+        didSet { scheduleWidgetSnapshotPublication() }
+    }
     public private(set) var storageUsage: StorageUsage?
     public private(set) var cacheProtectionCounts: [PinReason: Int] = [:]
     public private(set) var isStorageBusy = false
     public private(set) var storageError: MobileStoreError?
     public private(set) var storageFeedback: String?
-    public private(set) var dataRevision = 0
+    public private(set) var dataRevision = 0 {
+        didSet { scheduleWidgetSnapshotPublication() }
+    }
     public private(set) var lastUpdated: Date?
     /// The one shared-folder controller for this app process.
     ///
@@ -66,6 +74,9 @@ public final class MobileStore {
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let syncStateDirectory: URL
     @ObservationIgnored private let syncMarket = SyncMarketProvider()
+    @ObservationIgnored private let widgetSnapshotPublisher = WidgetSnapshotPublisher()
+    @ObservationIgnored private var widgetSnapshotGeneration: UInt64 = 0
+    @ObservationIgnored private var widgetThumbnailsMustClear = false
 
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var refreshGeneration = 0
@@ -321,6 +332,7 @@ public final class MobileStore {
     /// Disabled sync and an unauthorized folder are no-ops inside the
     /// controller, and this returns without waiting for a pass.
     public func noteForegroundActivity() async {
+        scheduleWidgetSnapshotPublication()
         guard let controller = await prepareSyncController() else { return }
         await controller.noteForegroundActivity()
     }
@@ -701,6 +713,7 @@ public final class MobileStore {
         defer { endStorageOperation() }
         do {
             let result = try await dataStore.clearThumbnails()
+            clearWidgetThumbnails()
             await refreshStorageAfterMutation()
             storageFeedback = String(
                 format: MobileLocalizedString.resolve(
@@ -887,6 +900,275 @@ public final class MobileStore {
     }
 
     // MARK: Internals
+
+    private func scheduleWidgetSnapshotPublication() {
+        widgetSnapshotGeneration &+= 1
+        let generation = widgetSnapshotGeneration
+        let publisher = widgetSnapshotPublisher
+
+        Task { [weak self] in
+            guard let self,
+                  await publisher.isConfigured(),
+                  self.widgetSnapshotGeneration == generation,
+                  let publication = await self.makeWidgetSnapshotPublication(),
+                  self.widgetSnapshotGeneration == generation
+            else {
+                return
+            }
+
+            let mustClearThumbnails = self.widgetThumbnailsMustClear
+            let didPublish = await publisher.publish(
+                publication,
+                generation: generation,
+                clearThumbnails: mustClearThumbnails
+            )
+            if didPublish,
+               mustClearThumbnails,
+               self.widgetSnapshotGeneration == generation {
+                self.widgetThumbnailsMustClear = false
+            }
+        }
+    }
+
+    /// Explicit local thumbnail cleanup must clear the widget's private copy
+    /// before a later offline publication is allowed to retain it.
+    private func clearWidgetThumbnails() {
+        widgetThumbnailsMustClear = true
+        widgetSnapshotGeneration &+= 1
+        let generation = widgetSnapshotGeneration
+        let publisher = widgetSnapshotPublisher
+
+        Task { [weak self] in
+            let didClear = await publisher.clearThumbnails(generation: generation)
+            guard let self,
+                  didClear,
+                  self.widgetSnapshotGeneration == generation
+            else {
+                return
+            }
+            self.widgetThumbnailsMustClear = false
+        }
+    }
+
+    private func makeWidgetSnapshotPublication() async -> WidgetSnapshotPublication? {
+        guard let repository = try? await dataStore.repositorySnapshot(),
+              let asOf = marketToday(for: effectiveMarket),
+              let rangeStart = LocalDate(year: asOf.year, month: asOf.month, day: 1),
+              let rangeEnd = LocalDate(
+                year: asOf.year,
+                month: asOf.month,
+                day: LocalDate.daysInMonth(year: asOf.year, month: asOf.month)
+              ),
+              let range = LocalDateRange(start: rangeStart, end: rangeEnd),
+              let yearStart = LocalDate(year: asOf.year, month: 1, day: 1),
+              let yearEnd = LocalDate(year: asOf.year, month: 12, day: 31),
+              let yearRange = LocalDateRange(start: yearStart, end: yearEnd)
+        else {
+            return nil
+        }
+
+        let market = effectiveMarket
+        let favoriteIDs = repository.favoriteWallpaperIDs
+        let (
+            monthlyRecapData,
+            annualRecapData,
+            onThisDayRecap,
+            favoritesRecap,
+            annualPhotoCandidates,
+            onThisDayEntries
+        ) = await Task.detached(priority: .utility) {
+                let monthly = RecapBuilder.monthly(
+                    occurrences: repository.occurrences,
+                    stories: repository.stories,
+                    metadata: repository.metadata,
+                    favoriteImageIDs: favoriteIDs,
+                    range: range,
+                    asOf: asOf,
+                    firstObservedDate: repository.firstObservedDate
+                )
+                let annual = RecapBuilder.yearly(
+                    occurrences: repository.occurrences,
+                    stories: repository.stories,
+                    metadata: repository.metadata,
+                    favoriteImageIDs: favoriteIDs,
+                    range: yearRange,
+                    asOf: asOf,
+                    firstObservedDate: repository.firstObservedDate
+                )
+                let onThisDay = RecapBuilder.onThisDay(
+                    occurrences: repository.occurrences,
+                    asOf: asOf,
+                    firstObservedDate: repository.firstObservedDate,
+                    market: market
+                )
+                let favorites = RecapBuilder.favorites(
+                    occurrences: repository.occurrences,
+                    favoriteImageIDs: favoriteIDs,
+                    asOf: asOf
+                )
+                let annualPhotos = DaybreakWidgetPresentation.annualPhotoSample(
+                    occurrences: repository.occurrences,
+                    eligibleMonths: annual.months,
+                    range: yearRange,
+                    asOf: asOf,
+                    preferredMarket: market,
+                    maximumImages: 12
+                )
+                let onThisDayPhotos = DaybreakWidgetPresentation.onThisDayPhotoSample(
+                    occurrences: onThisDay.occurrences,
+                    maximumImages: DaybreakWidgetSnapshotStore.maximumOnThisDayImages
+                )
+                return (monthly, annual, onThisDay, favorites, annualPhotos, onThisDayPhotos)
+            }.value
+
+        let recap = DaybreakWidgetRecapSnapshot(recap: monthlyRecapData)
+        let annualRecap = DaybreakWidgetAnnualRecapSnapshot(annualRecapData)
+        let favoriteEntries = Array(
+            favoritesRecap.entries.prefix(DaybreakWidgetSnapshotStore.maximumFavoriteImages)
+        )
+        let monthlyPhotoOccurrences = Array(
+            GalleryOccurrenceSelector.uniqueSorted(
+                monthlyRecapData.days.flatMap { $0.occurrences },
+                preferredMarket: market
+            )
+            .prefix(DaybreakWidgetSnapshotStore.maximumMonthlyRecapImages)
+        )
+
+        var imageIDs = Set(favoriteEntries.map { $0.wallpaperID })
+        imageIDs.formUnion(onThisDayEntries.map(\.wallpaperID))
+        imageIDs.formUnion(monthlyPhotoOccurrences.map(\.wallpaperID))
+        imageIDs.formUnion(annualPhotoCandidates.map(\.wallpaperID))
+        if let today {
+            imageIDs.insert(today.wallpaperID)
+        }
+        var thumbnailURLs: [WallpaperID: URL] = [:]
+        for wallpaperID in imageIDs {
+            if let url = await localWidgetImageURL(for: wallpaperID) {
+                thumbnailURLs[wallpaperID] = url
+            }
+        }
+
+        func imageSource(
+            wallpaperID: WallpaperID,
+            occurrence: WallpaperOccurrence?,
+            titleOverride: String? = nil,
+            quickFactOverride: String? = nil
+        ) -> WidgetSnapshotImageSource {
+            let record = repository.wallpapers.first(where: {
+                $0.wallpaperID == wallpaperID
+            })
+            let metadata = occurrence.flatMap { repository.metadata(for: $0.id) }
+            return WidgetSnapshotImageSource(
+                wallpaperID: wallpaperID,
+                occurrence: occurrence,
+                title: titleOverride ?? metadata?.title ?? record?.canonicalTitle,
+                thumbnailURL: thumbnailURLs[wallpaperID],
+                credit: metadata?.copyright ?? record?.copyright,
+                quickFact: quickFactOverride
+            )
+        }
+
+        let todaySource = today.map { snapshot in
+            imageSource(
+                wallpaperID: snapshot.wallpaperID,
+                occurrence: snapshot.occurrence,
+                titleOverride: snapshot.title,
+                quickFactOverride: snapshot.sourceQuickFact
+
+            )
+        }
+        let favoriteSources = favoriteEntries.map { entry in
+            imageSource(
+                wallpaperID: entry.wallpaperID,
+                occurrence: entry.occurrences.last
+            )
+        }
+        let onThisDaySources = onThisDayEntries.map { occurrence in
+            imageSource(
+                wallpaperID: occurrence.wallpaperID,
+                occurrence: occurrence
+            )
+        }
+        let cachedAnnualPhotoCandidates = annualPhotoCandidates.filter {
+            thumbnailURLs[$0.wallpaperID] != nil
+        }
+        let annualPhotoOccurrences = DaybreakWidgetPresentation.annualPhotoSample(
+            occurrences: cachedAnnualPhotoCandidates,
+            eligibleMonths: annualRecapData.months,
+            range: yearRange,
+            asOf: asOf,
+            preferredMarket: market,
+            maximumImages: DaybreakWidgetSnapshotStore.maximumAnnualRecapImages
+        )
+        let annualImageSources: [WidgetSnapshotImageSource] = annualPhotoOccurrences.compactMap {
+            occurrence -> WidgetSnapshotImageSource? in
+            guard let thumbnailURL = thumbnailURLs[occurrence.wallpaperID] else {
+                return nil
+            }
+            let source = imageSource(
+                wallpaperID: occurrence.wallpaperID,
+                occurrence: occurrence
+            )
+            return WidgetSnapshotImageSource(
+                wallpaperID: source.wallpaperID,
+                occurrence: source.occurrence,
+                title: source.title,
+                thumbnailURL: thumbnailURL,
+                credit: source.credit
+            )
+        }
+
+        let monthlyImageSources: [WidgetSnapshotImageSource] = monthlyPhotoOccurrences.compactMap {
+            occurrence -> WidgetSnapshotImageSource? in
+            guard let thumbnailURL = thumbnailURLs[occurrence.wallpaperID] else {
+                return nil
+            }
+            let source = imageSource(
+                wallpaperID: occurrence.wallpaperID,
+                occurrence: occurrence
+            )
+            return WidgetSnapshotImageSource(
+                wallpaperID: source.wallpaperID,
+                occurrence: source.occurrence,
+                title: source.title,
+                thumbnailURL: thumbnailURL
+            )
+        }
+
+        let languageIdentifier = settings.interfaceLanguage == .system
+            ? nil
+            : settings.interfaceLanguage.rawValue
+        return WidgetSnapshotPublication(
+            today: todaySource,
+            favorites: favoriteSources,
+            totalFavoriteCount: favoritesRecap.favoriteImageCount,
+            recap: recap,
+            interfaceLanguageIdentifier: languageIdentifier,
+            annualRecap: annualRecap,
+            annualImages: annualImageSources,
+            onThisDay: WidgetSnapshotOnThisDayPublication(
+                recap: onThisDayRecap,
+                images: onThisDaySources
+            ),
+            monthlyImages: monthlyImageSources
+        )
+    }
+
+    private func localWidgetImageURL(for wallpaperID: WallpaperID) async -> URL? {
+        if let thumbnailURL = try? await dataStore.cachedImageURL(
+            kind: .thumbnail,
+            for: wallpaperID
+        ) {
+            return thumbnailURL
+        }
+        if let originalURL = try? await dataStore.cachedImageURL(
+            kind: .original,
+            for: wallpaperID
+        ) {
+            return originalURL
+        }
+        return nil
+    }
 
     private func recomputeEffectiveMarket() {
         effectiveMarket = MobileDataStore.resolvedMarket(settings: settings)

@@ -91,7 +91,19 @@ final class MobileNavigationState {
         let market: Market
     }
 
+    enum WidgetTimelineFocus: Hashable {
+        case favorites
+        case recap
+        case annualRecap
+    }
+
+    struct WidgetTimelineRequest: Hashable, Identifiable {
+        let id = UUID()
+        let focus: WidgetTimelineFocus
+    }
+
     var selectedSection: Section = .today
+    var widgetTimelineRequest: WidgetTimelineRequest?
 
     /// Pending hand-off from Today to Timeline. Timeline consumes it (sets its
     /// own selected date/market and clears it) and remains the owner of all
@@ -103,6 +115,11 @@ final class MobileNavigationState {
         if let date, let market {
             timelineRequest = TimelineRequest(date: date, market: market)
         }
+        selectedSection = .timeline
+    }
+
+    func openTimeline(forWidget focus: WidgetTimelineFocus) {
+        widgetTimelineRequest = WidgetTimelineRequest(focus: focus)
         selectedSection = .timeline
     }
 }

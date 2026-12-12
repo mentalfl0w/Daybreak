@@ -51,6 +51,7 @@ Daybreak is a modern Bing client for Apple platforms. Browse the daily image and
 - **Calendar and recaps** — revisit saved wallpapers and stories by date, collect favorites and look back on your discoveries.
 - **Automatic wallpaper on macOS** — set wallpapers across multiple displays and, when automatic management is enabled, reconcile the wallpaper as you switch Spaces.
 - **Shortcuts on iPhone and iPad** — run a shortcut to set a wallpaper manually, or create a Shortcuts automation to update it on your schedule.
+- **Optional Home Screen widgets** — when App Group sharing is provisioned, they show cached wallpapers, local monthly and annual recaps, and same-date records from earlier years. They work offline and preserve source-local dates.
 - **Sync across devices** — choose an iCloud Drive folder to share favorites, pinned dates and archived content between Mac, iPhone and iPad.
 - **Offline browsing** — enjoy cached images and stories even without a connection.
 
@@ -65,6 +66,7 @@ Bing images and text remain the property of their respective rights holders. The
 - iOS and iPadOS do not directly change system wallpaper from the app. Shortcuts performs that system action and may require user confirmation, preview or automation configuration.
 - macOS updates accessible displays and reconciles wallpaper after public display and Space events. Inactive Spaces are not guaranteed to update immediately.
 - Folder sync is opt-in. Real-device propagation, free-account re-signing persistence, complete multi-display reconciliation and full Duo behavior remain device checks rather than claims made by the source build.
+- Widget sharing is also opt-in: the default mobile build has no App Group entitlement. If the selected signing method cannot provision an App Group, the main app remains fully usable and the widget reports that shared storage is unavailable.
 
 ## Build from source
 

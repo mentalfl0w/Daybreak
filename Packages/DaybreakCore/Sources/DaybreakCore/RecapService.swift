@@ -153,6 +153,28 @@ public struct YearlyRecap: Hashable, Sendable {
     /// month with zero source wallpapers.
     public let months: [RecapMonth]
 }
+/// Stored occurrences from previous years with the same source-local month and day.
+///
+/// The match is restricted to one exact market and never includes `asOf.year`.
+/// `eligibleYearCount` is nil when the repository has no usable observation
+/// start, not zero when the coverage boundary is unknown.
+public struct OnThisDayRecap: Hashable, Sendable {
+    public let asOf: LocalDate
+    public let market: Market
+    public let firstObservedDate: LocalDate?
+    public let eligibleYearCount: Int?
+    /// Distinct prior years with a stored occurrence, including archived
+    /// records before `firstObservedDate`.
+    public let observedYearCount: Int
+    /// Distinct observed years on or after `firstObservedDate`; nil when the
+    /// observation boundary cannot provide a usable denominator.
+    public let eligibleObservedYearCount: Int?
+    /// Distinct years with archive records before `firstObservedDate`; nil
+    /// when the observation boundary is unknown or unusable.
+    public let preObservationArchiveYearCount: Int?
+    /// Latest revision per source/market/date, newest year first.
+    public let occurrences: [WallpaperOccurrence]
+}
 
 /// One favorited image and its stored occurrences.
 public struct FavoriteEntry: Hashable, Sendable, Identifiable {
@@ -340,6 +362,87 @@ public enum RecapBuilder {
             )
         }
         return YearlyRecap(summary: evaluation.summary, months: months)
+    }
+
+    /// Records from earlier years with the same market-local month and day.
+    /// Existing occurrences are retained by occurrence identity, even when
+    /// the same image content appeared on several dates.
+    public static func onThisDay(
+        occurrences: [WallpaperOccurrence],
+        asOf: LocalDate,
+        firstObservedDate: LocalDate?,
+        market: Market
+    ) -> OnThisDayRecap {
+        let matching = OccurrenceIndex.latest(occurrences.filter { occurrence in
+            occurrence.market == market
+                && occurrence.localDate.year < asOf.year
+                && occurrence.localDate.month == asOf.month
+                && occurrence.localDate.day == asOf.day
+        })
+        .sorted { lhs, rhs in
+            if lhs.localDate != rhs.localDate { return lhs.localDate > rhs.localDate }
+            if lhs.source != rhs.source { return lhs.source < rhs.source }
+            return lhs.wallpaperID < rhs.wallpaperID
+        }
+
+        let observedYearCount = Set(matching.map { $0.localDate.year }).count
+        let coverageYearCounts = onThisDayCoverageYearCounts(
+            matching: matching,
+            asOf: asOf,
+            firstObservedDate: firstObservedDate
+        )
+        return OnThisDayRecap(
+            asOf: asOf,
+            market: market,
+            firstObservedDate: firstObservedDate,
+            eligibleYearCount: eligibleOnThisDayYearCount(
+                asOf: asOf,
+                firstObservedDate: firstObservedDate
+            ),
+            observedYearCount: observedYearCount,
+            eligibleObservedYearCount: coverageYearCounts.eligibleObserved,
+            preObservationArchiveYearCount: coverageYearCounts.preObservationArchive,
+            occurrences: matching
+        )
+    }
+
+    private static func onThisDayCoverageYearCounts(
+        matching: [WallpaperOccurrence],
+        asOf: LocalDate,
+        firstObservedDate: LocalDate?
+    ) -> (eligibleObserved: Int?, preObservationArchive: Int?) {
+        guard let firstObservedDate, firstObservedDate <= asOf else {
+            return (nil, nil)
+        }
+
+        var eligibleYears = Set<Int>()
+        var preObservationArchiveYears = Set<Int>()
+        for occurrence in matching {
+            if occurrence.localDate >= firstObservedDate {
+                eligibleYears.insert(occurrence.localDate.year)
+            } else {
+                preObservationArchiveYears.insert(occurrence.localDate.year)
+            }
+        }
+        return (eligibleYears.count, preObservationArchiveYears.count)
+    }
+
+    private static func eligibleOnThisDayYearCount(
+        asOf: LocalDate,
+        firstObservedDate: LocalDate?
+    ) -> Int? {
+        guard let firstObservedDate, firstObservedDate <= asOf else { return nil }
+
+        var count = 0
+        for year in firstObservedDate.year..<asOf.year {
+            guard let candidate = LocalDate(year: year, month: asOf.month, day: asOf.day),
+                  candidate >= firstObservedDate
+            else {
+                continue
+            }
+            count += 1
+        }
+        return count
     }
 
     /// Favorite recap is intentionally independent of a recap range: favorites

@@ -26,9 +26,41 @@ xcodebuild -project Daybreak.xcodeproj -scheme Daybreak \
 Compile the iOS app against the installed device SDK without signing:
 
 ```sh
-xcodebuild -project Daybreak.xcodeproj -scheme DaybreakMobile \
+xcodebuild -project Daybreak.xcodeproj -scheme DaybreakMobile \\
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
+
+### Optional WidgetKit App Group
+
+The `DaybreakMobile` scheme embeds a small WidgetKit extension. App Group
+sharing is disabled by default. Both
+`DAYBREAK_WIDGET_APP_GROUP_IDENTIFIER` and `DAYBREAK_WIDGET_ENTITLEMENTS` are
+empty, so a normal sideload build does not request that entitlement. The main
+app remains usable. The widget displays an unavailable-storage message.
+
+Use an App Group identifier that your signing team can provision. In Xcode, set
+both variables on the app and widget targets. You can also pass both variables
+once on the `xcodebuild` command line. Do not commit a team identifier,
+provisioning profile or local override. Replace the placeholder with your
+registered identifier:
+
+```sh
+xcodebuild -project Daybreak.xcodeproj -scheme DaybreakMobile \\
+  -destination 'generic/platform=iOS' \\
+  DAYBREAK_WIDGET_APP_GROUP_IDENTIFIER=group.example.daybreak \\
+  DAYBREAK_WIDGET_ENTITLEMENTS=Apps/MobileApp/Widget/DaybreakWidget.entitlements \\
+  CODE_SIGNING_ALLOWED=NO build-for-testing
+```
+
+The command above only compiles. To install and test the widget, sign both
+targets with the matching App Group capability. The host publishes one bounded,
+atomic snapshot after widget-relevant repository or presentation-setting
+changes and foreground refreshes. It contains local Today, Favorites, monthly
+and annual recap, and On This Day data; all images come from the app's local
+cache and are downsampled before sharing. WidgetKit controls refresh timing.
+On This Day links to the exact stored market-local date shown by the selected
+image. Real-device signing, App Group provisioning, widget refresh and
+tap-through remain **Not tested**.
 
 For local notification testing, an unsigned build is not equivalent to the
 installed app. On one macOS installation, an ad-hoc build with signing identifier

@@ -1,0 +1,317 @@
+{
+  "sourceLanguage" : "zh-Hans",
+  "strings" : {
+    "Today's wallpaper" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Today's wallpaper" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "今日の壁紙" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "今日壁纸" } }
+      }
+    },
+    "Quick fact" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Quick fact" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "豆知識" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "来源速览" } }
+      }
+    },
+    "No source quick fact available" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No source quick fact available" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "出典のクイックファクトはありません" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "暂无来源速览" } }
+      }
+    },
+
+    "Untitled wallpaper" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Untitled wallpaper" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "タイトルなしの壁紙" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未命名壁纸" } }
+      }
+    },
+    "Open Daybreak to refresh local widget data" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open Daybreak to refresh local widget data" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Daybreak を開いてウィジェットのローカルデータを更新" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开 Daybreak 刷新小组件中的本地数据" } }
+      }
+    },
+    "No cached wallpaper is available yet" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No cached wallpaper is available yet" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "キャッシュ済みの壁紙はありません" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "暂无已缓存的壁纸" } }
+      }
+    },
+    "Favorites" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Favorites" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "お気に入り" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "收藏" } }
+      }
+    },
+    "No favorites yet" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No favorites yet" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "お気に入りはまだありません" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "还没有收藏" } }
+      }
+    },
+    "No date recorded" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No date recorded" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "日付の記録なし" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未记录日期" } }
+      }
+    },
+    "This month's recap" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "This month's recap" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "今月の回顧" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "本月回顾" } }
+      }
+    },
+    "No wallpapers recorded locally this month" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No wallpapers recorded locally this month" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "今月のローカル壁紙記録はありません" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "本月尚无本地壁纸记录" } }
+      }
+    },
+    "Coverage unavailable" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Coverage unavailable" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "カバレッジは利用できません" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "覆盖率暂不可用" } }
+      }
+    },
+    "Observed" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Observed" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "記録あり" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已记录" } }
+      }
+    },
+    "Not observed" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Not observed" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "未記録" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未记录" } }
+      }
+    },
+    "No eligible days" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No eligible days" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "対象日がありません" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "没有符合条件的日期" } }
+      }
+    },
+
+    "Observed days" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Observed days" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "記録日数" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已记录天数" } }
+      }
+    },
+    "Local observation coverage" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Local observation coverage" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ローカル観測カバレッジ" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "本地观察覆盖率" } }
+      }
+    },
+    "Unique images" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Unique images" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "重複を除く画像" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "不同壁纸" } }
+      }
+    },
+    "Shared widget storage is unavailable" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Shared widget storage is unavailable" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "共有ウィジェットストレージを利用できません" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "共享小组件存储不可用" } }
+      }
+    },
+    "Enable shared storage for Daybreak and its widget" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Enable shared storage for Daybreak and its widget" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Daybreak とウィジェットで共有ストレージを有効にしてください" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "为 Daybreak 和小组件启用共享存储" } }
+      }
+    },
+    "Open Daybreak to update this month's recap" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open Daybreak to update this month's recap" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Daybreak を開いて今月の回顧を更新" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开 Daybreak 更新本月回顾" } }
+      }
+    },
+    "See a cached wallpaper with its source market and date." : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "See a cached wallpaper with its source market and date." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "キャッシュした壁紙の出典地域と日付を確認できます。" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "查看缓存壁纸的来源地区和日期。" } }
+      }
+    },
+    "See wallpapers you saved on this device." : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "See wallpapers you saved on this device." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "このデバイスで保存した壁紙を確認できます。" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "查看在此设备上收藏的壁纸。" } }
+      }
+    },
+    "Review this month's locally observed wallpaper records and coverage." : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Review this month's locally observed wallpaper records and coverage." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "今月のローカル壁紙記録と観測範囲を確認できます。" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "查看本月本地记录的壁纸和观察覆盖情况。" } }
+      }
+    },
+    "Annual recap" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Annual recap" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "年間回顧" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "年度回顾" } }
+      }
+    },
+    "Review this year's locally observed wallpaper records and coverage." : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Review this year's locally observed wallpaper records and coverage." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "今年のローカル壁紙記録と記録範囲を確認できます。" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "查看今年本地记录的壁纸和观察覆盖情况。" } }
+      }
+    },
+    "This year's recap" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "This year's recap" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "今年の回顧" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "年度回顾" } }
+      }
+    },
+    "No wallpapers recorded locally this year" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No wallpapers recorded locally this year" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "今年のローカル壁紙記録はありません" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "今年尚无本地壁纸记录" } }
+      }
+    },
+    "Open Daybreak to build this year's recap" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open Daybreak to build this year's recap" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Daybreak を開いて今年の回顧を作成" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开 Daybreak 生成今年的回顾" } }
+      }
+    },
+    "Monthly observations" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Monthly observations" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "月ごとの記録" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "每月记录" } }
+      }
+    },
+    "Observed dates" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Observed dates" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "記録された日" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已记录日期" } }
+      }
+    },
+    "On This Day" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "On This Day" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "同じ日の記録" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "历史上的今天" } }
+      }
+    },
+    "Open Daybreak to build On This Day data" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open Daybreak to build On This Day data" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Daybreak を開いて同じ日の過去記録を作成" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开 Daybreak 生成往年今日数据" } }
+      }
+    },
+
+    "Local coverage" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Local coverage" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ローカル観測" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "本地覆盖" } }
+      }
+    },
+    "Archived years" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Archived years" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "アーカイブ年数" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "归档年份" } }
+      }
+    },
+    "No eligible years" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No eligible years" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "対象年はありません" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "暂无可统计年份" } }
+      }
+    },
+    "No earlier dates are eligible yet" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No earlier dates are eligible yet" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "対象となる過去の日付はまだありません" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "尚无符合条件的过往日期" } }
+      }
+    },
+    "No earlier wallpapers recorded for this date" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No earlier wallpapers recorded for this date" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "この日の以前の壁紙記録はありません" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "此前没有这一天的壁纸记录" } }
+      }
+    },
+    "Monthly recap" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Monthly recap" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "月間回顧" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "月度回顾" } }
+      }
+    },
+    "See wallpapers recorded on the same date in earlier years." : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "See wallpapers recorded on the same date in earlier years." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "過去の同じ日に記録された壁紙を確認できます。" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "查看往年同一天记录的壁纸。" } }
+      }
+    },
+    "Earlier years" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Earlier years" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "過去の年" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "往年" } }
+      }
+    },
+    "No photos from this year are cached locally" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No photos from this year are cached locally" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "今年の写真はローカルにキャッシュされていません" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "本年度的照片尚未缓存在本地" } }
+      }
+    },
+    "more in sample" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "more in sample" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "件がサンプルにあります" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "条为采样内容" } }
+      }
+    },
+    "years not shown" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "years not shown" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "年分は未表示" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "个年份未显示" } }
+      }
+    }
+  },
+  "version" : "1.0"
+}

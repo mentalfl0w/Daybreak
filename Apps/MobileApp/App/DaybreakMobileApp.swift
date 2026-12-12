@@ -56,6 +56,26 @@ private struct MobileSceneRoot: View {
                 guard phase == .active else { return }
                 Task { await store.noteForegroundActivity() }
             }
+            .onOpenURL { url in
+                switch MobileDeepLink.destination(for: url) {
+                case .today:
+                    navigation.selectedSection = .today
+                case .favorites:
+                    navigation.openTimeline(forWidget: .favorites)
+                case .recap:
+                    navigation.openTimeline(forWidget: .recap)
+                case .annualRecap:
+                    navigation.openTimeline(forWidget: .annualRecap)
+                case .onThisDay(let date, let market):
+                    if let date, let market {
+                        navigation.openTimeline(date: date, market: market)
+                    } else {
+                        navigation.openTimeline()
+                    }
+                case nil:
+                    break
+                }
+            }
     }
 }
 

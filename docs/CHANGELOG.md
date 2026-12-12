@@ -4,6 +4,12 @@
 
 This changelog consolidates development records. Test and build entries reflect evidence recorded on the dates shown; they do not establish that later edits or every device scenario were verified.
 
+## 1.6.0 — 2026-12-13
+
+- Expanded the optional iOS widget extension to five distinct configurations: Today, Favorites, Monthly Recap, Annual Recap and On This Day. Favorites use only actual saved images in an album stack; Monthly Recap adapts local coverage, metrics and observed dates to the available widget canvas; the largest Today family shows only an exact-match cached source quick fact and reports when none is available. Widget market identifiers remain exact in storage and matching but display as localized region names. All widget copy and Gallery names/descriptions are localized in zh-Hans, English and Japanese. Schema v6 adds optional quick facts, accepts v1-v5 snapshots and limits cached image assets to 22; it retains local coverage and downsampled image limits. All five support small, medium, large and extra-large families, with extra-large portrait on iOS 27.
+- `swift test --package-path Packages/DaybreakCore --filter DaybreakWidgetSnapshotStoreTests` passed all 16 focused tests. XcodeGen generation and unsigned generic-iOS `build` plus `build-for-testing` succeeded with the iPhoneOS 27.2 SDK and no Xcode build warnings. The Core test build reports an unrelated unused-variable warning in `RepositoryTests.swift:1838`. No iOS simulator was available, so mobile publisher/deep-link/quick-fact projection tests compiled but did not execute. Physical-device signing, App Group provisioning, visual widget presentation, VoiceOver, refresh and tap-through remain **Not tested**.
+
+
 ## Unreleased — 2026-12-05
 
 - Refined production navigation, Gallery, annual recap, favorites, macOS update settings and menu-bar actions. Subsequent device feedback identified regressions in Gallery focus and toolbar presentation, and a macOS screenshot showed that favorite composition was not yet correct.

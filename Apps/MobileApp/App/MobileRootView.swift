@@ -117,6 +117,21 @@ struct MobileRootView: View {
                 presentation.onDismiss?()
             }
         }
+        .onChange(of: navigation.widgetTimelineRequest) { _, request in
+            guard let request else { return }
+            switch request.focus {
+            case .favorites:
+                timelineModel.setGalleryScope(.favorites)
+                timelineModel.setSection(.gallery)
+            case .recap:
+                timelineModel.setRecapScope(.month)
+                timelineModel.setSection(.recap)
+            case .annualRecap:
+                timelineModel.setRecapScope(.year)
+                timelineModel.setSection(.recap)
+            }
+            navigation.widgetTimelineRequest = nil
+        }
     }
     private func openTimelineSearchOccurrence(_ key: OccurrenceKey) {
         timelineModel.selectTarget(.occurrence(key))
