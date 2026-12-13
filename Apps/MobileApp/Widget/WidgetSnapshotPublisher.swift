@@ -85,7 +85,7 @@ actor WidgetSnapshotPublisher {
     private let store: DaybreakWidgetSnapshotStore?
     private let thumbnailDataLoader: @Sendable (URL?) async -> Data?
     private let timelineReloader: @Sendable () async -> Void
-    private let logger = Logger(subsystem: "dev.daybreak.mobile", category: "WidgetSnapshot")
+    private let logger = Logger(subsystem: "dev.daybreak", category: "WidgetSnapshot")
     private var newestGeneration: UInt64 = 0
 
     init(bundle: Bundle = .main) {
@@ -220,7 +220,7 @@ actor WidgetSnapshotPublisher {
             await timelineReloader()
             return true
         } catch {
-            logger.error("Widget snapshot publication failed. The host app continues without updating the widgets.")
+            logFailure(error, operation: "Widget snapshot publication")
             return false
         }
     }
@@ -239,9 +239,26 @@ actor WidgetSnapshotPublisher {
             await timelineReloader()
             return true
         } catch {
-            logger.error("Widget thumbnail clearing failed. The host app continues normally.")
+            logFailure(error, operation: "Widget thumbnail clearing")
             return false
         }
+    }
+
+    /// Logs validation failures by case and system failures by safe error
+    /// metadata only; filesystem paths and user content are never exposed.
+    private func logFailure(_ error: Error, operation: String) {
+        if let storeError = error as? DaybreakWidgetSnapshotStoreError {
+            logger.error(
+                "\(operation, privacy: .public) failed: \(String(describing: storeError), privacy: .public). The host app continues without updating the widgets."
+            )
+            return
+        }
+
+        let underlying = error as NSError
+        let errorType = String(reflecting: type(of: error))
+        logger.error(
+            "\(operation, privacy: .public) failed (type: \(errorType, privacy: .public), domain: \(underlying.domain, privacy: .public), code: \(underlying.code, privacy: .public)). The host app continues without updating the widgets."
+        )
     }
 
     private static func reloadWidgetTimelines() async {

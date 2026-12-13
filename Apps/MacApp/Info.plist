@@ -18,6 +18,19 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>dev.daybreak.mac.widget</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>daybreak</string>
+			</array>
+		</dict>
+	</array>
+	<key>DaybreakWidgetAppGroupIdentifier</key>
+	<string>$(DAYBREAK_MAC_APP_GROUP_IDENTIFIER)</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.photography</string>
 	<key>NSHighResolutionCapable</key>

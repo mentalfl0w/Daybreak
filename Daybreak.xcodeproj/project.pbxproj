@@ -22,6 +22,7 @@
 		20487D1C207FB7B1A45C9107 /* MobileRepositoryLeaseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4480936CC76F87DB4941F41 /* MobileRepositoryLeaseTests.swift */; };
 		21CA2D3A8A20D4DE31F23561 /* TimelineDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE96317A8E9ADC6AB5DF98B3 /* TimelineDetailView.swift */; };
 		22AEC3BE2C6FE9E2D03E1B13 /* WallpaperPreviewImageLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FA42D8BD3E291212FBBD265 /* WallpaperPreviewImageLoader.swift */; };
+		24EA6A3EFB7AC714DC1FAE0F /* DaybreakWidgetTodayFavorites.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC57639DA9DC5658F06F6590 /* DaybreakWidgetTodayFavorites.swift */; };
 		24F9260FB3E860326F93F157 /* LoginItemControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 424619123724C98E13A027D4 /* LoginItemControllerTests.swift */; };
 		2AB58D50386A67BEA2B9ECB3 /* RecapScreenModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE01DE83E1F3F1FCADBB9717 /* RecapScreenModel.swift */; };
 		2ACA829CE95A5C5309EB5893 /* WidgetAppGroupIdentifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF97BD0BBA6394903DBDED4F /* WidgetAppGroupIdentifier.swift */; };
@@ -30,19 +31,24 @@
 		2DCF66A05404D585C6B15AE3 /* DaybreakShortcutModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6F558D52D097F2C81A7225B /* DaybreakShortcutModels.swift */; };
 		2E043A0F665DD77A4D1D9C21 /* AppShortcuts.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = E5821FEEB565A83BA8C0FC36 /* AppShortcuts.xcstrings */; };
 		2E4A646027A0BE907D2A07E4 /* TimelineModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DE97D63EDAFBC0ED35E3043 /* TimelineModel.swift */; };
+		2E7BB8AAAC58DE1ED8AB5E80 /* DaybreakWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 116E003EC3C497C2B77B0A8F /* DaybreakWidgetViews.swift */; };
 		30DC38AAC4F29D7F7018E7F1 /* ShortcutsGuideView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E614933F562059CC2BAFBBB0 /* ShortcutsGuideView.swift */; };
+		351A4818A412398C46F0FA40 /* WidgetAppGroupIdentifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF97BD0BBA6394903DBDED4F /* WidgetAppGroupIdentifier.swift */; };
 		36C219D68FD661176C0FAD2B /* MacUpdateCheckerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84DAAAD12BE781ACA532FAD9 /* MacUpdateCheckerTests.swift */; };
 		37F589EACEDAF8164BBFBF24 /* MemoryGalleryMacScrollObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FB3E13319DF88E88BBB1F1B /* MemoryGalleryMacScrollObserver.swift */; };
 		396B7709482605D9C3B36A81 /* WidgetSnapshotPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = D58977CA02E8690F413F0D29 /* WidgetSnapshotPublisher.swift */; };
 		39C9D10880091AE320700F5D /* LibrarySearchResultsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE8E9C7BB82F3457351844C5 /* LibrarySearchResultsView.swift */; };
+		3B6B1B3512A4E3699CDEF29E /* WidgetSnapshotBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B6E2ACEF2DAA14D3237AD80 /* WidgetSnapshotBuilder.swift */; };
 		3B9CEF065F51507089D1783B /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55440B6AFDBD5A858AB69FA7 /* LibraryView.swift */; };
 		3C70A28531CE5A6C867ED0FD /* MobileModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9A610E682A9AD8F67A41377 /* MobileModels.swift */; };
 		3CA4A953CC0A78FD10ACE758 /* MemoryGallery.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEB6BADACB4082AADB1C6F83 /* MemoryGallery.swift */; };
+		3D996AC9DC2234D03EDE26FA /* WidgetSnapshotBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B6E2ACEF2DAA14D3237AD80 /* WidgetSnapshotBuilder.swift */; };
 		3DBAF0873EEC87841827B700 /* TimelineScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8E4C183D6257D08622471B1 /* TimelineScreen.swift */; };
 		3E05881B1FA63D83AB20C662 /* TodayHeroView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE63A8E10BAB4E90AA111C77 /* TodayHeroView.swift */; };
 		3E2AF020851D00F743AA8694 /* DaybreakShortcutService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B98F952358D64EA643FFA909 /* DaybreakShortcutService.swift */; };
 		4098D814E9712F303590FEEC /* ImageQualityOption.swift in Sources */ = {isa = PBXBuildFile; fileRef = 547DB154BB1821DD0BA67EF4 /* ImageQualityOption.swift */; };
 		416A9B26DD1E68AA8F3F372A /* WindowBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44E9358E427870648634A7CF /* WindowBackground.swift */; };
+		4267BDC6AEE60DF0F283AB40 /* WidgetSnapshotPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = D58977CA02E8690F413F0D29 /* WidgetSnapshotPublisher.swift */; };
 		42C370D11C55AD2634BE5355 /* MobileIntentService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA72F59DD7968FC5AB5ADDB5 /* MobileIntentService.swift */; };
 		434C9FB983B9D201A41D14F6 /* MemoryGalleryMobileScrollObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD428820F301CD3B18017F95 /* MemoryGalleryMobileScrollObserver.swift */; };
 		44718AC6FE698C79F26794E2 /* TodayStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C68339C29004CBFBF7A8F0F9 /* TodayStatusView.swift */; };
@@ -61,11 +67,14 @@
 		54A519E0EBAD98469DB64327 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = A16962AD2B98ACF87D927E86 /* Localizable.xcstrings */; };
 		58AF88C1A3D14682734F71C3 /* GalleryBuilderOptimizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55E884B7636BF26B400BB6A5 /* GalleryBuilderOptimizationTests.swift */; };
 		59CDB4F5E943E1B7E339F24C /* MacLocalizedString.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF6611D6ECB0BA2B71618D50 /* MacLocalizedString.swift */; };
+		59DB363345F1B2A53A4E9BAB /* DaybreakWidgetRecap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27AA868C556FA6E94CA01312 /* DaybreakWidgetRecap.swift */; };
 		5A55CA0EDD681BBCE76159C0 /* DaybreakMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13A5EC1F9D2157CD161E839A /* DaybreakMacApp.swift */; };
 		5C826EE8F1EA28EDF84FDC40 /* MobileDataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA98E55123A12BA92F65610D /* MobileDataStore.swift */; };
 		66002138D0E97A5DFB1809DC /* AppliedWallpaperProtectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC9432A67015B84926502541 /* AppliedWallpaperProtectionTests.swift */; };
 		681DDD75F4A45FCA939382C5 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 27771FC53EC9523D01F09607 /* Localizable.xcstrings */; };
 		693D37A9A9E6EF72052A3508 /* DaybreakMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3164D82F76AA75FA4B0B36BC /* DaybreakMobileApp.swift */; };
+		6A53B42DF3CAE6CD7FC854D5 /* DaybreakCore in Frameworks */ = {isa = PBXBuildFile; productRef = A45F45D9FA54735BA3552C00 /* DaybreakCore */; };
+		6C11365E54C4BC825CB5FB32 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1C437B6F8B176A60EA4599A1 /* WidgetKit.framework */; };
 		6C71F30C9A98CED9C78A3E00 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DF614CDE50AD8BAC36319AD6 /* Assets.xcassets */; };
 		6DADEE3EA7A93AC225CF2070 /* MobileDataStore+Cache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7897F58624C3724DC517339D /* MobileDataStore+Cache.swift */; };
 		703728915ED084CFC43AD6ED /* WallpaperPreviewModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14ED42F060DFDDFA42C03FE2 /* WallpaperPreviewModels.swift */; };
@@ -81,6 +90,7 @@
 		808D329F607D146413F8EB83 /* WidgetSnapshotPublisherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77E444EA2A9DD6A7F4AF1922 /* WidgetSnapshotPublisherTests.swift */; };
 		809CCFCE45A1AE033720821F /* MobileCachePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1FA30C092068E97A2B2CBC7 /* MobileCachePolicyTests.swift */; };
 		81CC15FB3F0AF7B208C69ACD /* WallpaperPhotoSaver.swift in Sources */ = {isa = PBXBuildFile; fileRef = F072CFF95ADA07FF08358442 /* WallpaperPhotoSaver.swift */; };
+		83B09C69C06CC2D3AB3104EE /* DaybreakMacWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = DA53D74D9B93AD9A366A839F /* DaybreakMacWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		8624E42FE16735C3C483C27B /* DaybreakCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3A9D21FFB1FD2236841FACE5 /* DaybreakCore */; };
 		89AFC15D8A582C842D0AF5BF /* MemoryGalleryFocusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E7C50D951E68162B2247FB5 /* MemoryGalleryFocusTests.swift */; };
 		8CBCA29D19AE59ED3C8BD391 /* WallpaperCropGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1515ACFDFB02C6BBD2AAF62A /* WallpaperCropGeometryTests.swift */; };
@@ -111,6 +121,7 @@
 		A4E76059A6C405C6C1CD1F19 /* SettingsLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B4A5FC68B031C2AF9C159AF /* SettingsLanguage.swift */; };
 		A57753786AFBEB39A01D401D /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = ABA73AA7A47C5C311FA80662 /* Localizable.xcstrings */; };
 		A812C178FC40DADAE000CB8A /* TodayService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCD11E5CD55C11463FF1A798 /* TodayService.swift */; };
+		A871F0827B37034CBB6031CD /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 27771FC53EC9523D01F09607 /* Localizable.xcstrings */; };
 		AB3A91F99BA146AB3802077E /* DaybreakWallpaperIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DD9775F009F414C672FBE4E /* DaybreakWallpaperIntents.swift */; };
 		AB72A33207E8A688F4DA8BC4 /* TodayScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BED58E414FCA3416492A4D1 /* TodayScreen.swift */; };
 		ADA341E3EE2D369A6D6F8BAB /* TimelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F85F9AD809548C272FA42F33 /* TimelineTests.swift */; };
@@ -118,6 +129,7 @@
 		AF82CD1904C76F6319C54027 /* ShortcutIntentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66E7E437C3B5F80CD565D991 /* ShortcutIntentTests.swift */; };
 		B599A1DE416A8D6F5C71BC5C /* CacheCapacity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21D4A26218AAE33254A661AA /* CacheCapacity.swift */; };
 		B5B9A6E6F9C689A195F22679 /* MobileSettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BF85F4F2154028A9BF22BBB /* MobileSettingsStore.swift */; };
+		BA717A101D94FF3AF826E2A7 /* WidgetAppGroupIdentifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF97BD0BBA6394903DBDED4F /* WidgetAppGroupIdentifier.swift */; };
 		BCFCB3E0DE01A81FB9E0CE0E /* TimelineGalleryBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACF9ACC4B86AE31F006FB98D /* TimelineGalleryBuilder.swift */; };
 		BD008981F37746AF0C369591 /* ImageAssetLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB4F2A93F86AD55BF6B80A0E /* ImageAssetLoader.swift */; };
 		BD0D08FCB39ED64B7FDB38D0 /* TimelineSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F83B5D7E8EE085DB294F6ADA /* TimelineSupport.swift */; };
@@ -128,6 +140,7 @@
 		C166EFC69FAA0168A96C7B0A /* MenuBarPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2F64290694CEAAE4CE30C39 /* MenuBarPanel.swift */; };
 		C1F45D2953ED32C5EC689926 /* SyncDiagnosticExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3430A64AE516855F7402258B /* SyncDiagnosticExport.swift */; };
 		C2613527C74EA9A75BD3ED01 /* MacSparkleUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53121F43341C9F6A64F1BDE7 /* MacSparkleUpdater.swift */; };
+		C54E8EE4A3A309FF4125D6A4 /* DaybreakWidgetOnThisDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4EF5DE145D860B61C7537ED /* DaybreakWidgetOnThisDay.swift */; };
 		C55D4408F0CDB663D79A8C56 /* WidgetAppGroupIdentifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF97BD0BBA6394903DBDED4F /* WidgetAppGroupIdentifier.swift */; };
 		C5BD534FCA5AAE5DAF072011 /* DaybreakCore in Frameworks */ = {isa = PBXBuildFile; productRef = 8C06A2582CE69A65758CF229 /* DaybreakCore */; };
 		C71061725A9F4E3935F40BF9 /* MemoryGalleryFocusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E7C50D951E68162B2247FB5 /* MemoryGalleryFocusTests.swift */; };
@@ -136,6 +149,8 @@
 		CE1F12E34ED5CFDDCB3BEBEE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DBF0936704A6E2417D2F7005 /* Assets.xcassets */; };
 		CE97F5D9BBFE1F90793D6F09 /* DailyNotificationControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDB63B01882E31362305887E /* DailyNotificationControllerTests.swift */; };
 		CF8C11BEA5BA08F8C6040716 /* ImageQualitySettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73C8AB9CB0B2E434490BE72D /* ImageQualitySettingsView.swift */; };
+		D2B0D260F83A20A47C5E0899 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1C437B6F8B176A60EA4599A1 /* WidgetKit.framework */; };
+		D375EF833E099B0852646243 /* DaybreakWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB428A01809F109CD55F77FF /* DaybreakWidget.swift */; };
 		D3DC051F7F8D2F62E4AD7011 /* MobileStoreCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 736DB740F7DC5A92B8B55D83 /* MobileStoreCacheTests.swift */; };
 		D689D4CE92F405AAF2117333 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6D8B87D7DB2D3F60B62C2CB /* SettingsView.swift */; };
 		D9152C778675F9A05FA0320F /* DaybreakSetWallpaperButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6C5E5393934A5C2B183C537 /* DaybreakSetWallpaperButton.swift */; };
@@ -164,6 +179,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		025812269C349AEDB9F7F9FC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 11E6449B4CE4665FF45A0413 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5EADBEC481EDEE3462F6641D;
+			remoteInfo = DaybreakMacWidget;
+		};
 		229BBA4A0D725965BA632296 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 11E6449B4CE4665FF45A0413 /* Project object */;
@@ -188,6 +210,17 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
+		763E31F8F08B5CA79A79C60D /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				83B09C69C06CC2D3AB3104EE /* DaybreakMacWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		B8F27B1586212FBD8AD85E2E /* Embed Foundation Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -275,6 +308,7 @@
 		94D856BE33D8DB30E402F5F1 /* TimelineGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineGalleryView.swift; sourceTree = "<group>"; };
 		97976B136F787B45B2581C0F /* TodayActionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayActionsView.swift; sourceTree = "<group>"; };
 		9A8861519F1818C259D7A478 /* MarketSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarketSettingsView.swift; sourceTree = "<group>"; };
+		9B6E2ACEF2DAA14D3237AD80 /* WidgetSnapshotBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshotBuilder.swift; sourceTree = "<group>"; };
 		9BED58E414FCA3416492A4D1 /* TodayScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayScreen.swift; sourceTree = "<group>"; };
 		9C87798C38AF9FB8848DFBE7 /* LibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryTests.swift; sourceTree = "<group>"; };
 		9D63E096B80C06381DA7990F /* SyncSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncSettingsView.swift; sourceTree = "<group>"; };
@@ -313,6 +347,7 @@
 		D0C08D3D9CE26804AF6ADFFB /* MobileRepositoryLease.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileRepositoryLease.swift; sourceTree = "<group>"; };
 		D369AFDC74D3C33E0E728030 /* SettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsScreen.swift; sourceTree = "<group>"; };
 		D58977CA02E8690F413F0D29 /* WidgetSnapshotPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshotPublisher.swift; sourceTree = "<group>"; };
+		DA53D74D9B93AD9A366A839F /* DaybreakMacWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DaybreakMacWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		DBF0936704A6E2417D2F7005 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		DC4D10DA01354FAE55E83916 /* WallpaperCropExporterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperCropExporterTests.swift; sourceTree = "<group>"; };
 		DC9432A67015B84926502541 /* AppliedWallpaperProtectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppliedWallpaperProtectionTests.swift; sourceTree = "<group>"; };
@@ -358,6 +393,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		278A35FD5E250A1A6D05294E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6A53B42DF3CAE6CD7FC854D5 /* DaybreakCore in Frameworks */,
+				D2B0D260F83A20A47C5E0899 /* WidgetKit.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8CF09C7B06D84DFEC162E60C /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -382,6 +426,7 @@
 				C02F8FC45D997AF1495D1451 /* DaybreakCore in Frameworks */,
 				FAD9F011A95AA8A5D92AEA14 /* MacIntegration in Frameworks */,
 				776C105C474473B8B68A8A36 /* Sparkle in Frameworks */,
+				6C11365E54C4BC825CB5FB32 /* WidgetKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -570,6 +615,7 @@
 				C0F9F4D44EDFE896E9DFFD66 /* MemoryGalleryFocus.swift */,
 				1FB3E13319DF88E88BBB1F1B /* MemoryGalleryMacScrollObserver.swift */,
 				CD428820F301CD3B18017F95 /* MemoryGalleryMobileScrollObserver.swift */,
+				9B6E2ACEF2DAA14D3237AD80 /* WidgetSnapshotBuilder.swift */,
 			);
 			path = SharedUI;
 			sourceTree = "<group>";
@@ -647,6 +693,7 @@
 			isa = PBXGroup;
 			children = (
 				F5A017B066624F43A65BC682 /* Daybreak.app */,
+				DA53D74D9B93AD9A366A839F /* DaybreakMacWidget.appex */,
 				82DCAF56AA3C7650864EA0D3 /* DaybreakMobile.app */,
 				4E33A0C269BA5C546DEB30A4 /* DaybreakMobileTests.xctest */,
 				F1930D9FD063E542026AD590 /* DaybreakMobileWidget.appex */,
@@ -831,6 +878,26 @@
 			productReference = C14E88A016A8E80548E9F161 /* DaybreakTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		5EADBEC481EDEE3462F6641D /* DaybreakMacWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8C49AF8B867C49DEB109B380 /* Build configuration list for PBXNativeTarget "DaybreakMacWidget" */;
+			buildPhases = (
+				7145DE05644C8675998F8BEB /* Sources */,
+				666C03669C376BDBAE907AC8 /* Resources */,
+				278A35FD5E250A1A6D05294E /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DaybreakMacWidget;
+			packageProductDependencies = (
+				A45F45D9FA54735BA3552C00 /* DaybreakCore */,
+			);
+			productName = DaybreakMacWidget;
+			productReference = DA53D74D9B93AD9A366A839F /* DaybreakMacWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		C261E455EA7AFEDC88D157A0 /* Daybreak */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = DBD3117098F429C7764FD36A /* Build configuration list for PBXNativeTarget "Daybreak" */;
@@ -838,10 +905,12 @@
 				0862A18EA28155C099F5B854 /* Sources */,
 				73A14E2D358EDDFEF985F5A2 /* Resources */,
 				D86BA216BA106B0357889289 /* Frameworks */,
+				763E31F8F08B5CA79A79C60D /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				849B89BB18F581D94148A13C /* PBXTargetDependency */,
 			);
 			name = Daybreak;
 			packageProductDependencies = (
@@ -892,6 +961,7 @@
 			projectRoot = "";
 			targets = (
 				C261E455EA7AFEDC88D157A0 /* Daybreak */,
+				5EADBEC481EDEE3462F6641D /* DaybreakMacWidget */,
 				30A0A24E5308A8265D9517DA /* DaybreakTests */,
 				17F9569753E62FDEA54BB206 /* DaybreakMobile */,
 				040257BC912D699BAB8AF459 /* DaybreakMobileWidget */,
@@ -901,6 +971,14 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		666C03669C376BDBAE907AC8 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A871F0827B37034CBB6031CD /* Localizable.xcstrings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		73A14E2D358EDDFEF985F5A2 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -968,6 +1046,9 @@
 				4B6C3F9C8A2150340FF63666 /* WallpaperConfirmationDialog.swift in Sources */,
 				BDDED1C0834294B1E35CC6A5 /* WallpaperDisplayCoordinator.swift in Sources */,
 				0C458791AD5E1EF97E4CC3BF /* WallpaperIntegration.swift in Sources */,
+				BA717A101D94FF3AF826E2A7 /* WidgetAppGroupIdentifier.swift in Sources */,
+				3B6B1B3512A4E3699CDEF29E /* WidgetSnapshotBuilder.swift in Sources */,
+				4267BDC6AEE60DF0F283AB40 /* WidgetSnapshotPublisher.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1025,6 +1106,19 @@
 				A0C954764358828D0044519A /* DaybreakWidgetTodayFavorites.swift in Sources */,
 				FA98F802D566CB9BF285A825 /* DaybreakWidgetViews.swift in Sources */,
 				C55D4408F0CDB663D79A8C56 /* WidgetAppGroupIdentifier.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7145DE05644C8675998F8BEB /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D375EF833E099B0852646243 /* DaybreakWidget.swift in Sources */,
+				C54E8EE4A3A309FF4125D6A4 /* DaybreakWidgetOnThisDay.swift in Sources */,
+				59DB363345F1B2A53A4E9BAB /* DaybreakWidgetRecap.swift in Sources */,
+				24EA6A3EFB7AC714DC1FAE0F /* DaybreakWidgetTodayFavorites.swift in Sources */,
+				2E7BB8AAAC58DE1ED8AB5E80 /* DaybreakWidgetViews.swift in Sources */,
+				351A4818A412398C46F0FA40 /* WidgetAppGroupIdentifier.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1099,6 +1193,7 @@
 				138B99C2A1246AED80F9C8CD /* WallpaperPreviewView.swift in Sources */,
 				EB3CD7ED18072D29633EB73E /* WallpaperShareSheet.swift in Sources */,
 				2ACA829CE95A5C5309EB5893 /* WidgetAppGroupIdentifier.swift in Sources */,
+				3D996AC9DC2234D03EDE26FA /* WidgetSnapshotBuilder.swift in Sources */,
 				396B7709482605D9C3B36A81 /* WidgetSnapshotPublisher.swift in Sources */,
 				416A9B26DD1E68AA8F3F372A /* WindowBackground.swift in Sources */,
 			);
@@ -1122,6 +1217,11 @@
 			target = 17F9569753E62FDEA54BB206 /* DaybreakMobile */;
 			targetProxy = F6F041CB3A05B01D6EBFC229 /* PBXContainerItemProxy */;
 		};
+		849B89BB18F581D94148A13C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 5EADBEC481EDEE3462F6641D /* DaybreakMacWidget */;
+			targetProxy = 025812269C349AEDB9F7F9FC /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -1129,8 +1229,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Apps/MacApp/DaybreakMacApp.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 14;
+				DAYBREAK_MAC_APP_GROUP_IDENTIFIER = group.dev.daybreak.widget;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Apps/MacApp/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Daybreak;
@@ -1143,13 +1245,39 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.6.0;
+				MARKETING_VERSION = 1.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.daybreak.mac;
 				PRODUCT_NAME = Daybreak;
 				SDKROOT = macosx;
 				SPARKLE_EDDSA_PUBLIC_KEY = "";
 			};
 			name = Release;
+		};
+		26D4628D4FB3900FBCB9FA2C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Apps/MacApp/DaybreakMacWidget.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 14;
+				DAYBREAK_MAC_APP_GROUP_IDENTIFIER = group.dev.daybreak.widget;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Apps/MacApp/DaybreakMacWidgetInfo.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.daybreak.mac.widget;
+				PRODUCT_MODULE_NAME = DaybreakWidget;
+				PRODUCT_NAME = DaybreakWidget;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+			};
+			name = Debug;
 		};
 		46CDD09EFA68C79A24D2F963 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -1241,7 +1369,7 @@
 				CODE_SIGN_ENTITLEMENTS = "$(DAYBREAK_WIDGET_ENTITLEMENTS)";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 20;
 				DAYBREAK_WIDGET_APP_GROUP_IDENTIFIER = "";
 				DAYBREAK_WIDGET_ENTITLEMENTS = "";
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1262,7 +1390,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.6.0;
+				MARKETING_VERSION = 1.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.daybreak.mobile;
 				PRODUCT_MODULE_NAME = DaybreakMobile;
 				PRODUCT_NAME = Daybreak;
@@ -1278,7 +1406,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = "$(DAYBREAK_WIDGET_ENTITLEMENTS)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 20;
 				DAYBREAK_WIDGET_APP_GROUP_IDENTIFIER = "";
 				DAYBREAK_WIDGET_ENTITLEMENTS = "";
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1289,7 +1417,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.6.0;
+				MARKETING_VERSION = 1.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.daybreak.mobile.widget;
 				PRODUCT_MODULE_NAME = DaybreakWidget;
 				PRODUCT_NAME = DaybreakWidget;
@@ -1299,6 +1427,32 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
+		};
+		8391BD938FB2095EF8852175 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Apps/MacApp/DaybreakMacWidget.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 14;
+				DAYBREAK_MAC_APP_GROUP_IDENTIFIER = group.dev.daybreak.widget;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Apps/MacApp/DaybreakMacWidgetInfo.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.daybreak.mac.widget;
+				PRODUCT_MODULE_NAME = DaybreakWidget;
+				PRODUCT_NAME = DaybreakWidget;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+			};
+			name = Release;
 		};
 		92376695636701F4BFD33F96 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -1366,7 +1520,7 @@
 				CODE_SIGN_ENTITLEMENTS = "$(DAYBREAK_WIDGET_ENTITLEMENTS)";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 20;
 				DAYBREAK_WIDGET_APP_GROUP_IDENTIFIER = "";
 				DAYBREAK_WIDGET_ENTITLEMENTS = "";
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1387,7 +1541,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.6.0;
+				MARKETING_VERSION = 1.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.daybreak.mobile;
 				PRODUCT_MODULE_NAME = DaybreakMobile;
 				PRODUCT_NAME = Daybreak;
@@ -1401,8 +1555,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Apps/MacApp/DaybreakMacApp.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 14;
+				DAYBREAK_MAC_APP_GROUP_IDENTIFIER = group.dev.daybreak.widget;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Apps/MacApp/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Daybreak;
@@ -1415,7 +1571,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.6.0;
+				MARKETING_VERSION = 1.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.daybreak.mac;
 				PRODUCT_NAME = Daybreak;
 				SDKROOT = macosx;
@@ -1465,7 +1621,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = "$(DAYBREAK_WIDGET_ENTITLEMENTS)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 20;
 				DAYBREAK_WIDGET_APP_GROUP_IDENTIFIER = "";
 				DAYBREAK_WIDGET_ENTITLEMENTS = "";
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1476,7 +1632,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.6.0;
+				MARKETING_VERSION = 1.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.daybreak.mobile.widget;
 				PRODUCT_MODULE_NAME = DaybreakWidget;
 				PRODUCT_NAME = DaybreakWidget;
@@ -1532,6 +1688,15 @@
 			buildConfigurations = (
 				8238A527FCEBF59A1B51B803 /* Debug */,
 				DB2917F3DFD574195B70E675 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		8C49AF8B867C49DEB109B380 /* Build configuration list for PBXNativeTarget "DaybreakMacWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				26D4628D4FB3900FBCB9FA2C /* Debug */,
+				8391BD938FB2095EF8852175 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -1597,6 +1762,10 @@
 			productName = DaybreakCore;
 		};
 		8C06A2582CE69A65758CF229 /* DaybreakCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = DaybreakCore;
+		};
+		A45F45D9FA54735BA3552C00 /* DaybreakCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = DaybreakCore;
 		};

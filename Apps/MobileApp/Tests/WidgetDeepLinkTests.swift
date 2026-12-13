@@ -8,20 +8,28 @@ struct WidgetDeepLinkTests {
     @Test("each widget kind routes to its matching app destination")
     func recognizesWidgetDestinations() throws {
         let leapDay = try #require(LocalDate(iso8601: "2020-02-29"))
-        let cases: [(String, MobileDeepLink.Destination)] = [
-            ("daybreak://today", .today),
-            ("daybreak://favorites", .favorites),
-            ("daybreak://recap", .recap),
-            ("daybreak://annual-recap", .annualRecap),
-            ("daybreak://on-this-day", .onThisDay(date: nil, market: nil)),
+        let cases: [
+            (String, DaybreakWidgetDestination, MobileDeepLink.Destination)
+        ] = [
+            ("daybreak://today", .today, .today),
+            ("daybreak://favorites", .favorites, .favorites),
+            ("daybreak://recap", .recap, .recap),
+            ("daybreak://annual-recap", .annualRecap, .annualRecap),
+            (
+                "daybreak://on-this-day",
+                .onThisDay(date: nil, market: nil),
+                .onThisDay(date: nil, market: nil)
+            ),
             (
                 "daybreak://on-this-day?date=2020-02-29&market=ja-JP",
+                .onThisDay(date: leapDay, market: .jaJP),
                 .onThisDay(date: leapDay, market: .jaJP)
             )
         ]
-        for (rawURL, expected) in cases {
+        for (rawURL, expectedShared, expectedMobile) in cases {
             let url = try #require(URL(string: rawURL))
-            #expect(MobileDeepLink.destination(for: url) == expected)
+            #expect(DaybreakWidgetLink.destination(for: url) == expectedShared)
+            #expect(MobileDeepLink.destination(for: url) == expectedMobile)
         }
     }
 
@@ -31,6 +39,7 @@ struct WidgetDeepLinkTests {
         let link = DaybreakWidgetLink.onThisDay(date: date, market: .jaJP)
 
         #expect(link.absoluteString == "daybreak://on-this-day?date=2020-02-29&market=ja-JP")
+        #expect(DaybreakWidgetLink.destination(for: link) == .onThisDay(date: date, market: .jaJP))
         #expect(MobileDeepLink.destination(for: link) == .onThisDay(date: date, market: .jaJP))
     }
 
@@ -49,7 +58,8 @@ struct WidgetDeepLinkTests {
             "daybreak://on-this-day?date=2020-02-29&market=ja-JP&extra=1"
         ] {
             let url = try #require(URL(string: rawURL))
-            #expect(MobileDeepLink.destination(for: url) == nil, "Unexpected route for \(rawURL)")
+            #expect(DaybreakWidgetLink.destination(for: url) == nil, "Unexpected widget route for \(rawURL)")
+            #expect(MobileDeepLink.destination(for: url) == nil, "Unexpected mobile route for \(rawURL)")
         }
     }
 }

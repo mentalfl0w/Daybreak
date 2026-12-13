@@ -13,46 +13,20 @@ enum MobileDeepLink {
     }
 
     static func destination(for url: URL) -> Destination? {
-        guard url.scheme?.caseInsensitiveCompare("daybreak") == .orderedSame,
-              url.path.isEmpty,
-              url.fragment == nil,
-              url.user == nil,
-              url.password == nil,
-              url.port == nil,
-              let host = url.host?.lowercased()
-        else {
+        guard let destination = DaybreakWidgetLink.destination(for: url) else {
             return nil
         }
-
-        switch host {
-        case "today":
-            return url.query == nil ? .today : nil
-        case "favorites":
-            return url.query == nil ? .favorites : nil
-        case "recap":
-            return url.query == nil ? .recap : nil
-        case "annual-recap":
-            return url.query == nil ? .annualRecap : nil
-        case "on-this-day":
-            guard let query = url.query else {
-                return .onThisDay(date: nil, market: nil)
-            }
-            guard !query.isEmpty,
-                  let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-                  let items = components.queryItems,
-                  items.count == 2,
-                  Set(items.map(\.name)) == Set(["date", "market"]),
-                  let dateString = items.first(where: { $0.name == "date" })?.value,
-                  let date = LocalDate(iso8601: dateString),
-                  let marketString = items.first(where: { $0.name == "market" })?.value
-            else {
-                return nil
-            }
-            let market = Market(marketString)
-            guard market.isValid else { return nil }
+        switch destination {
+        case .today:
+            return .today
+        case .favorites:
+            return .favorites
+        case .recap:
+            return .recap
+        case .annualRecap:
+            return .annualRecap
+        case .onThisDay(let date, let market):
             return .onThisDay(date: date, market: market)
-        default:
-            return nil
         }
     }
 }

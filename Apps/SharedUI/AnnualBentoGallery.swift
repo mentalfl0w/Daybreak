@@ -230,7 +230,9 @@ struct AnnualBentoGalleryView: View {
         let cardShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         let imageHeight = min(max(width * 9 / 16, 180), 520)
         return Button {
-            onOpenMonth(item.occurrenceID.localDate.year, item.occurrenceID.localDate.month)
+            if let occurrenceID = item.occurrenceID {
+                onOpenMonth(occurrenceID.localDate.year, occurrenceID.localDate.month)
+            }
         } label: {
             VStack(alignment: .leading, spacing: 0) {
                 artwork(item, min(max(width * 2, 240), 1_200))
@@ -279,7 +281,9 @@ struct AnnualBentoGalleryView: View {
         let cardShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         let imageHeight = min(width * 9 / 16, max(height - 96, 72))
         return Button {
-            onOpenMonth(item.occurrenceID.localDate.year, item.occurrenceID.localDate.month)
+            if let occurrenceID = item.occurrenceID {
+                onOpenMonth(occurrenceID.localDate.year, occurrenceID.localDate.month)
+            }
         } label: {
             VStack(alignment: .leading, spacing: 0) {
                 artwork(item, min(max(width * 2, 240), 1_200))
@@ -345,7 +349,9 @@ struct AnnualBentoGalleryView: View {
     }
 
     private func monthTitle(for item: MemoryGalleryItem) -> String {
-        let sourceDate = item.occurrenceID.localDate
+        guard let sourceDate = item.occurrenceID?.localDate else {
+            return item.dateText
+        }
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = locale
         var components = DateComponents()
@@ -394,7 +400,9 @@ private struct AnnualBentoPreview: View {
                     AnnualBentoGalleryView(
                         items: Array(items.prefix(count)),
                         artwork: { item, _ in
-                            let color = Color(hue: Double(item.occurrenceID.localDate.month) / 12, saturation: 0.55, brightness: 0.72)
+                            let color = item.occurrenceID.map {
+                                Color(hue: Double($0.localDate.month) / 12, saturation: 0.55, brightness: 0.72)
+                            } ?? Color.primary.opacity(0.08)
                             return AnyView(
                                 LinearGradient(colors: [color, color.opacity(0.45), .black.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing)
                             )

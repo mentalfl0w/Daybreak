@@ -435,6 +435,24 @@ actor TodayService {
         return url
     }
 
+    func cachedWidgetImageURL(
+        for wallpaperID: WallpaperID,
+        snapshot: RepositorySnapshot
+    ) async -> URL? {
+        if let thumbnail = await existingAssetURL(
+            kind: .thumbnail,
+            for: wallpaperID,
+            snapshot: snapshot
+        ) {
+            return thumbnail
+        }
+        return await existingAssetURL(
+            kind: .original,
+            for: wallpaperID,
+            snapshot: snapshot
+        )
+    }
+
     private func existingAssetURL(kind: AssetKind, for wallpaperID: WallpaperID) async -> URL? {
         await existingAssetURL(
             kind: kind,

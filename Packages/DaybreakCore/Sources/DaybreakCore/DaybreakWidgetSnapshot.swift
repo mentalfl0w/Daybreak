@@ -25,6 +25,62 @@ public enum DaybreakWidgetLink {
     }
 }
 
+/// A validated destination shared by the mobile app and the Mac widget host.
+public enum DaybreakWidgetDestination: Equatable, Sendable {
+    case today
+    case favorites
+    case recap
+    case annualRecap
+    case onThisDay(date: LocalDate?, market: Market?)
+}
+
+public extension DaybreakWidgetLink {
+    /// Accepts only the widget URL forms produced by `DaybreakWidgetLink`.
+    static func destination(for url: URL) -> DaybreakWidgetDestination? {
+        guard url.scheme?.caseInsensitiveCompare("daybreak") == .orderedSame,
+              url.path.isEmpty,
+              url.fragment == nil,
+              url.user == nil,
+              url.password == nil,
+              url.port == nil,
+              let host = url.host?.lowercased()
+        else {
+            return nil
+        }
+
+        switch host {
+        case "today":
+            return url.query == nil ? .today : nil
+        case "favorites":
+            return url.query == nil ? .favorites : nil
+        case "recap":
+            return url.query == nil ? .recap : nil
+        case "annual-recap":
+            return url.query == nil ? .annualRecap : nil
+        case "on-this-day":
+            guard let query = url.query else {
+                return .onThisDay(date: nil, market: nil)
+            }
+            guard !query.isEmpty,
+                  let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  let items = components.queryItems,
+                  items.count == 2,
+                  Set(items.map(\.name)) == Set(["date", "market"]),
+                  let dateValue = items.first(where: { $0.name == "date" })?.value,
+                  let date = LocalDate(iso8601: dateValue),
+                  let marketValue = items.first(where: { $0.name == "market" })?.value
+            else {
+                return nil
+            }
+            let market = Market(marketValue)
+            guard market.isValid else { return nil }
+            return .onThisDay(date: date, market: market)
+        default:
+            return nil
+        }
+    }
+}
+
 /// One local image candidate before the host copies a bounded thumbnail into
 /// the shared widget cache. Favorites without a stored occurrence remain
 /// representable without inventing a date or market.

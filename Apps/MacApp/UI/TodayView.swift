@@ -179,7 +179,9 @@ struct TodayView: View {
                                 )
                             },
                             onOpen: { item in
-                                onOpenHistory(item.occurrenceID)
+                                if let occurrenceID = item.occurrenceID {
+                                    onOpenHistory(occurrenceID)
+                                }
                             }
                         )
                         .id(payload.key.description)

@@ -1,4 +1,5 @@
 import AppKit
+import DaybreakCore
 import SwiftUI
 
 @main
@@ -10,6 +11,8 @@ struct DaybreakMacApp: App {
     @State private var selection: AppSection? = .today
     @State private var pendingAction: AppPendingAction?
     @State private var settingsSection: SettingsSection = .wallpaper
+    @State private var libraryMode: LibraryBrowseMode = .gallery
+    @State private var pendingWidgetDestination: DaybreakWidgetDestination?
     @AppStorage("daybreak.interfaceLanguage") private var interfaceLanguage = "system"
 
     private var interfaceLocale: Locale {
@@ -22,11 +25,19 @@ struct DaybreakMacApp: App {
                 model: model,
                 selection: $selection,
                 pendingAction: $pendingAction,
-                settingsSection: $settingsSection
+                settingsSection: $settingsSection,
+                libraryMode: $libraryMode,
+                pendingWidgetDestination: $pendingWidgetDestination
             )
             .frame(minWidth: 960, minHeight: 680)
             .loginItemConsentSheet(loginItem)
             .environment(\.locale, interfaceLocale)
+            .onOpenURL { url in
+                guard let destination = DaybreakWidgetLink.destination(for: url) else {
+                    return
+                }
+                pendingWidgetDestination = destination
+            }
             .wallpaperConfirmationDialog(model: model)
             .background {
                 MainWindowRegistration()
@@ -521,8 +532,8 @@ final class DaybreakAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        // No URL scheme or document type is registered today, but external
-        // opens must never leave a hidden-Dock launch without a window.
+        // Widget URLs are routed by the SwiftUI scene; external opens must
+        // never leave a hidden-Dock launch without a window.
         MainWindowAccess.shared.presentMainWindow()
     }
 }

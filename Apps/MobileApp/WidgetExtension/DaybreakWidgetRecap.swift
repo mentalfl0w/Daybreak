@@ -12,13 +12,13 @@ private struct WidgetRecapMetric: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
                 .font(.caption2.weight(.medium))
-                .foregroundStyle(.white.opacity(0.78))
+                .foregroundStyle(WidgetTheme.text.opacity(0.78))
                 .lineLimit(2)
                 .minimumScaleFactor(0.75)
                 .fixedSize(horizontal: false, vertical: true)
             Text(value, format: .number)
                 .font((compact ? Font.headline : Font.title3).weight(.semibold).monospacedDigit())
-                .foregroundStyle(.white)
+                .foregroundStyle(WidgetTheme.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .allowsTightening(true)
@@ -48,14 +48,14 @@ private struct WidgetRecapSummary: View {
             ))
             .font(compact ? .title2.weight(.semibold) : .largeTitle.weight(.semibold))
             .monospacedDigit()
-            .foregroundStyle(.white)
+            .foregroundStyle(WidgetTheme.text)
             .lineLimit(1)
             .minimumScaleFactor(0.5)
             .allowsTightening(true)
 
             Text("Observed days")
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.white.opacity(0.84))
+                .foregroundStyle(WidgetTheme.text.opacity(0.84))
                 .lineLimit(2)
                 .minimumScaleFactor(0.75)
                 .fixedSize(horizontal: false, vertical: true)
@@ -63,7 +63,7 @@ private struct WidgetRecapSummary: View {
             if recap.observedDays == 0 {
                 Text("No wallpapers recorded locally this month")
                     .font(compact ? .caption : .subheadline.weight(.medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(WidgetTheme.text)
                     .lineLimit(compact ? 2 : 3)
                     .minimumScaleFactor(0.75)
                     .fixedSize(horizontal: false, vertical: true)
@@ -79,13 +79,13 @@ private struct WidgetRecapSummary: View {
             } else if recap.eligibleDays == nil {
                 Text("Coverage unavailable")
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.78))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.78))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             } else {
                 Text("No eligible days")
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.78))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.78))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
@@ -153,7 +153,7 @@ private struct MonthlyRecapPhotoTile: View {
                     .minimumScaleFactor(0.7)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(WidgetTheme.text)
             .padding(isFeatured ? 12 : 8)
         }
         .accessibilityElement(children: .ignore)
@@ -208,11 +208,11 @@ private struct MonthlyRecapEditorialView: View {
                     Spacer(minLength: 4)
                     Text(DaybreakWidgetPresentation.month(recap.rangeStart, locale: locale))
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.82))
+                        .foregroundStyle(WidgetTheme.text.opacity(0.82))
                         .lineLimit(1)
                         .minimumScaleFactor(0.65)
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(WidgetTheme.text)
 
                 if photos.isEmpty {
                     emptyPhotoContent(layout: layout, size: geometry.size)
@@ -344,7 +344,6 @@ struct RecapWidgetView: View {
                 isSmallFamily: family == .systemSmall
             )
             ZStack {
-                WidgetTheme.background
                 if let recap = entry.snapshot?.recap {
                     if family.isMaximumRecapFamily {
                         MonthlyRecapEditorialView(
@@ -368,7 +367,9 @@ struct RecapWidgetView: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()
         }
-        .containerBackground(.clear, for: .widget)
+        .containerBackground(for: .widget) {
+            WidgetTheme.background
+        }
         .widgetURL(DaybreakWidgetLink.recap)
         .environment(\.locale, entry.locale)
         .accessibilityElement(children: .contain)
@@ -394,11 +395,11 @@ struct RecapWidgetView: View {
                 Spacer(minLength: 4)
                 Text(DaybreakWidgetPresentation.month(recap.rangeStart, locale: entry.locale))
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.82))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.82))
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(WidgetTheme.text)
 
             if layout.usesHorizontalLayout {
                 HStack(alignment: .center, spacing: 12) {
@@ -444,7 +445,6 @@ struct AnnualRecapWidgetView: View {
                 isSmallFamily: family == .systemSmall
             )
             ZStack {
-                WidgetTheme.background
                 if let recap = entry.snapshot?.annualRecap {
                     if family.isMaximumRecapFamily {
                         annualEditorialContent(recap, size: geometry.size)
@@ -464,7 +464,9 @@ struct AnnualRecapWidgetView: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()
         }
-        .containerBackground(.clear, for: .widget)
+        .containerBackground(for: .widget) {
+            WidgetTheme.background
+        }
         .widgetURL(DaybreakWidgetLink.annualRecap)
         .environment(\.locale, entry.locale)
         .accessibilityElement(children: .contain)
@@ -491,11 +493,11 @@ struct AnnualRecapWidgetView: View {
                 Spacer(minLength: 4)
                 Text(verbatim: DaybreakWidgetPresentation.number(recap.rangeStart.year, locale: entry.locale))
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.82))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.82))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(WidgetTheme.text)
 
             if layout.usesHorizontalLayout, showsMonths {
                 HStack(alignment: .center, spacing: 12) {
@@ -535,21 +537,21 @@ struct AnnualRecapWidgetView: View {
             ))
             .font(compact ? .title2.weight(.semibold) : .largeTitle.weight(.semibold))
             .monospacedDigit()
-            .foregroundStyle(.white)
+            .foregroundStyle(WidgetTheme.text)
             .lineLimit(1)
             .minimumScaleFactor(0.5)
             .allowsTightening(true)
 
             Text("Observed days")
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.white.opacity(0.84))
+                .foregroundStyle(WidgetTheme.text.opacity(0.84))
                 .lineLimit(2)
                 .minimumScaleFactor(0.75)
 
             if recap.observedDays == 0 {
                 Text("No wallpapers recorded locally this year")
                     .font(compact ? .caption : .subheadline.weight(.medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(WidgetTheme.text)
                     .lineLimit(compact ? 2 : 3)
                     .minimumScaleFactor(0.75)
                     .fixedSize(horizontal: false, vertical: true)
@@ -570,13 +572,13 @@ struct AnnualRecapWidgetView: View {
             } else if recap.eligibleDays == nil {
                 Text("Coverage unavailable")
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.78))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.78))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             } else {
                 Text("No eligible days")
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.78))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.78))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
@@ -687,14 +689,14 @@ private extension AnnualRecapWidgetView {
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(WidgetTheme.text)
         .accessibilityElement(children: .combine)
     }
 
     private func annualPhotoCacheNote(compact: Bool) -> some View {
         Label("No photos from this year are cached locally", systemImage: "photo")
             .font(compact ? .caption2 : .caption)
-            .foregroundStyle(.white.opacity(0.82))
+            .foregroundStyle(WidgetTheme.text.opacity(0.82))
             .lineLimit(2)
             .minimumScaleFactor(0.7)
             .padding(.horizontal, 8)

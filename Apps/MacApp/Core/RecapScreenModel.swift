@@ -59,6 +59,16 @@ enum RecapCleanupAction: Identifiable, Equatable, Sendable {
         }
     }
 
+    var clearsWidgetThumbnails: Bool {
+        switch self {
+        case .clearUnprotectedThumbnails, .clearUnprotectedOriginals,
+             .applyDefaultLimits, .repairIndex, .removeAsset:
+            return true
+        case .clearStories, .removeFavorite:
+            return false
+        }
+    }
+
     var title: String {
         title(in: WallpaperInterfaceLocale.current)
     }
@@ -289,6 +299,7 @@ final class RecapScreenModel {
     /// Coalescing hand-off to the one sync controller. Favorite changes are
     /// synchronized content; recap and storage updates never wait for it.
     @ObservationIgnored private let noteSyncActivity: @MainActor () -> Void
+    @ObservationIgnored private let notifyWidgetDataChanged: @MainActor (Bool) -> Void
 
     private var didInitializeSelection = false
     private var loadToken = 0
@@ -301,12 +312,14 @@ final class RecapScreenModel {
         repository: WallpaperRepository,
         currentWallpaperProtection: CurrentWallpaperProtectionGate? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
-        noteSyncActivity: @escaping @MainActor () -> Void = {}
+        noteSyncActivity: @escaping @MainActor () -> Void = {},
+        notifyWidgetDataChanged: @escaping @MainActor (Bool) -> Void = { _ in }
     ) {
         self.repository = repository
         self.currentWallpaperProtection = currentWallpaperProtection
         self.now = now
         self.noteSyncActivity = noteSyncActivity
+        self.notifyWidgetDataChanged = notifyWidgetDataChanged
 
         let reference = LocalDate(date: now(), timeZone: .current)
         self.selectedYear = reference?.year ?? 1970
@@ -604,6 +617,9 @@ final class RecapScreenModel {
 
         do {
             let message = try await perform(action)
+            if action.clearsWidgetThumbnails {
+                notifyWidgetDataChanged(true)
+            }
             await reload()
             actionMessage = message
         } catch is CancellationError {

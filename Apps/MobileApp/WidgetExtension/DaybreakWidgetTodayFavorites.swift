@@ -32,7 +32,7 @@ struct TodayWidgetView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Today's wallpaper")
                             .font(layout.isCompact ? .caption2.weight(.semibold) : .caption.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.88))
+                            .foregroundStyle(WidgetTheme.text.opacity(0.88))
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                         widgetTitle(image.title)
@@ -40,7 +40,7 @@ struct TodayWidgetView: View {
                             .lineLimit(layout.isCompact ? 2 : 3)
                             .minimumScaleFactor(0.6)
                             .fixedSize(horizontal: false, vertical: true)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(WidgetTheme.text)
                         if let occurrence = image.occurrence {
                             Text(DaybreakWidgetPresentation.occurrence(
                                 occurrence,
@@ -51,19 +51,19 @@ struct TodayWidgetView: View {
                             .lineLimit(layout.isCompact ? 2 : 1)
                             .minimumScaleFactor(0.65)
                             .fixedSize(horizontal: false, vertical: true)
-                            .foregroundStyle(.white.opacity(0.9))
+                            .foregroundStyle(WidgetTheme.text.opacity(0.9))
                         } else {
                             Text("No date recorded")
                                 .font(.caption2)
                                 .lineLimit(2)
                                 .minimumScaleFactor(0.65)
-                                .foregroundStyle(.white.opacity(0.9))
+                                .foregroundStyle(WidgetTheme.text.opacity(0.9))
                         }
                         if family.hasLargeCanvas {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("Quick fact")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.88))
+                                    .foregroundStyle(WidgetTheme.text.opacity(0.88))
                                 if let quickFact = image.quickFact,
                                    !quickFact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                     Text(quickFact)
@@ -71,13 +71,13 @@ struct TodayWidgetView: View {
                                         .lineLimit(4)
                                         .minimumScaleFactor(0.75)
                                         .fixedSize(horizontal: false, vertical: true)
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(WidgetTheme.text)
                                 } else {
                                     Text("No source quick fact available")
                                         .font(.caption)
                                         .lineLimit(2)
                                         .minimumScaleFactor(0.75)
-                                        .foregroundStyle(.white.opacity(0.86))
+                                        .foregroundStyle(WidgetTheme.text.opacity(0.86))
                                 }
                             }
                             .padding(9)
@@ -96,7 +96,7 @@ struct TodayWidgetView: View {
                                 .lineLimit(2)
                                 .minimumScaleFactor(0.7)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .foregroundStyle(.white.opacity(0.78))
+                                .foregroundStyle(WidgetTheme.text.opacity(0.78))
                         }
                     }
                     .padding(layout.contentInset)
@@ -136,7 +136,6 @@ struct FavoritesWidgetView: View {
                 isSmallFamily: family == .systemSmall
             )
             ZStack {
-                WidgetTheme.background
                 if let snapshot = entry.snapshot {
                     if snapshot.totalFavoriteCount == 0 {
                         emptyState(
@@ -170,7 +169,9 @@ struct FavoritesWidgetView: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()
         }
-        .containerBackground(.clear, for: .widget)
+        .containerBackground(for: .widget) {
+            WidgetTheme.background
+        }
         .widgetURL(DaybreakWidgetLink.favorites)
         .environment(\.locale, entry.locale)
         .accessibilityElement(children: .contain)
@@ -211,7 +212,7 @@ struct FavoritesWidgetView: View {
                     .padding(.vertical, 4)
                     .background(Color.white.opacity(0.12), in: Capsule())
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(WidgetTheme.text)
             .accessibilityElement(children: .combine)
 
             if isWide, let image = images.first {
@@ -294,7 +295,7 @@ struct FavoritesWidgetView: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
-                            .foregroundStyle(.white)
+                            .foregroundStyle(WidgetTheme.text)
                             .padding(8)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                         } else {
@@ -325,7 +326,7 @@ struct FavoritesWidgetView: View {
                 .lineLimit(3)
                 .minimumScaleFactor(0.65)
                 .fixedSize(horizontal: false, vertical: true)
-                .foregroundStyle(.white)
+                .foregroundStyle(WidgetTheme.text)
             if let occurrence = image.occurrence {
                 Text(DaybreakWidgetPresentation.occurrence(
                     occurrence,
@@ -333,14 +334,14 @@ struct FavoritesWidgetView: View {
                     dateStyle: .short
                 ))
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.78))
+                .foregroundStyle(WidgetTheme.text.opacity(0.78))
                 .lineLimit(2)
                 .minimumScaleFactor(0.7)
                 .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("No date recorded")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.78))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.78))
                     .lineLimit(2)
                     .minimumScaleFactor(0.7)
             }

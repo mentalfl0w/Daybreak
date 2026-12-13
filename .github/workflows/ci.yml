@@ -123,32 +123,87 @@ jobs:
           fi
           xcodebuild "${args[@]}" build
 
-      - name: Ad hoc sign and verify macOS app
+      - name: Ad hoc sign and verify macOS app and widget
         shell: bash
         run: |
           set -euo pipefail
           app="$RUNNER_TEMP/daybreak-derived-data/Build/Products/Release/Daybreak.app"
+          extension="$app/Contents/PlugIns/DaybreakWidget.appex"
           bundle_identifier=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")
-          if [[ -z "$bundle_identifier" ]]; then
-            echo "macOS app bundle identifier is empty" >&2
+          extension_identifier=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$extension/Contents/Info.plist")
+          app_group_identifier=$(/usr/libexec/PlistBuddy -c 'Print :DaybreakWidgetAppGroupIdentifier' "$app/Contents/Info.plist")
+          extension_group_identifier=$(/usr/libexec/PlistBuddy -c 'Print :DaybreakWidgetAppGroupIdentifier' "$extension/Contents/Info.plist")
+          expected_group_identifier="group.dev.daybreak.widget"
+          if [[ -z "$bundle_identifier" || -z "$extension_identifier" ]]; then
+            echo "macOS app or widget bundle identifier is empty" >&2
+            exit 1
+          fi
+          if [[ "$app_group_identifier" != "$expected_group_identifier" || "$extension_group_identifier" != "$expected_group_identifier" ]]; then
+            echo "The macOS app and widget must retain the release App Group $expected_group_identifier" >&2
             exit 1
           fi
 
-          codesign --force --deep --sign - --identifier "$bundle_identifier" "$app"
-          codesign --verify --deep --strict "$app"
+          host_entitlements_source="$GITHUB_WORKSPACE/Apps/MacApp/DaybreakMacApp.entitlements"
+          widget_entitlements_source="$GITHUB_WORKSPACE/Apps/MacApp/DaybreakMacWidget.entitlements"
+          host_entitlements_resolved="$RUNNER_TEMP/daybreak-macos-host-resolved.entitlements"
+          widget_entitlements_resolved="$RUNNER_TEMP/daybreak-macos-widget-resolved.entitlements"
+          cp "$host_entitlements_source" "$host_entitlements_resolved"
+          cp "$widget_entitlements_source" "$widget_entitlements_resolved"
+          # codesign does not expand Xcode build-setting tokens in entitlement files.
+          /usr/libexec/PlistBuddy -c "Set :com.apple.security.application-groups:0 $app_group_identifier" "$host_entitlements_resolved"
+          /usr/libexec/PlistBuddy -c "Set :com.apple.security.application-groups:0 $extension_group_identifier" "$widget_entitlements_resolved"
+          plutil -lint "$host_entitlements_resolved" "$widget_entitlements_resolved" >/dev/null
+          host_entitlement_group=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$host_entitlements_resolved")
+          widget_entitlement_group=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$widget_entitlements_resolved")
+          if [[ "$host_entitlement_group" != "$app_group_identifier" || "$widget_entitlement_group" != "$extension_group_identifier" ]]; then
+            echo "Resolved entitlement groups do not match the built app and widget Info.plists" >&2
+            exit 1
+          fi
+          if grep -Fq '$(' "$host_entitlements_resolved" "$widget_entitlements_resolved"; then
+            echo "Resolved entitlement files still contain unexpanded build settings" >&2
+            exit 1
+          fi
+          if [[ -d "$app/Contents/Frameworks" ]]; then
+            while IFS= read -r -d '' framework; do
+              codesign --force --deep --sign - "$framework"
+            done < <(find "$app/Contents/Frameworks" -maxdepth 1 -type d -name '*.framework' -print0)
+          fi
+          codesign --force --sign - --identifier "$extension_identifier" \
+            --entitlements "$widget_entitlements_resolved" "$extension"
+          codesign --force --sign - --identifier "$bundle_identifier" \
+            --entitlements "$host_entitlements_resolved" "$app"
 
+          codesign --verify --deep --strict "$app"
           signature_details=$(codesign --display --verbose=2 "$app" 2>&1)
           signature_identifier=$(printf '%s\n' "$signature_details" | awk -F= '$1 == "Identifier" { print substr($0, index($0, "=") + 1); exit }')
+          extension_signature_details=$(codesign --display --verbose=2 "$extension" 2>&1)
+          extension_signature_identifier=$(printf '%s\n' "$extension_signature_details" | awk -F= '$1 == "Identifier" { print substr($0, index($0, "=") + 1); exit }')
           if [[ "$signature_identifier" != "$bundle_identifier" ]]; then
             echo "Expected signature identifier '$bundle_identifier', got '$signature_identifier'" >&2
             exit 1
           fi
-          if [[ "$signature_details" != *"Signature=adhoc"* ]]; then
-            echo "Expected an ad-hoc signature for $app" >&2
+          if [[ "$extension_signature_identifier" != "$extension_identifier" ]]; then
+            echo "Expected widget signature identifier '$extension_identifier', got '$extension_signature_identifier'" >&2
+            exit 1
+          fi
+          if [[ "$signature_details" != *"Signature=adhoc"* || "$extension_signature_details" != *"Signature=adhoc"* ]]; then
+            echo "Expected ad-hoc signatures for the app and widget extension" >&2
             exit 1
           fi
 
-          echo "Verified ad-hoc signature for $bundle_identifier"
+          app_entitlements=$(codesign --display --entitlements :- "$app" 2>&1 | tr -d '[:space:]')
+          extension_entitlements=$(codesign --display --entitlements :- "$extension" 2>&1 | tr -d '[:space:]')
+          required_group="<string>$expected_group_identifier</string>"
+          if [[ "$app_entitlements" != *"$required_group"* || "$extension_entitlements" != *"$required_group"* ]]; then
+            echo "The app and widget must both carry the shared App Group entitlement" >&2
+            exit 1
+          fi
+          if [[ "$extension_entitlements" != *"<key>com.apple.security.app-sandbox</key><true/>"* ]]; then
+            echo "The widget extension must retain its App Sandbox entitlement" >&2
+            exit 1
+          fi
+
+          echo "Verified ad-hoc signatures and shared App Group entitlements for $bundle_identifier and $extension_identifier"
       - name: Build iOS app without code signing
         shell: bash
         env:

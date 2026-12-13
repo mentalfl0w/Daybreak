@@ -6,17 +6,72 @@ import UIKit
 import DaybreakCore
 import SwiftUI
 
-/// A small, platform-neutral content record for the Memories prototype.
-/// The caller supplies the existing platform image loader so this view never
-/// decides whether a thumbnail or original should be decoded.
+/// A stored observation available from a gallery card.
+struct MemoryGalleryOccurrence: Hashable, Sendable, Identifiable {
+    let id: OccurrenceKey
+    let dateText: String
+    let sourceText: String
+    let title: String?
+
+    var displayText: String {
+        [dateText, sourceText, title]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+}
+
+/// A platform-neutral gallery record. The caller supplies the existing
+/// platform image loader so this view never decides which asset to decode.
 struct MemoryGalleryItem: Identifiable, Hashable, Sendable {
     let id: String
-    let occurrenceID: OccurrenceKey
+    let occurrenceID: OccurrenceKey?
+    let occurrences: [MemoryGalleryOccurrence]
     let wallpaperID: WallpaperID
     let dateText: String
     let title: String?
     let sourceText: String?
     let isFavorite: Bool
+
+    init(
+        id: String,
+        occurrenceID: OccurrenceKey?,
+        wallpaperID: WallpaperID,
+        dateText: String,
+        title: String?,
+        sourceText: String?,
+        isFavorite: Bool,
+        occurrences: [MemoryGalleryOccurrence] = []
+    ) {
+        self.id = id
+        self.occurrenceID = occurrenceID
+        self.occurrences = occurrences
+        self.wallpaperID = wallpaperID
+        self.dateText = dateText
+        self.title = title
+        self.sourceText = sourceText
+        self.isFavorite = isFavorite
+    }
+
+    init(
+        favorite entry: FavoriteEntry,
+        dateText: String,
+        title: String?,
+        sourceText: String?,
+        isFavorite: Bool = true,
+        occurrences: [MemoryGalleryOccurrence]
+    ) {
+        self.init(
+            id: entry.wallpaperID.description,
+            occurrenceID: entry.occurrences.last?.id,
+            wallpaperID: entry.wallpaperID,
+            dateText: dateText,
+            title: title,
+            sourceText: sourceText,
+            isFavorite: isFavorite,
+            occurrences: occurrences
+        )
+    }
 
     fileprivate var displayTitle: Text {
         title.map { Text(verbatim: $0) } ?? Text("未保存标题")
@@ -87,6 +142,7 @@ struct MemoryGalleryView: View {
     var viewportHeight: CGFloat? = nil
     let artwork: (MemoryGalleryItem, CGFloat) -> AnyView
     let onOpen: (MemoryGalleryItem) -> Void
+    var onOpenOccurrence: ((OccurrenceKey) -> Void)? = nil
     var onToggleFavorite: ((MemoryGalleryItem) -> Void)? = nil
     @State private var selectedID: String?
     @State private var lastSelectedID: String?
@@ -331,7 +387,8 @@ struct MemoryGalleryView: View {
                         focus: focus,
                         position: index + 1,
                         count: items.count,
-                        onOpen: { onOpen(item) },
+                        onOpen: item.occurrenceID.map { _ in { onOpen(item) } },
+                        onOpenOccurrence: onOpenOccurrence,
                         onToggleFavorite: onToggleFavorite.map { toggle in { toggle(item) } }
                     )
                     .scaleEffect(
@@ -424,7 +481,8 @@ private struct MemoryGalleryCard: View {
     let focus: CGFloat
     let position: Int
     let count: Int
-    let onOpen: () -> Void
+    let onOpen: (() -> Void)?
+    let onOpenOccurrence: ((OccurrenceKey) -> Void)?
     let onToggleFavorite: (() -> Void)?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -432,38 +490,32 @@ private struct MemoryGalleryCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topTrailing) {
-                Button(action: onOpen) {
-                    ZStack(alignment: .bottomLeading) {
-                        artwork(item, width * 1.5)
-                            .frame(width: width, height: imageHeight)
-                            .clipped()
-
-                        if !dynamicTypeSize.isAccessibilitySize {
-                            VStack(alignment: .leading, spacing: 4) {
-                                item.displayTitle.font(.headline).lineLimit(2)
-                                item.dateAndSource.font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .memoryGalleryGlass(cornerRadius: 12)
-                            .padding(10)
-                            .opacity(Double(focus * focus))
-                        }
+                if let onOpen {
+                    Button(action: onOpen) {
+                        cardArtwork
                     }
-                    .frame(width: width, height: imageHeight)
-                    .background(Color.primary.opacity(0.04))
-                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .strokeBorder(.white.opacity(0.16), lineWidth: 1)
-                    }
-                    .shadow(color: .black.opacity(0.18), radius: 20, y: 10)
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(item.spokenTitle)
+                    .accessibilityValue(item.isFavorite ? Text("\(position) / \(count), 已收藏") : Text("\(position) / \(count)"))
+                    .accessibilityHint(Text("打开这张图片的详情"))
+                } else {
+                    cardArtwork
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(item.spokenTitle)
+                        .accessibilityValue(item.isFavorite ? Text("\(position) / \(count), 已收藏") : Text("\(position) / \(count)"))
                 }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(item.spokenTitle)
-                .accessibilityValue(item.isFavorite ? Text("\(position) / \(count), 已收藏") : Text("\(position) / \(count)"))
-                .accessibilityHint(Text("打开这张图片的详情"))
+
+                if let onOpenOccurrence, item.occurrences.count > 1 {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 0) {
+                            occurrenceMenu(onOpenOccurrence)
+                            Spacer(minLength: 0)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(12)
+                }
 
                 if let onToggleFavorite {
                     Button(action: onToggleFavorite) {
@@ -476,7 +528,11 @@ private struct MemoryGalleryCard: View {
                     .buttonStyle(.plain)
                     .contentShape(Rectangle())
                     .help(item.isFavorite ? "取消收藏" : "收藏")
-                    .accessibilityLabel(Text(item.isFavorite ? "取消收藏" : "收藏"))
+                    .accessibilityLabel(
+                        item.isFavorite
+                            ? Text("取消收藏 \(item.displayTitle)")
+                            : Text("收藏")
+                    )
                     .accessibilityHint(Text("只更改收藏状态"))
                     .padding(12)
                 } else if item.isFavorite {
@@ -490,6 +546,66 @@ private struct MemoryGalleryCard: View {
                 }
             }
         }
+    }
+
+    private var cardArtwork: some View {
+        ZStack(alignment: .bottomLeading) {
+            artwork(item, width * 1.5)
+                .frame(width: width, height: imageHeight)
+                .clipped()
+
+            if !dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    item.displayTitle.font(.headline).lineLimit(2)
+                    item.dateAndSource.font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .memoryGalleryGlass(cornerRadius: 12)
+                .padding(10)
+                .opacity(Double(focus * focus))
+            }
+        }
+        .frame(width: width, height: imageHeight)
+        .background(Color.primary.opacity(0.04))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(.white.opacity(0.16), lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.18), radius: 20, y: 10)
+    }
+
+    private func occurrenceMenu(
+        _ onOpenOccurrence: @escaping (OccurrenceKey) -> Void
+    ) -> some View {
+        Menu {
+            ForEach(item.occurrences) { occurrence in
+                Button {
+                    onOpenOccurrence(occurrence.id)
+                } label: {
+                    Text(verbatim: occurrence.displayText)
+                }
+            }
+        } label: {
+            Label {
+                HStack(spacing: 6) {
+                    Text("出现次数")
+                    Text(verbatim: "\(item.occurrences.count)")
+                        .monospacedDigit()
+                }
+            } icon: {
+                Image(systemName: "clock.arrow.circlepath")
+            }
+            .font(.caption.weight(.medium))
+            .padding(8)
+            .background(.regularMaterial, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("打开这张图片的详情")
+        .accessibilityLabel(Text("出现次数"))
+        .accessibilityValue(Text(verbatim: "\(item.occurrences.count)"))
+        .accessibilityHint(Text("打开这张图片的详情"))
     }
 }
 
@@ -699,7 +815,10 @@ struct MemoryStackView: View {
 
     }
     private func historyTitle(for item: MemoryGalleryItem) -> Text {
-        Text("\(String(item.occurrenceID.localDate.year)) 年的今天")
+        guard let occurrenceID = item.occurrenceID else {
+            return item.dateAndSource
+        }
+        return Text("\(String(occurrenceID.localDate.year)) 年的今天")
     }
 
     private func advance() {
@@ -806,8 +925,8 @@ private struct MemoryStackPreviewMatrix: View {
     }
 
     private func previewArtwork(_ item: MemoryGalleryItem, _ size: CGFloat) -> AnyView {
-        let year = item.occurrenceID.localDate.year
-        let path = "/tmp/daybreak-memory-stack-preview/memory-\(year).jpg"
+        let filename = item.occurrenceID.map { "memory-\($0.localDate.year).jpg" } ?? "memory-undated.jpg"
+        let path = "/tmp/daybreak-memory-stack-preview/\\(filename)"
 #if os(macOS)
         if let image = NSImage(contentsOfFile: path) {
             return AnyView(

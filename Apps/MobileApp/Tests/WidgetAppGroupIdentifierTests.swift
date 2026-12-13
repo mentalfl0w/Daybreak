@@ -21,6 +21,36 @@ struct WidgetAppGroupIdentifierTests {
         #expect(resolved == configuredIdentifier)
     }
 
+    @Test("uses a Team ID-prefixed macOS group when its container is accessible")
+    func resolvesTeamIDPrefixedMacGroup() {
+        let teamPrefixedIdentifier = "\(signingPrefix).dev.daybreak.widget"
+        let resolved = DaybreakWidgetAppGroupIdentifier.resolve(
+            configuredIdentifier: teamPrefixedIdentifier,
+            bundleIdentifier: "dev.daybreak.mac",
+            containerIsAccessible: { $0 == teamPrefixedIdentifier },
+            defaultKeychainAccessGroup: { nil }
+        )
+
+        #expect(resolved == teamPrefixedIdentifier)
+    }
+
+    @Test("does not derive an iOS SideStore candidate from an inaccessible Team ID-prefixed group")
+    func rejectsInaccessibleTeamPrefixedGroupWithoutSideStoreFallback() {
+        var didProbeKeychain = false
+        let resolved = DaybreakWidgetAppGroupIdentifier.resolve(
+            configuredIdentifier: "\(signingPrefix).dev.daybreak.widget",
+            bundleIdentifier: bundleIdentifier,
+            containerIsAccessible: { _ in false },
+            defaultKeychainAccessGroup: {
+                didProbeKeychain = true
+                return "\(signingPrefix).\(bundleIdentifier)"
+            }
+        )
+
+        #expect(resolved == nil)
+        #expect(!didProbeKeychain)
+    }
+
     @Test("resolves SideStore's team-suffixed group from the default keychain access group")
     func resolvesSideStoreTeamSuffix() {
         let rewrittenIdentifier = "\(configuredIdentifier).\(signingPrefix)"
