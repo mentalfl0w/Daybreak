@@ -33,4 +33,86 @@ struct MemoryGallerySelectionTests {
         #expect(MemoryGallerySelection.reconcile(selectedID: entries[1].id, previousItems: entries, updatedItems: [entries[0], entries[2]]) == entries[2].id)
         #expect(MemoryGallerySelection.reconcile(selectedID: entries[1].id, previousItems: entries, updatedItems: []) == nil)
     }
+
+    @Test func favoriteItemsKeepStableIdentityAndAllObservationsWithoutInventingDates() throws {
+        let firstDate = LocalDate(year: 2026, month: 12, day: 1)!
+        let lastDate = LocalDate(year: 2026, month: 12, day: 2)!
+        let datedID = WallpaperID(source: .bing, sourceImageID: "favorite-with-history")
+        let undatedID = WallpaperID(source: .bing, sourceImageID: "favorite-without-history")
+        let extraID1 = WallpaperID(source: .bing, sourceImageID: "favorite-over-limit-1")
+        let extraID2 = WallpaperID(source: .bing, sourceImageID: "favorite-over-limit-2")
+        let observations = [
+            WallpaperOccurrence(
+                source: .bing,
+                market: .zhCN,
+                localDate: firstDate,
+                wallpaperID: datedID
+            ),
+            WallpaperOccurrence(
+                source: .bing,
+                market: .enUS,
+                localDate: firstDate,
+                wallpaperID: datedID
+            ),
+            WallpaperOccurrence(
+                source: .bing,
+                market: .zhCN,
+                localDate: lastDate,
+                wallpaperID: datedID
+            ),
+            WallpaperOccurrence(
+                source: .bing,
+                market: .zhCN,
+                localDate: firstDate,
+                wallpaperID: extraID1
+            ),
+            WallpaperOccurrence(
+                source: .bing,
+                market: .enUS,
+                localDate: lastDate,
+                wallpaperID: extraID2
+            )
+        ]
+        let recap = RecapBuilder.favorites(
+            occurrences: observations,
+            favoriteImageIDs: [datedID, undatedID, extraID1, extraID2],
+            asOf: lastDate
+        )
+        let items = recap.entries.map { entry in
+            MemoryGalleryItem(
+                favorite: entry,
+                dateText: entry.isDated ? "已有日期记录" : "无日期记录",
+                title: nil,
+                sourceText: nil,
+                occurrences: entry.occurrences.map { observation in
+                    MemoryGalleryOccurrence(
+                        id: observation.id,
+                        dateText: observation.localDate.iso8601,
+                        sourceText: observation.market.rawValue,
+                        title: nil
+                    )
+                }
+            )
+        }
+
+        let datedItem = try #require(items.first { $0.wallpaperID == datedID })
+        let undatedItem = try #require(items.first { $0.wallpaperID == undatedID })
+
+        #expect(items.count == 4)
+        #expect(Set(items.map(\.wallpaperID)) == Set([datedID, undatedID, extraID1, extraID2]))
+        #expect(datedItem.id == datedID.description)
+        #expect(datedItem.occurrenceID == datedItem.occurrences.last?.id)
+        #expect(Set(datedItem.occurrences.map(\.id)) == Set(observations.map(\.id)))
+        #expect(undatedItem.id == undatedID.description)
+        #expect(undatedItem.dateText == "无日期记录")
+        #expect(undatedItem.occurrenceID == nil)
+        #expect(undatedItem.occurrences.isEmpty)
+        #expect(
+            MemoryGallerySelection.reconcile(
+                selectedID: undatedItem.id,
+                previousItems: [undatedItem],
+                updatedItems: [undatedItem]
+            ) == undatedItem.id
+        )
+    }
 }

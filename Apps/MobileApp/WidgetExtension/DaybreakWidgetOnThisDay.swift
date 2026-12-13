@@ -29,7 +29,6 @@ struct OnThisDayWidgetView: View {
                 isSmallFamily: family == .systemSmall
             )
             ZStack {
-                WidgetTheme.background
                 if let recap = entry.snapshot?.onThisDay {
                     onThisDayContent(recap, size: geometry.size)
                 } else {
@@ -45,7 +44,9 @@ struct OnThisDayWidgetView: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()
         }
-        .containerBackground(.clear, for: .widget)
+        .containerBackground(for: .widget) {
+            WidgetTheme.background
+        }
         .widgetURL(primaryDestination)
         .environment(\.locale, entry.locale)
         .accessibilityElement(children: .contain)
@@ -226,7 +227,7 @@ struct OnThisDayWidgetView: View {
                     ? "No earlier dates are eligible yet"
                     : "No earlier wallpapers recorded for this date")
                     .font(compact ? .caption : .subheadline.weight(.medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(WidgetTheme.text)
                     .lineLimit(compact ? 3 : 4)
                     .minimumScaleFactor(0.75)
                     .fixedSize(horizontal: false, vertical: true)
@@ -261,7 +262,7 @@ struct OnThisDayWidgetView: View {
             } else {
                 Text("Open Daybreak to view these sampled wallpapers")
                     .font(compact ? .caption2 : .caption)
-                    .foregroundStyle(.white.opacity(0.82))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.82))
                     .lineLimit(2)
                     .minimumScaleFactor(0.7)
             }
@@ -292,7 +293,7 @@ private struct OnThisDayWidgetSummary: View {
                         Text("more in sample")
                     }
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.86))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.86))
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
                     .padding(.horizontal, 6)
@@ -306,18 +307,18 @@ private struct OnThisDayWidgetSummary: View {
                     dateStyle: .short
                 ))
                 .font(.caption2.monospacedDigit())
-                .foregroundStyle(.white.opacity(0.82))
+                .foregroundStyle(WidgetTheme.text.opacity(0.82))
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(WidgetTheme.text)
 
             if let eligibleYears = recap.eligibleYearCount, eligibleYears > 0 {
                 if let locallyObservedYears = recap.eligibleObservedYearCount {
                     HStack(spacing: 4) {
                         Text("Local coverage")
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.82))
+                            .foregroundStyle(WidgetTheme.text.opacity(0.82))
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                         Spacer(minLength: 0)
@@ -327,7 +328,7 @@ private struct OnThisDayWidgetSummary: View {
                             locale: locale
                         ))
                         .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(WidgetTheme.text)
                         .lineLimit(1)
                         .minimumScaleFactor(0.55)
                     }
@@ -340,20 +341,20 @@ private struct OnThisDayWidgetSummary: View {
                 } else {
                     Text("Coverage unavailable")
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.82))
+                        .foregroundStyle(WidgetTheme.text.opacity(0.82))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
             } else if recap.eligibleYearCount == 0 {
                 Text("No eligible years")
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.82))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.82))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             } else {
                 Text("Coverage unavailable")
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.82))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.82))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
@@ -362,13 +363,13 @@ private struct OnThisDayWidgetSummary: View {
                 HStack(spacing: 4) {
                     Text("Archived years")
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.82))
+                        .foregroundStyle(WidgetTheme.text.opacity(0.82))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                     Spacer(minLength: 0)
                     Text(verbatim: DaybreakWidgetPresentation.number(archivedYears, locale: locale))
                         .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(WidgetTheme.text)
                         .lineLimit(1)
                         .minimumScaleFactor(0.65)
                 }
@@ -404,7 +405,7 @@ private struct OnThisDayEditorialSummary: View {
                         .minimumScaleFactor(0.7)
                     Text(verbatim: dateAndMarket)
                         .font(compact ? .caption2 : .subheadline)
-                        .foregroundStyle(.white.opacity(0.78))
+                        .foregroundStyle(WidgetTheme.text.opacity(0.78))
                         .lineLimit(compact ? 2 : 2)
                         .minimumScaleFactor(0.65)
                 }
@@ -420,7 +421,7 @@ private struct OnThisDayEditorialSummary: View {
                     .minimumScaleFactor(0.65)
                     Text("Earlier years")
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.78))
+                        .foregroundStyle(WidgetTheme.text.opacity(0.78))
                         .lineLimit(1)
                         .minimumScaleFactor(0.65)
                 }
@@ -437,13 +438,13 @@ private struct OnThisDayEditorialSummary: View {
                     HStack(spacing: 4) {
                         Text("Local coverage")
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.78))
+                            .foregroundStyle(WidgetTheme.text.opacity(0.78))
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                         Spacer(minLength: 0)
                         Text(verbatim: coverage)
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.white)
+                            .foregroundStyle(WidgetTheme.text)
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                     }
@@ -457,19 +458,19 @@ private struct OnThisDayEditorialSummary: View {
                 } else {
                     Text("Coverage unavailable")
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.78))
+                        .foregroundStyle(WidgetTheme.text.opacity(0.78))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
             } else if recap.eligibleYearCount == 0 {
                 Text("No eligible years")
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.78))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.78))
                     .lineLimit(1)
             } else {
                 Text("Coverage unavailable")
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.78))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.78))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
@@ -478,7 +479,7 @@ private struct OnThisDayEditorialSummary: View {
                 HStack(spacing: 4) {
                     Text("Archived years")
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.78))
+                        .foregroundStyle(WidgetTheme.text.opacity(0.78))
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     Text(verbatim: DaybreakWidgetPresentation.number(archivedYears, locale: locale))
@@ -493,7 +494,7 @@ private struct OnThisDayEditorialSummary: View {
                     Text("years not shown")
                         .font(.caption2)
                 }
-                .foregroundStyle(.white.opacity(0.78))
+                .foregroundStyle(WidgetTheme.text.opacity(0.78))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .accessibilityElement(children: .combine)
@@ -504,13 +505,13 @@ private struct OnThisDayEditorialSummary: View {
                     ? "No earlier dates are eligible yet"
                     : "No earlier wallpapers recorded for this date")
                     .font(compact ? .caption2 : .caption)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(WidgetTheme.text)
                     .lineLimit(compact ? 2 : 3)
                     .minimumScaleFactor(0.72)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(WidgetTheme.text)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
     }
@@ -640,7 +641,7 @@ private struct OnThisDayEditorialRow: View {
                     dateStyle: .short
                 ))
                 .font(.caption2)
-                .foregroundStyle(.white.opacity(0.78))
+                .foregroundStyle(WidgetTheme.text.opacity(0.78))
                 .lineLimit(1)
                 .minimumScaleFactor(0.55)
             }
@@ -679,7 +680,7 @@ private struct OnThisDayImageCaption: View {
                 .font(.caption2)
                 .imageScale(.small)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(WidgetTheme.text)
         .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .accessibilityElement(children: .combine)

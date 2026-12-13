@@ -4,6 +4,12 @@
 
 本记录汇总开发历史。测试和构建条目只反映相应日期记录的证据，不能证明后续改动或所有设备场景都已验证。
 
+## 1.7.0 — 2026-12-13
+
+- 新增原生 macOS `DaybreakMacWidget` target，覆盖现有五种小组件配置及 macOS 支持的四种 system family；另新增原生收藏画廊，可浏览收藏图片并切换收藏状态。Mac 主应用和移动端共用 schema v6 快照 builder；Mac extension 使用 AppKit 解码缓存图片，点击后跳转到对应 Mac 页面。
+- Mac 主应用与 widget extension 分别配置共享 App Group 的 entitlement 文件。CI 对两者分别使用 ad-hoc 签名，不是 Team 或 Developer ID 签名。本机双进程 ad-hoc 探针验证了宿主和沙盒进程可读写同一共享容器；用户截图确认此前 Team 签名的 Mac Widget 可正常显示。
+- XcodeGen 项目生成通过。启用 Xcode 签名的定向构建在编译前因 Xcode 要求 provisioning profile 而退出；更新后的 CI 签名流程尚未运行。新非焦点窗口修复和下载包重签脚本均为 **Not tested**；用户截图不能证明这些新改动、CI 签名流程或 Widget 刷新行为已验证。
+
 ## 1.6.0 — 2026-12-13
 
 - 将可选 iOS WidgetKit extension 扩展为五种独立配置：“今日壁纸”“收藏”“本月回顾”“年度回顾”和“历史上的今天”。收藏小组件仅以真实已收藏图片组成相册叠片；本月回顾按可用尺寸排列本地覆盖、计数和已记录日期；最大尺寸的“今日壁纸”只展示严格匹配到的缓存 QuickFact，缺失时明确显示不可用。市场标识在数据中保持原样用于匹配，界面按所选语言显示本地化地区名称。小组件正文及 Gallery 名称、说明均已本地化为简体中文、英语和日语。schema v6 增加可选 QuickFact，兼容 v1-v5 快照，最多缓存 22 个图片资源；同时保留本地回顾覆盖与缩略图限制。五种小组件均支持 small、medium、large 和 extra-large，并在 iOS 27 上支持 extra-large portrait。

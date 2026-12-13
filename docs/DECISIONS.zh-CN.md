@@ -155,3 +155,15 @@
 - 后果：`DAYBREAK_WIDGET_APP_GROUP_IDENTIFIER` 和 `DAYBREAK_WIDGET_ENTITLEMENTS` 默认留空。具备 App Groups 能力的用户可在本机同时配置两项；不得提交团队或描述文件信息。
 - 测试：16 项独立快照存储测试通过。真机签名、添加小组件、视觉呈现、VoiceOver、刷新和点击跳转均为 **Not tested**。
 
+## ADR-020：macOS WidgetKit 共享快照
+
+- 日期：2026-12-13。状态：已接受；WidgetKit 系统行为尚未验证。
+- 决策：嵌入 macOS `DaybreakMacWidget` extension，复用现有五种小组件、schema v6 快照存储、投影 builder 和 SwiftUI 视图。macOS 支持 `.systemSmall`、`.systemMedium`、`.systemLarge`、`.systemExtraLarge`；图片数据在 macOS 使用 AppKit 解码。主应用在启动和加载缓存、刷新、地区或语言变化、收藏更新、同步导入及缓存清理后，从本地仓库发布快照；extension 不联网抓取内容。点击后打开 Mac 对应页面，“历史上的今天”保留已存的来源地区和日期。
+- 签名：主应用继续保持非沙盒，WidgetKit extension 启用 App Sandbox。ad-hoc 发布仍使用 `group.dev.daybreak.widget` 和各自独立的 entitlement。`codesign` 不会展开 entitlement 中的 Xcode 构建变量，因此 CI 会根据已构建 Info.plist 中的组标识生成临时 entitlement plist，校验解析结果后再签名。本机 Apple Development 构建可将组标识覆盖为 `<Team ID>.dev.daybreak.widget`；这条 profile-free macOS 路径已实现，但尚未验证。
+- 替代方案：让 extension 读取主应用的 Application Support 私有目录，或由 extension 自行联网缓存。沙盒 extension 不能依赖主应用的私有容器；extension 独立联网会破坏离线体验并重复仓库逻辑，因此不采用。
+- 证据：本机双进程探针表明，ad-hoc 签名的宿主进程与另一个带 App Sandbox 的 ad-hoc 进程可以读写同一个 App Group 容器。这只证明容器访问，不代表 WidgetKit 能发现、加载、显示或刷新实际 extension。使用旧 `group.*` 格式的 Xcode 签名构建在编译前因要求 provisioning profile 失败。新的 Team-ID 前缀免 profile 构建路径和更新后的 CI 签名流程尚未运行。
+- 风险：默认 ad-hoc `group.*` 标识不绑定签名团队，不能作为团队签名的身份边界。共享容器只存放有界小组件快照和缓存缩略图。WidgetKit 安装、可用性与刷新时间仍为 **Not tested**。
+- 后果：主应用保持非沙盒，extension 保持沙盒，并在 CI 中分别附加 entitlements。CI 手动签名前必须解析 entitlement 中的构建变量。`CODE_SIGNING_ALLOWED=NO` 构建只能编译，运行时没有 App Group 访问权限。
+- 测试：现有 deep-link 测试已扩展为覆盖两个宿主共用的解析器。未安装 macOS WidgetKit、未启动 extension，也未验证界面呈现或刷新。
+
+

@@ -36,10 +36,11 @@ struct AppShell: View {
     /// commands and cross-page entry points can target a specific tab even
     /// when Settings is already the visible section.
     @Binding var settingsSection: SettingsSection
+    @Binding var libraryMode: LibraryBrowseMode
+    @Binding var pendingWidgetDestination: DaybreakWidgetDestination?
     @State private var library: LibraryModel?
     @State private var recap: RecapScreenModel?
     @State private var pendingHistoryKey: OccurrenceKey?
-    @State private var libraryMode: LibraryBrowseMode = .gallery
     /// True while the active page's vertical scroll view is offset past its
     /// resting top edge. Only that state may reveal the window toolbar
     /// backdrop; pointer hover must never do so. Today reports this from its
@@ -50,6 +51,45 @@ struct AppShell: View {
     @Environment(\.locale) private var locale
 
     private var currentSection: AppSection { selection ?? .today }
+
+    private func openWidgetDestination(_ destination: DaybreakWidgetDestination) {
+        guard destination == .today || (library != nil && recap != nil) else {
+            return
+        }
+
+        switch destination {
+        case .today:
+            selection = .today
+        case .favorites:
+            selection = .library
+            libraryMode = .gallery
+            library?.setScope(.favorites)
+        case .recap:
+            selection = .library
+            libraryMode = .recap
+            recap?.selectSection(.monthly)
+            if let recap {
+                Task { await recap.goToCurrentMonth() }
+            }
+        case .annualRecap:
+            selection = .library
+            libraryMode = .recap
+            recap?.selectSection(.yearly)
+            if let recap {
+                Task { await recap.goToCurrentYear() }
+            }
+        case .onThisDay(let date, let market):
+            selection = .library
+            libraryMode = .calendar
+            library?.setScope(.all)
+            if let library, let date, let market {
+                Task { await library.reveal(date: date, market: market) }
+            } else if let library, let date {
+                Task { await library.reveal(date: date) }
+            }
+        }
+        pendingWidgetDestination = nil
+    }
 
     private var sectionPages: some View {
         ZStack {
@@ -145,17 +185,27 @@ struct AppShell: View {
             recap = RecapScreenModel(
                 repository: service.repository,
                 currentWallpaperProtection: model.currentWallpaperProtection,
-                noteSyncActivity: model.noteSyncActivity
+                noteSyncActivity: model.noteSyncActivity,
+                notifyWidgetDataChanged: { clearThumbnails in
+                    model.noteWidgetSnapshotChange(clearThumbnails: clearThumbnails)
+                }
             )
             if let key = pendingHistoryKey {
                 pendingHistoryKey = nil
                 await library?.reveal(date: key.localDate, market: key.market)
+            }
+            if let destination = pendingWidgetDestination {
+                openWidgetDestination(destination)
             }
         }
         .onChange(of: selection) { _, _ in
             // A page change starts at a new top edge. Do not carry Today's
             // scrolled state into a page whose scroll view has not reported.
             isTopScrollOverlap = false
+        }
+        .onChange(of: pendingWidgetDestination) { _, destination in
+            guard let destination else { return }
+            openWidgetDestination(destination)
         }
         .onChange(of: model.market) { _, market in
             library?.updateMarket(market)
@@ -165,6 +215,7 @@ struct AppShell: View {
             // in the background. Reload both repository-backed pages in place:
             // the selected month, scope, day and gallery identity stay as the
             // user left them, and no page is torn down or reset.
+            model.noteWidgetSnapshotChange()
             Task {
                 await library?.reload()
                 await recap?.reload()

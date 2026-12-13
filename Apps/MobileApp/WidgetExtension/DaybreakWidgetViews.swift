@@ -2,7 +2,11 @@ import DaybreakCore
 import Foundation
 import SwiftUI
 import WidgetKit
+#if canImport(AppKit)
+import AppKit
+#elseif canImport(UIKit)
 import UIKit
+#endif
 
 struct WidgetEditorialPhotoTile: View {
     let data: Data?
@@ -52,11 +56,11 @@ struct WidgetEditorialPhotoTile: View {
                     .minimumScaleFactor(isHero ? 0.65 : 0.55)
                 Text(occurrenceText)
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.84))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.84))
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(WidgetTheme.text)
             .padding(6)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
@@ -102,7 +106,7 @@ struct MonthlyObservationGrid: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Observed dates")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.84))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.84))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
 
@@ -111,7 +115,7 @@ struct MonthlyObservationGrid: View {
                     ForEach(0..<7, id: \.self) { index in
                         Text(weekdaySymbols[(calendar.firstWeekday - 1 + index) % 7])
                             .font(.caption2.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.62))
+                            .foregroundStyle(WidgetTheme.text.opacity(0.62))
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                             .frame(maxWidth: .infinity)
@@ -138,7 +142,7 @@ struct MonthlyObservationGrid: View {
                         Text(day, format: .number)
                             .font(.caption2.weight(isObserved ? .semibold : .regular))
                             .monospacedDigit()
-                            .foregroundStyle(.white.opacity(isObserved ? 1 : 0.58))
+                            .foregroundStyle(WidgetTheme.text.opacity(isObserved ? 1 : 0.58))
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                             .frame(width: cellSize, height: cellSize)
@@ -280,7 +284,7 @@ struct AnnualMonthGrid: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Monthly observations")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.84))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.84))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
 
@@ -310,7 +314,7 @@ struct AnnualMonthGrid: View {
                                     .minimumScaleFactor(0.65)
                             }
                         }
-                        .foregroundStyle(.white.opacity(summary == nil ? 0.6 : 1))
+                        .foregroundStyle(WidgetTheme.text.opacity(summary == nil ? 0.6 : 1))
                         .frame(maxWidth: .infinity, minHeight: cellHeight)
                         .background(Color.white.opacity(summary == nil ? 0.04 : 0.16))
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -367,8 +371,28 @@ struct WidgetImageTile<Content: View>: View {
     }
 }
 
+struct WidgetAdaptiveTextStyle: ShapeStyle {
+    private let opacity: Double
+
+    init(opacity: Double = 1) {
+        self.opacity = opacity
+    }
+
+    func opacity(_ value: Double) -> WidgetAdaptiveTextStyle {
+        WidgetAdaptiveTextStyle(opacity: opacity * value)
+    }
+
+    func resolve(in environment: EnvironmentValues) -> some ShapeStyle {
+        if environment.widgetRenderingMode == .fullColor {
+            return Color.white.opacity(opacity)
+        }
+        return Color.primary
+    }
+}
+
 enum WidgetTheme {
     static let accent = Color(red: 0.92, green: 0.76, blue: 0.53)
+    static let text = WidgetAdaptiveTextStyle()
 
     static let background = LinearGradient(
         colors: [
@@ -400,7 +424,7 @@ private struct EmptyWidgetState: View {
                     : "square.stack.3d.up.slash"
             )
             .font(.caption.weight(.semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(WidgetTheme.text)
             .multilineTextAlignment(.leading)
             .lineLimit(4)
             .minimumScaleFactor(0.75)
@@ -409,7 +433,7 @@ private struct EmptyWidgetState: View {
             if !entry.hasSharedContainer {
                 Text("Enable shared storage for Daybreak and its widget")
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.82))
+                    .foregroundStyle(WidgetTheme.text.opacity(0.82))
                     .lineLimit(3)
                     .minimumScaleFactor(0.75)
                     .fixedSize(horizontal: false, vertical: true)
@@ -435,11 +459,33 @@ func emptyState(
     )
 }
 
+private func widgetPlatformImage(_ data: Data) -> Image? {
+#if canImport(AppKit)
+    guard let image = NSImage(data: data) else { return nil }
+    return Image(nsImage: image)
+#elseif canImport(UIKit)
+    guard let image = UIImage(data: data) else { return nil }
+    return Image(uiImage: image)
+#else
+    return nil
+#endif
+}
+
+@ViewBuilder
+private func accentCompatibleImage(_ image: Image) -> some View {
+    if #available(macOS 15.0, iOS 18.0, *) {
+        image
+            .resizable()
+            .widgetAccentedRenderingMode(.desaturated)
+    } else {
+        image.resizable()
+    }
+}
+
 @ViewBuilder
 func imageBackground(_ data: Data?, symbol: String, size: CGSize) -> some View {
-    if let data, let image = UIImage(data: data) {
-        Image(uiImage: image)
-            .resizable()
+    if let data, let image = widgetPlatformImage(data) {
+        accentCompatibleImage(image)
             .scaledToFill()
             .frame(width: size.width, height: size.height, alignment: .center)
             .clipped()
@@ -449,7 +495,7 @@ func imageBackground(_ data: Data?, symbol: String, size: CGSize) -> some View {
             Image(systemName: symbol)
                 .resizable()
                 .scaledToFit()
-                .foregroundStyle(.white.opacity(0.16))
+                .foregroundStyle(WidgetTheme.text.opacity(0.16))
                 .frame(width: min(size.width * 0.45, 132), height: min(size.height * 0.5, 96))
                 .padding(14)
         }

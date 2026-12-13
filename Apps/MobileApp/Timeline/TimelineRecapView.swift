@@ -129,7 +129,9 @@ struct TimelineRecapView: View {
                 )
             },
             onOpen: { item in
-                onOpenOccurrence(item.occurrenceID)
+                if let occurrenceID = item.occurrenceID {
+                    onOpenOccurrence(occurrenceID)
+                }
             }
         )
 
@@ -310,7 +312,7 @@ struct TimelineRecapView: View {
                     Text("无日期记录")
                         .font(.subheadline.weight(.medium))
                         .accessibilityAddTraits(.isHeader)
-                    favoriteEntryGrid(undatedEntries)
+                    favoriteMemoryGallery(undatedEntries, monthID: "favorite-undated")
                 }
                 .padding(.horizontal, contentMargin)
             }
@@ -337,13 +339,7 @@ struct TimelineRecapView: View {
         _ entries: [FavoriteEntry],
         month: FavoriteMonth
     ) -> some View {
-        let galleryEntries = entries.count <= 3
-            ? entries.filter { $0.isDated && $0.markets.count == 1 }
-            : []
-        let galleryImageIDs = Set(galleryEntries.map(\.wallpaperID))
-        let gridEntries = entries.filter { !galleryImageIDs.contains($0.wallpaperID) }
-
-        return VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 TimelineDateText(locale: locale, timeZone: model.timeZone)
                     .monthName(month.month, year: month.year)
@@ -358,44 +354,45 @@ struct TimelineRecapView: View {
             .accessibilityAddTraits(.isHeader)
             .padding(.horizontal, contentMargin)
 
-            if !galleryEntries.isEmpty {
-                favoriteMemoryGallery(galleryEntries, month: month)
-            }
-            if !gridEntries.isEmpty {
-                favoriteEntryGrid(gridEntries)
-                    .padding(.horizontal, contentMargin)
-            }
+            favoriteMemoryGallery(entries, monthID: month.id)
         }
     }
 
     private func favoriteMemoryGallery(
         _ entries: [FavoriteEntry],
-        month: FavoriteMonth
+        monthID: String
     ) -> some View {
-        let items = entries.compactMap { entry -> MemoryGalleryItem? in
-            guard let occurrence = entry.occurrences.last else { return nil }
+        let items = entries.map { entry in
+            let occurrence = entry.occurrences.last
+            let marketNames = entry.markets.map {
+                TimelinePresentation.marketName(for: $0, in: locale)
+            }
+            let observations = entry.occurrences.map { occurrence in
+                MemoryGalleryOccurrence(
+                    id: occurrence.id,
+                    dateText: TimelinePresentation.fullDate(
+                        occurrence.localDate,
+                        locale: locale,
+                        timeZone: model.timeZone
+                    ),
+                    sourceText: TimelinePresentation.marketName(for: occurrence.market, in: locale),
+                    title: model.displayTitle(for: occurrence.id)
+                )
+            }
             return MemoryGalleryItem(
-                id: entry.wallpaperID.description,
-                occurrenceID: occurrence.id,
-                wallpaperID: entry.wallpaperID,
-                dateText: TimelinePresentation.fullDate(
-                    occurrence.localDate,
-                    locale: locale,
-                    timeZone: model.timeZone
-                ),
-                title: model.displayTitle(for: occurrence.id)
+                favorite: entry,
+                dateText: favoriteDateText(for: entry),
+                title: occurrence.flatMap { model.displayTitle(for: $0.id) }
                     ?? model.displayTitle(for: entry.wallpaperID),
-                sourceText: TimelinePresentation.marketShortName(
-                    for: occurrence.market,
-                    in: locale
-                ),
-                isFavorite: model.isFavorite(entry.wallpaperID)
+                sourceText: marketNames.isEmpty ? nil : marketNames.joined(separator: "，"),
+                isFavorite: model.isFavorite(entry.wallpaperID),
+                occurrences: observations
             )
         }
 
         return MemoryGalleryView(
             items: items,
-            monthID: month.id,
+            monthID: monthID,
             title: "收藏图片",
             showsHeader: false,
             contentMargin: contentMargin,
@@ -410,42 +407,39 @@ struct TimelineRecapView: View {
                 )
             },
             onOpen: { item in
-                onOpenOccurrence(item.occurrenceID)
+                if let occurrenceID = item.occurrenceID {
+                    onOpenOccurrence(occurrenceID)
+                }
             },
+            onOpenOccurrence: onOpenOccurrence,
             onToggleFavorite: { item in
                 Task { await model.toggleFavorite(item.wallpaperID) }
             }
         )
     }
 
-
-    private func favoriteEntryGrid(_ entries: [FavoriteEntry]) -> some View {
-        let isSmallSet = entries.count <= 3
-        return LazyVGrid(
-            columns: [
-                GridItem(
-                    .adaptive(
-                        minimum: isSmallSet ? 220 : 156,
-                        maximum: isSmallSet ? 340 : 260
-                    ),
-                    spacing: 10
-                )
-            ],
-            alignment: .leading,
-            spacing: 10
-        ) {
-            ForEach(entries) { entry in
-                TimelineFavoriteEntryCell(
-                    entry: entry,
-                    onOpen: {
-                        if let latest = entry.occurrences.last {
-                            onOpenOccurrence(latest.id)
-                        }
-                    }
-                )
-            }
+    private func favoriteDateText(for entry: FavoriteEntry) -> String {
+        guard let first = entry.firstObservedDate,
+              let latest = entry.latestObservedDate
+        else {
+            return MobileLocalizedString.resolve("无日期记录", locale: locale)
         }
+
+        let firstText = TimelinePresentation.fullDate(
+            first,
+            locale: locale,
+            timeZone: model.timeZone
+        )
+        guard first != latest else { return firstText }
+
+        let latestText = TimelinePresentation.fullDate(
+            latest,
+            locale: locale,
+            timeZone: model.timeZone
+        )
+        return "\(firstText) – \(latestText)"
     }
+
 
     private func favoriteSummary(_ data: TimelineFavoritesRecapData) -> some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -614,99 +608,4 @@ struct TimelineCoverageNote: View {
 
 // MARK: - Favorites
 
-struct TimelineFavoriteEntryCell: View {
-    let entry: FavoriteEntry
-    let onOpen: () -> Void
 
-    @Environment(TimelineModel.self) private var model
-    @Environment(\.locale) private var locale
-
-    var body: some View {
-        let latestKey = entry.occurrences.last?.id
-        let title = latestKey.flatMap { model.displayTitle(for: $0) }
-            ?? model.displayTitle(for: entry.wallpaperID)
-        let actionTitle = title ?? MobileLocalizedString.resolve("未保存标题", locale: locale)
-        ZStack(alignment: .topTrailing) {
-            Button(action: onOpen) {
-                VStack(alignment: .leading, spacing: 5) {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color(uiColor: .secondarySystemFill))
-                        .aspectRatio(3.0 / 2.0, contentMode: .fit)
-                        .overlay {
-                            TimelineThumbnailView(
-                                wallpaperID: entry.wallpaperID,
-                                maxPixelSize: 320,
-                                showsPlaceholder: false
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                        .overlay {
-                            if !entry.isDated {
-                                Label("无日期记录", systemImage: "questionmark.folder")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-
-                    Text(title ?? MobileLocalizedString.resolve("未保存标题", locale: locale))
-                        .font(.caption)
-                        .lineLimit(1)
-                        .foregroundStyle(title == nil ? .secondary : .primary)
-
-                    HStack(spacing: 4) {
-                        if let latest = entry.latestObservedDate {
-                            TimelineDateText(locale: locale, timeZone: model.timeZone)
-                                .short(latest)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        if entry.markets.count > 1 {
-                            TimelineBadge(
-                                Text("\(entry.markets.count) 个地区"),
-                                systemImage: "globe"
-                            )
-                        }
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-            .disabled(!entry.isDated)
-
-            Button {
-                Task { await model.toggleFavorite(entry.wallpaperID) }
-            } label: {
-                Image(systemName: "heart.fill")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.pink)
-                    .padding(9)
-                    .background(.regularMaterial, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .disabled(model.isUpdatingFavorite(entry.wallpaperID))
-            .help("取消收藏")
-            .accessibilityLabel(Text("取消收藏 \(actionTitle)"))
-            .accessibilityHint(Text("只更改收藏状态"))
-            .padding(8)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(verbatim: accessibilityLabel(title: title)))
-        .accessibilityValue(entry.isDated ? Text("有日期记录") : Text("没有日期记录"))
-    }
-
-    private func accessibilityLabel(title: String?) -> String {
-        let display = title ?? MobileLocalizedString.resolve("未保存标题", locale: locale)
-        if let latest = entry.latestObservedDate {
-            let date = TimelinePresentation.fullDate(latest, locale: locale, timeZone: model.timeZone)
-            var parts = [display, date]
-            if entry.markets.count > 1 {
-                parts.append(
-                    entry.markets
-                        .map { TimelinePresentation.marketName(for: $0, in: locale) }
-                        .joined(separator: "，")
-                )
-            }
-            return parts.joined(separator: "，")
-        }
-        return "\(display)，\(MobileLocalizedString.resolve("没有日期记录", locale: locale))"
-    }
-}

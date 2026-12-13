@@ -26,8 +26,12 @@ struct DaybreakWidgetEntry: TimelineEntry {
 }
 
 private struct DaybreakWidgetProvider: TimelineProvider {
-    private static let sharedStore = DaybreakWidgetAppGroupIdentifier.resolve()
-        .flatMap { DaybreakWidgetSnapshotStore(appGroupIdentifier: $0) }
+    /// Resolve per entry so a transient container failure does not persist for
+    /// the lifetime of a WidgetKit provider instance.
+    private static func resolveStore() -> DaybreakWidgetSnapshotStore? {
+        DaybreakWidgetAppGroupIdentifier.resolve()
+            .flatMap { DaybreakWidgetSnapshotStore(appGroupIdentifier: $0) }
+    }
 
     let kind: DaybreakWidgetKind
 
@@ -64,7 +68,7 @@ private struct DaybreakWidgetProvider: TimelineProvider {
 
     private func makeEntry(family: WidgetFamily) -> DaybreakWidgetEntry {
         let now = Date()
-        guard let store = Self.sharedStore else {
+        guard let store = Self.resolveStore() else {
             return DaybreakWidgetEntry(
                 date: now,
                 snapshot: nil,
@@ -123,8 +127,17 @@ private struct DaybreakWidgetProvider: TimelineProvider {
 }
 
 extension WidgetFamily {
+    private var isExtraLargePortrait: Bool {
+#if os(iOS)
+        if #available(iOS 27.0, *) {
+            return self == .systemExtraLargePortrait
+        }
+#endif
+        return false
+    }
+
     var maximumFavoriteImages: Int {
-        if #available(iOS 27.0, *), self == .systemExtraLargePortrait {
+        if isExtraLargePortrait {
             return 6
         }
         switch self {
@@ -137,7 +150,7 @@ extension WidgetFamily {
     }
 
     var favoriteColumns: Int {
-        if #available(iOS 27.0, *), self == .systemExtraLargePortrait {
+        if isExtraLargePortrait {
             return 2
         }
         switch self {
@@ -149,7 +162,7 @@ extension WidgetFamily {
     }
 
     var maximumOnThisDayImages: Int {
-        if #available(iOS 27.0, *), self == .systemExtraLargePortrait {
+        if isExtraLargePortrait {
             return DaybreakWidgetSnapshotStore.maximumOnThisDayImages
         }
         switch self {
@@ -162,7 +175,7 @@ extension WidgetFamily {
     }
 
     var isMaximumRecapFamily: Bool {
-        if #available(iOS 27.0, *), self == .systemExtraLargePortrait {
+        if isExtraLargePortrait {
             return true
         }
         return self == .systemExtraLarge
@@ -173,7 +186,7 @@ extension WidgetFamily {
     }
 
     var recapMonthColumns: Int {
-        if #available(iOS 27.0, *), self == .systemExtraLargePortrait {
+        if isExtraLargePortrait {
             return 6
         }
         switch self {
@@ -183,7 +196,7 @@ extension WidgetFamily {
     }
 
     var hasLargeCanvas: Bool {
-        if #available(iOS 27.0, *), self == .systemExtraLargePortrait {
+        if isExtraLargePortrait {
             return true
         }
         return self == .systemLarge || self == .systemExtraLarge
@@ -267,6 +280,7 @@ private struct DaybreakOnThisDayWidget: Widget {
 
 private enum DaybreakWidgetFamilies {
     static var supported: [WidgetFamily] {
+#if os(iOS)
         if #available(iOS 27.0, *) {
             return [
                 .systemSmall,
@@ -276,6 +290,7 @@ private enum DaybreakWidgetFamilies {
                 .systemExtraLargePortrait
             ]
         }
+#endif
         return [.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge]
     }
 }

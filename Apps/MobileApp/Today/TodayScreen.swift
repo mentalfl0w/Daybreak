@@ -247,9 +247,10 @@ struct TodayScreen: View {
                         )
                     },
                     onOpen: { item in
+                        guard let occurrenceID = item.occurrenceID else { return }
                         navigation.openTimeline(
-                            date: item.occurrenceID.localDate,
-                            market: item.occurrenceID.market
+                            date: occurrenceID.localDate,
+                            market: occurrenceID.market
                         )
                     }
                 )

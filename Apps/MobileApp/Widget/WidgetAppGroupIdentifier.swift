@@ -3,10 +3,9 @@ import Foundation
 import Security
 
 /// Resolves the configured widget group in the running signing environment.
-/// SideStore appends its Team ID to custom App Group identifiers, while normal
-/// Xcode signing keeps the configured identifier unchanged. The container
-/// accessibility check is authoritative; the Keychain prefix is only used to
-/// form a SideStore candidate, never treated as proof of an entitlement.
+/// macOS also supports a Team-ID-prefixed group identifier without the `group.`
+/// prefix for profile-free access. The container check is authoritative;
+/// Keychain metadata only forms an iOS SideStore candidate, never proof of access.
 enum DaybreakWidgetAppGroupIdentifier {
     static let infoDictionaryKey = "DaybreakWidgetAppGroupIdentifier"
     static let keychainProbeService = "dev.daybreak.widget.app-group-probe"
@@ -25,7 +24,8 @@ enum DaybreakWidgetAppGroupIdentifier {
             return baseIdentifier
         }
 
-        guard let bundleIdentifier = normalizedBundleIdentifier(bundleIdentifier),
+        guard baseIdentifier.hasPrefix("group."),
+              let bundleIdentifier = normalizedBundleIdentifier(bundleIdentifier),
               let accessGroup = defaultKeychainAccessGroup(),
               let prefix = appIdentifierPrefix(
                 in: accessGroup,
@@ -43,7 +43,13 @@ enum DaybreakWidgetAppGroupIdentifier {
         bundle: Bundle = .main,
         fileManager: FileManager = .default
     ) -> String? {
-        resolve(
+        let keychainAccessGroup: () -> String?
+#if os(iOS)
+        keychainAccessGroup = Self.defaultKeychainAccessGroup
+#else
+        keychainAccessGroup = { nil }
+#endif
+        return resolve(
             configuredIdentifier: bundle.object(
                 forInfoDictionaryKey: infoDictionaryKey
             ) as? String,
@@ -58,7 +64,7 @@ enum DaybreakWidgetAppGroupIdentifier {
                 _ = store
                 return true
             },
-            defaultKeychainAccessGroup: Self.defaultKeychainAccessGroup
+            defaultKeychainAccessGroup: keychainAccessGroup
         )
     }
 
@@ -86,8 +92,7 @@ enum DaybreakWidgetAppGroupIdentifier {
 
     private static func normalizedGroupIdentifier(_ identifier: String?) -> String? {
         guard let identifier = identifier?.trimmingCharacters(in: .whitespacesAndNewlines),
-              identifier.hasPrefix("group."),
-              identifier.count > "group.".count,
+              !identifier.isEmpty,
               identifier.unicodeScalars.allSatisfy({
                   CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_")
                       .contains($0)
@@ -95,6 +100,16 @@ enum DaybreakWidgetAppGroupIdentifier {
         else {
             return nil
         }
+
+        let hasGroupPrefix = identifier.hasPrefix("group.")
+            && identifier.count > "group.".count
+        let teamIdentifierCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+        let hasTeamIdentifierPrefix = identifier.count > 11
+            && identifier.dropFirst(10).first == "."
+            && identifier.prefix(10).unicodeScalars.allSatisfy({
+                teamIdentifierCharacters.contains($0)
+            })
+        guard hasGroupPrefix || hasTeamIdentifierPrefix else { return nil }
         return identifier
     }
 

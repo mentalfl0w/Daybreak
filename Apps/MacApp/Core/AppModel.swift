@@ -462,6 +462,9 @@ final class AppModel {
 
     private let defaults: UserDefaults
     private let imageLoader = ImageAssetLoader()
+    @ObservationIgnored private let widgetSnapshotPublisher = WidgetSnapshotPublisher()
+    @ObservationIgnored private var widgetSnapshotGeneration: UInt64 = 0
+    @ObservationIgnored private var widgetThumbnailsMustClear = false
     private let wallpaper: any MacWallpaperIntegrating
     private let now: @Sendable () -> Date
     private let repositoryDirectory: URL
@@ -874,6 +877,7 @@ final class AppModel {
             loadState = payload == nil ? .empty : .ready
         }
 
+        scheduleWidgetSnapshotPublication()
         let shouldReloadCache = !isRefreshing && service != nil
         Task { [weak self] in
             guard let self else { return }
@@ -964,8 +968,91 @@ final class AppModel {
     /// library and recap models. Never blocks local business and never changes
     /// a wallpaper or a permission.
     func noteSyncActivity() {
+        scheduleWidgetSnapshotPublication()
         guard let syncController else { return }
         Task { await syncController.noteForegroundActivity() }
+    }
+
+    func noteWidgetSnapshotChange(clearThumbnails: Bool = false) {
+        scheduleWidgetSnapshotPublication(clearThumbnails: clearThumbnails)
+    }
+
+    private func scheduleWidgetSnapshotPublication(clearThumbnails: Bool = false) {
+        if clearThumbnails {
+            widgetThumbnailsMustClear = true
+        }
+        widgetSnapshotGeneration &+= 1
+        let generation = widgetSnapshotGeneration
+        let publisher = widgetSnapshotPublisher
+
+        Task { [weak self] in
+            guard let self,
+                  let service = self.service,
+                  await publisher.isConfigured(),
+                  self.widgetSnapshotGeneration == generation,
+                  let publication = await self.makeWidgetSnapshotPublication(service: service),
+                  self.widgetSnapshotGeneration == generation
+            else {
+                return
+            }
+
+            let mustClearThumbnails = self.widgetThumbnailsMustClear
+            let didPublish = await publisher.publish(
+                publication,
+                generation: generation,
+                clearThumbnails: mustClearThumbnails
+            )
+            if didPublish,
+               mustClearThumbnails,
+               self.widgetSnapshotGeneration == generation {
+                self.widgetThumbnailsMustClear = false
+            }
+        }
+    }
+
+    private func makeWidgetSnapshotPublication(
+        service: TodayService
+    ) async -> WidgetSnapshotPublication? {
+        let repository = service.repository
+        let repositorySnapshot = await repository.snapshot()
+        guard let asOf = WallpaperDailyRefreshPolicy.marketDate(
+            at: now(),
+            market: market
+        ) else {
+            return nil
+        }
+
+        let todaySource: WidgetSnapshotImageSource?
+        if let payload, payload.market == market {
+            todaySource = WidgetSnapshotImageSource(
+                wallpaperID: payload.wallpaperID,
+                occurrence: payload.occurrence,
+                title: payload.title,
+                thumbnailURL: payload.thumbnailURL,
+                credit: payload.copyright,
+                quickFact: payload.storyMatch?.availableQuickFact(
+                    for: payload.occurrence,
+                    metadata: payload.metadata
+                )
+            )
+        } else {
+            todaySource = nil
+        }
+
+        let storedLanguage = defaults.string(forKey: "daybreak.interfaceLanguage")
+        let languageIdentifier = storedLanguage == "system" ? nil : storedLanguage
+        return await DaybreakWidgetSnapshotBuilder.makePublication(
+            repository: repositorySnapshot,
+            market: market,
+            asOf: asOf,
+            today: todaySource,
+            interfaceLanguageIdentifier: languageIdentifier
+        ) { wallpaperID in
+            await service.cachedWidgetImageURL(
+                for: wallpaperID,
+                snapshot: repositorySnapshot
+            )
+        }
     }
 
     /// Local sync state lives next to the repository under Application
@@ -988,12 +1075,14 @@ final class AppModel {
             loadState = .ready
             errorMessage = nil
             await loadImages(for: cached)
+            scheduleWidgetSnapshotPublication()
         } else {
             guard currentGeneration == generation else { return }
             payload = nil
             previewImage = nil
             originalImage = nil
             loadState = .empty
+            scheduleWidgetSnapshotPublication()
         }
     }
 

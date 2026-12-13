@@ -190,7 +190,7 @@ struct RecapView: View {
         case .yearly:
             insetContent(VStack(alignment: .leading, spacing: 26) { yearlyContent() })
         case .favorites:
-            favoritesContent(width: width)
+            favoritesContent()
         }
     }
 
@@ -287,7 +287,9 @@ struct RecapView: View {
                     )
                 },
                 onOpen: { item in
-                    onOpenOccurrence(item.occurrenceID)
+                    if let occurrenceID = item.occurrenceID {
+                        onOpenOccurrence(occurrenceID)
+                    }
                 }
             )
         }
@@ -591,13 +593,13 @@ struct RecapView: View {
     // MARK: Favorites
 
     @ViewBuilder
-    private func favoritesContent(width: CGFloat) -> some View {
+    private func favoritesContent() -> some View {
         if let recap = model.favoriteRecap {
             if recap.entries.isEmpty {
                 insetContent(emptyFavoritesState)
             } else {
                 VStack(alignment: .leading, spacing: 20) {
-                    favoritePhotos(recap, width: width)
+                    favoritePhotos(recap)
                     insetContent(FavoriteSummaryCard(recap: recap))
                 }
             }
@@ -608,9 +610,8 @@ struct RecapView: View {
         }
     }
 
-    private func favoritePhotos(_ recap: FavoriteRecap, width: CGFloat) -> some View {
+    private func favoritePhotos(_ recap: FavoriteRecap) -> some View {
         let entriesByMonth = favoriteEntriesByMonth(recap)
-        let datedEntries = recap.months.flatMap { entriesByMonth[$0.id] ?? [] }
         let undatedEntries = recap.entries.filter { !$0.isDated }
 
         return VStack(alignment: .leading, spacing: 18) {
@@ -620,25 +621,19 @@ struct RecapView: View {
                     .accessibilityAddTraits(.isHeader)
             )
 
-            if !datedEntries.isEmpty {
-                if datedEntries.count <= 3 {
-                    favoriteMemoryGallery(datedEntries)
-                } else {
-                    ForEach(recap.months) { month in
-                        if let entries = entriesByMonth[month.id], !entries.isEmpty {
-                            insetContent(VStack(alignment: .leading, spacing: 10) {
-                                Text(RecapCopy.monthTitle(
-                                    year: month.year,
-                                    month: month.month,
-                                    locale: locale
-                                ))
-                                .font(.headline)
-                                .accessibilityAddTraits(.isHeader)
+            ForEach(recap.months) { month in
+                if let entries = entriesByMonth[month.id], !entries.isEmpty {
+                    insetContent(VStack(alignment: .leading, spacing: 10) {
+                        Text(RecapCopy.monthTitle(
+                            year: month.year,
+                            month: month.month,
+                            locale: locale
+                        ))
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
 
-                                favoriteEntryGrid(entries, width: width)
-                            })
-                        }
-                    }
+                        favoriteMemoryGallery(entries, monthID: month.id)
+                    })
                 }
             }
 
@@ -647,37 +642,44 @@ struct RecapView: View {
                     Text("无日期记录")
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
-                    favoriteEntryGrid(undatedEntries, width: width)
+                    favoriteMemoryGallery(undatedEntries, monthID: "favorite-undated")
                 })
             }
         }
     }
 
     @ViewBuilder
-    private func favoriteMemoryGallery(_ entries: [FavoriteEntry]) -> some View {
-        let items = entries.compactMap { entry -> MemoryGalleryItem? in
-            guard let occurrence = model.latestOccurrence(for: entry) else {
-                return nil
+    private func favoriteMemoryGallery(_ entries: [FavoriteEntry], monthID: String) -> some View {
+        let items = entries.map { entry in
+            let occurrence = model.latestOccurrence(for: entry)
+            let observations = entry.occurrences.map { observation in
+                MemoryGalleryOccurrence(
+                    id: observation.id,
+                    dateText: observation.localDate.iso8601,
+                    sourceText: RecapCopy.marketLabel(observation.market, in: locale),
+                    title: model.title(for: observation)
+                        ?? MacLocalizedString.resolve("来源未提供标题", locale: locale)
+                )
             }
-
             return MemoryGalleryItem(
-                id: "favorite-\(entry.wallpaperID.description)",
-                occurrenceID: occurrence.id,
-                wallpaperID: entry.wallpaperID,
+                favorite: entry,
                 dateText: RecapCopy.favoriteDateRange(entry),
-                title: model.title(for: occurrence) ?? model.title(for: entry.wallpaperID),
+                title: occurrence.flatMap { model.title(for: $0) }
+                    ?? model.title(for: entry.wallpaperID)
+                    ?? MacLocalizedString.resolve("来源未提供标题", locale: locale),
                 sourceText: RecapCopy.marketsLabel(entry.markets, in: locale),
-                isFavorite: true
+                isFavorite: model.isFavorite(entry.wallpaperID),
+                occurrences: observations
             )
         }
 
         if !items.isEmpty {
             MemoryGalleryView(
                 items: items,
-                monthID: "favorite-photos",
+                monthID: monthID,
                 title: "收藏图片",
                 showsHeader: false,
-                contentMargin: (viewportWidth - contentWidth) / 2,
+                contentMargin: 0,
                 viewportHeight: viewportHeight,
                 artwork: { item, maxPixelSize in
                     AnyView(
@@ -691,8 +693,11 @@ struct RecapView: View {
                     )
                 },
                 onOpen: { item in
-                    onOpenOccurrence(item.occurrenceID)
+                    if let occurrenceID = item.occurrenceID {
+                        onOpenOccurrence(occurrenceID)
+                    }
                 },
+                onOpenOccurrence: onOpenOccurrence,
                 onToggleFavorite: { item in
                     model.requestRemoveFavorite(item.wallpaperID)
                 }
@@ -717,28 +722,6 @@ struct RecapView: View {
         return entriesByMonth
     }
 
-    private func favoriteEntryGrid(_ entries: [FavoriteEntry], width: CGFloat) -> some View {
-        let isSmallSet = entries.count <= 3
-        return LazyVGrid(
-            columns: cardColumns(
-                for: width,
-                minimumItemWidth: isSmallSet ? 300 : 230,
-                maximumColumns: isSmallSet ? 2 : 4,
-                spacing: 14
-            ),
-            alignment: .leading,
-            spacing: 14
-        ) {
-            ForEach(entries) { entry in
-                FavoriteTile(
-                    entry: entry,
-                    model: model,
-                    appModel: nil,
-                    onOpenOccurrence: onOpenOccurrence
-                )
-            }
-        }
-    }
 
     @ViewBuilder
     private var emptyFavoritesState: some View {

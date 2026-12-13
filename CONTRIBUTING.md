@@ -30,6 +30,10 @@ xcodebuild -project Daybreak.xcodeproj -scheme DaybreakMobile \\
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
 
+<a id="widget-signing-and-verification"></a>
+
+## Widget signing and verification
+
 ### Optional WidgetKit App Group
 
 The `DaybreakMobile` scheme embeds a small WidgetKit extension. App Group
@@ -62,6 +66,282 @@ On This Day links to the exact stored market-local date shown by the selected
 image. Real-device signing, App Group provisioning, widget refresh and
 tap-through remain **Not tested**.
 
+For SideStore, select `Keep App Extensions (Register App ID for Each Extension)`
+when you re-sign the iOS app. This option keeps each extension and registers its
+App ID. It does not prove that SideStore can sign Daybreak's App Group
+entitlement or that the widget can read the shared cache. SideStore signing,
+App Group access, widget refresh and tap-through on a real device remain
+**Not tested**.
+### macOS WidgetKit
+
+The `Daybreak` scheme embeds `DaybreakMacWidget`. It exposes Today, Favorites,
+Monthly Recap, Annual Recap, and On This Day on the desktop and in Notification
+Center, using `.systemSmall`, `.systemMedium`, `.systemLarge`, and
+`.systemExtraLarge` (which Apple supports on macOS). The extension reuses the
+mobile widget views and decodes cached image data with `NSImage`. Taps use the
+same validated `daybreak://` destinations and open the corresponding Mac page;
+On This Day preserves the stored market-local date and market.
+
+The Mac host publishes the schema-v6 local snapshot after repository load and
+refresh, market or interface-language changes, favorites and folder-sync
+updates, and cache invalidation. It copies only bounded cached thumbnails into
+the shared container before atomically replacing the snapshot; neither the host
+publisher nor the extension fetches network content. WidgetKit controls refresh
+timing. The host requests timeline reloads after changes, and the timeline has
+a six-hour fallback.
+
+The host remains unsandboxed to preserve existing Mac file access. The
+WidgetKit extension is sandboxed. The host entitlement contains only
+`com.apple.security.application-groups`; the extension entitlement contains the
+same group plus `com.apple.security.app-sandbox = true`. The target settings
+point to `Apps/MacApp/DaybreakMacApp.entitlements` and
+`Apps/MacApp/DaybreakMacWidget.entitlements`.
+
+The XcodeGen project defaults both Mac targets to `group.dev.daybreak.widget`
+for CI. CI builds unsigned, expands the entitlement token, then signs embedded
+frameworks, the extension, and the host in that order with ad-hoc signatures.
+Those signatures verify the package and entitlement contents. They do not
+establish runtime access to the Team ID-prefixed App Group. An unsigned build
+can compile the widget but cannot share its runtime container.
+
+#### Local Apple Development signing
+
+Use an Apple Development identity and its private key that already exist in
+your login keychain. This procedure does not export or upload the certificate
+or private key. First inspect the valid signing identities:
+
+```sh
+security find-identity -v -p codesigning
+```
+
+The output shows an identity hash and a certificate name. Set
+`SIGNING_IDENTITY` to the 40-character hash for the Apple Development identity.
+Do not use the ID in parentheses as the Team ID: it can differ from the
+certificate's signing Team ID. The commands below determine the Team ID from a
+signed temporary executable.
+
+Run these commands from the repository root. Replace the identity placeholder:
+
+```sh
+set -euo pipefail
+
+SIGNING_IDENTITY="YOUR_40_CHARACTER_IDENTITY_HASH"
+ENTITLEMENTS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/daybreak-entitlements.XXXXXX")"
+cp /usr/bin/true "$ENTITLEMENTS_DIR/signing-probe"
+codesign --force --sign "$SIGNING_IDENTITY" "$ENTITLEMENTS_DIR/signing-probe"
+TEAM_ID="$(codesign -dv "$ENTITLEMENTS_DIR/signing-probe" 2>&1 | awk -F= '$1 == "TeamIdentifier" { print $2; exit }')"
+[[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || { echo "Could not determine signing Team ID" >&2; exit 1; }
+APP_GROUP_ID="${TEAM_ID}.dev.daybreak.widget"
+DERIVED_DATA="$(mktemp -d "${TMPDIR:-/tmp}/daybreak-derived.XXXXXX")"
+
+xcodebuild -project Daybreak.xcodeproj -scheme Daybreak \
+  -configuration Debug -destination 'platform=macOS' \
+  -derivedDataPath "$DERIVED_DATA" \
+  "DAYBREAK_MAC_APP_GROUP_IDENTIFIER=$APP_GROUP_ID" \
+  CODE_SIGNING_ALLOWED=NO build
+
+APP="$DERIVED_DATA/Build/Products/Debug/Daybreak.app"
+EXT="$APP/Contents/PlugIns/DaybreakWidget.appex"
+HOST_ENTITLEMENTS="$ENTITLEMENTS_DIR/host.entitlements"
+WIDGET_ENTITLEMENTS="$ENTITLEMENTS_DIR/widget.entitlements"
+
+cp Apps/MacApp/DaybreakMacApp.entitlements "$HOST_ENTITLEMENTS"
+cp Apps/MacApp/DaybreakMacWidget.entitlements "$WIDGET_ENTITLEMENTS"
+/usr/libexec/PlistBuddy -c "Set :com.apple.security.application-groups:0 $APP_GROUP_ID" "$HOST_ENTITLEMENTS"
+/usr/libexec/PlistBuddy -c "Set :com.apple.security.application-groups:0 $APP_GROUP_ID" "$WIDGET_ENTITLEMENTS"
+plutil -lint "$HOST_ENTITLEMENTS" "$WIDGET_ENTITLEMENTS"
+
+if [[ -d "$APP/Contents/Frameworks" ]]; then
+  for framework in "$APP/Contents/Frameworks/"*.framework; do
+    [[ -d "$framework" ]] || continue
+    codesign --force --deep --sign "$SIGNING_IDENTITY" "$framework"
+  done
+fi
+
+codesign --force --sign "$SIGNING_IDENTITY" \
+  --identifier dev.daybreak.mac.widget \
+  --entitlements "$WIDGET_ENTITLEMENTS" "$EXT"
+codesign --force --sign "$SIGNING_IDENTITY" \
+  --identifier dev.daybreak.mac \
+  --entitlements "$HOST_ENTITLEMENTS" "$APP"
+
+codesign --verify --strict --verbose=2 "$EXT"
+codesign --verify --deep --strict --verbose=2 "$APP"
+codesign --display --verbose=2 "$APP" 2>&1
+codesign --display --verbose=2 "$EXT" 2>&1
+codesign --display --entitlements :- "$APP"
+codesign --display --entitlements :- "$EXT"
+```
+
+The project entitlements contain `$(DAYBREAK_MAC_APP_GROUP_IDENTIFIER)`.
+`codesign` does not expand Xcode build-setting tokens, so the commands copy
+each file and replace the App Group value before signing. The host receives
+only the App Group entitlement; the extension receives that group and App
+Sandbox. The command signs each embedded framework first, then
+`DaybreakWidget.appex`, then `Daybreak.app`. Do not use `--deep` to sign the
+top-level app.
+
+A local probe with Apple Development-signed processes and the real
+Team-ID-prefixed group confirmed shared-container access on this Mac. This
+checks container access only; it does not prove WidgetKit can discover, load,
+display, or refresh the real extension. Widget installation, visual
+presentation, refresh timing, and tap-through remain **Not tested**.
+
+<a id="resign-downloaded-macos-app"></a>
+
+#### Re-sign a downloaded macOS app for WidgetKit
+
+Use this only for a release that includes `DaybreakWidget.appex` and supports the Team-ID-prefixed group `TEAM_ID.dev.daybreak.widget` through `DaybreakWidgetAppGroupIdentifier` in both Info.plists. Older releases without these pieces are unsupported; stop if the checks below fail.
+
+The procedure re-signs a separate copy and never installs or launches it. Re-signing replaces the distributor's signature; macOS privacy or Keychain authorization may change, and Sparkle updates may overwrite the copy or behave differently. Do not assume permissions or automatic updates will persist. Actual WidgetKit discovery, display, and refresh remain **Not tested**.
+
+First find an Apple Development identity and set its 40-character hash below. Extract the downloaded ZIP or DMG first, then set `INPUT_APP` to its `Daybreak.app` path. The script creates a unique output directory and refuses to overwrite an existing app.
+
+```sh
+#!/bin/bash
+set -euo pipefail
+
+security find-identity -v -p codesigning
+SIGNING_IDENTITY="YOUR_40_CHARACTER_IDENTITY_HASH"
+INPUT_APP="/path/to/unpacked/Daybreak.app"
+
+[[ -d "$INPUT_APP" && -f "$INPUT_APP/Contents/Info.plist" ]] || {
+  echo "Set INPUT_APP to an extracted Daybreak.app" >&2
+  exit 1
+}
+
+OUTPUT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/daybreak-resigned.XXXXXX")"
+OUTPUT_APP="$OUTPUT_DIR/Daybreak.app"
+[[ ! -e "$OUTPUT_APP" ]] || {
+  echo "Refusing to overwrite: $OUTPUT_APP" >&2
+  exit 1
+}
+ditto "$INPUT_APP" "$OUTPUT_APP"
+
+PROBE="$OUTPUT_DIR/signing-probe"
+cp /usr/bin/true "$PROBE"
+codesign --force --sign "$SIGNING_IDENTITY" "$PROBE"
+TEAM_ID="$(codesign --display --verbose=2 "$PROBE" 2>&1 | awk -F= '$1 == "TeamIdentifier" { print $2; exit }')"
+rm "$PROBE"
+[[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || {
+  echo "Could not determine the signing Team ID from the probe" >&2
+  exit 1
+}
+APP_GROUP_ID="${TEAM_ID}.dev.daybreak.widget"
+
+EXT="$OUTPUT_APP/Contents/PlugIns/DaybreakWidget.appex"
+HOST_INFO="$OUTPUT_APP/Contents/Info.plist"
+EXT_INFO="$EXT/Contents/Info.plist"
+[[ -d "$EXT" && -f "$EXT_INFO" ]] || {
+  echo "This download does not contain DaybreakWidget.appex" >&2
+  exit 1
+}
+plutil -lint "$HOST_INFO" "$EXT_INFO"
+
+HOST_BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$HOST_INFO")
+EXT_BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$EXT_INFO")
+EXTENSION_POINT=$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$EXT_INFO")
+HOST_INFO_GROUP=$(/usr/libexec/PlistBuddy -c 'Print :DaybreakWidgetAppGroupIdentifier' "$HOST_INFO")
+EXT_INFO_GROUP=$(/usr/libexec/PlistBuddy -c 'Print :DaybreakWidgetAppGroupIdentifier' "$EXT_INFO")
+APP_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$HOST_INFO")
+printf 'Downloaded version: %s\n' "$APP_VERSION"
+
+[[ "$HOST_BUNDLE_ID" == "dev.daybreak.mac" &&
+   "$EXT_BUNDLE_ID" == "dev.daybreak.mac.widget" &&
+   "$EXTENSION_POINT" == "com.apple.widgetkit-extension" &&
+   -n "$HOST_INFO_GROUP" &&
+   "$HOST_INFO_GROUP" == "$EXT_INFO_GROUP" ]] || {
+  echo "Unsupported or inconsistent host/widget bundle metadata; stop without signing" >&2
+  exit 1
+}
+
+SIGNING_DIR="$OUTPUT_DIR/signing"
+mkdir "$SIGNING_DIR"
+HOST_ENTITLEMENTS="$SIGNING_DIR/host.entitlements"
+EXT_ENTITLEMENTS="$SIGNING_DIR/widget.entitlements"
+
+extract_entitlements() {
+  codesign --display --entitlements :- "$1" 2>&1 |
+    awk '/<plist([[:space:]>])/{copy=1} copy{print} /<\/plist>/{exit}'
+}
+extract_entitlements "$OUTPUT_APP" > "$HOST_ENTITLEMENTS"
+extract_entitlements "$EXT" > "$EXT_ENTITLEMENTS"
+plutil -lint "$HOST_ENTITLEMENTS" "$EXT_ENTITLEMENTS"
+
+HOST_OLD_GROUP=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$HOST_ENTITLEMENTS")
+EXT_OLD_GROUP=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$EXT_ENTITLEMENTS")
+EXT_SANDBOX=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$EXT_ENTITLEMENTS")
+[[ "$HOST_OLD_GROUP" == "$HOST_INFO_GROUP" &&
+   "$EXT_OLD_GROUP" == "$EXT_INFO_GROUP" &&
+   "$HOST_OLD_GROUP" == "$EXT_OLD_GROUP" &&
+   "$EXT_SANDBOX" == "true" ]] || {
+  echo "The signed host/widget entitlements do not match their Info.plists" >&2
+  exit 1
+}
+
+# Change only the configured group; retain every other extracted entitlement.
+for plist in "$HOST_INFO" "$EXT_INFO"; do
+  /usr/libexec/PlistBuddy -c "Set :DaybreakWidgetAppGroupIdentifier $APP_GROUP_ID" "$plist"
+done
+/usr/libexec/PlistBuddy -c "Set :com.apple.security.application-groups:0 $APP_GROUP_ID" "$HOST_ENTITLEMENTS"
+/usr/libexec/PlistBuddy -c "Set :com.apple.security.application-groups:0 $APP_GROUP_ID" "$EXT_ENTITLEMENTS"
+plutil -lint "$HOST_INFO" "$EXT_INFO" "$HOST_ENTITLEMENTS" "$EXT_ENTITLEMENTS"
+if grep -Fq '$(' "$HOST_ENTITLEMENTS" "$EXT_ENTITLEMENTS"; then
+  echo "Unexpanded build-setting token in entitlements; stop" >&2
+  exit 1
+fi
+
+# Sign embedded frameworks first, without passing host/widget entitlements to them.
+FRAMEWORKS="$OUTPUT_APP/Contents/Frameworks"
+if [[ -d "$FRAMEWORKS" ]]; then
+  while IFS= read -r -d '' framework; do
+    codesign --force --deep --sign "$SIGNING_IDENTITY" "$framework"
+  done < <(find "$FRAMEWORKS" -mindepth 1 -maxdepth 1 -type d -name '*.framework' -print0)
+fi
+
+codesign --force --sign "$SIGNING_IDENTITY" \
+  --identifier "$EXT_BUNDLE_ID" --entitlements "$EXT_ENTITLEMENTS" "$EXT"
+codesign --force --sign "$SIGNING_IDENTITY" \
+  --identifier "$HOST_BUNDLE_ID" --entitlements "$HOST_ENTITLEMENTS" "$OUTPUT_APP"
+
+codesign --verify --strict --verbose=2 "$EXT"
+codesign --verify --deep --strict --verbose=2 "$OUTPUT_APP"
+
+signature_team_id() {
+  codesign --display --verbose=2 "$1" 2>&1 |
+    awk -F= '$1 == "TeamIdentifier" { print $2; exit }'
+}
+[[ "$(signature_team_id "$OUTPUT_APP")" == "$TEAM_ID" &&
+   "$(signature_team_id "$EXT")" == "$TEAM_ID" ]] || {
+  echo "The host/widget signatures do not have the probe's Team ID" >&2
+  exit 1
+}
+
+HOST_SIGNED_ENTITLEMENTS="$(codesign --display --entitlements :- "$OUTPUT_APP" 2>&1 | tr -d '[:space:]')"
+EXT_SIGNED_ENTITLEMENTS="$(codesign --display --entitlements :- "$EXT" 2>&1 | tr -d '[:space:]')"
+REQUIRED_GROUP="<string>$APP_GROUP_ID</string>"
+[[ "$HOST_SIGNED_ENTITLEMENTS" == *"$REQUIRED_GROUP"* &&
+   "$EXT_SIGNED_ENTITLEMENTS" == *"$REQUIRED_GROUP"* &&
+   "$EXT_SIGNED_ENTITLEMENTS" == *"<key>com.apple.security.app-sandbox</key><true/>"* ]] || {
+  echo "The signed host/widget entitlements do not contain the expected group and sandbox" >&2
+  exit 1
+}
+
+printf 'Re-signed copy: %s\nTeam ID: %s\nApp Group: %s\n' \
+  "$OUTPUT_APP" "$TEAM_ID" "$APP_GROUP_ID"
+```
+
+Open the printed output path only after the checks succeed. This verifies the copied bundle, signature Team IDs, and embedded entitlements; it does not prove shared-container access or WidgetKit behavior on a running Mac.
+
+
+Compile only the Mac widget target without signing:
+
+```sh
+xcodebuild -project Daybreak.xcodeproj -target DaybreakMacWidget \\
+  -configuration Debug -sdk macosx CODE_SIGNING_ALLOWED=NO build
+```
+
+
 For local notification testing, an unsigned build is not equivalent to the
 installed app. On one macOS installation, an ad-hoc build with signing identifier
 `dev.daybreak.mac` showed notification permission as authorized. The cause of the
@@ -77,8 +357,9 @@ codesign -dv /path/to/test/Daybreak.app 2>&1
 ```
 
 Install the test copy in a stable location and launch it from there. Ad-hoc
-signatures are not Developer ID signatures; distribution and system notification
-behavior require separate verification.
+signatures are not Developer ID signatures. This disposable notification test
+does not validate WidgetKit or App Group access. Distribution and system
+notification behavior require separate verification.
 
 Run the platform-independent and macOS integration test suites when your change affects them:
 
@@ -127,7 +408,7 @@ A successful compile does not establish device behavior. Do not install iOS simu
 - `Assets` and `branding` contain app resources and design assets.
 - `docs/DATA_AND_STORY.md` and `docs/DATA_AND_STORY.zh-CN.md` describe data provenance and recap rules.
 - `docs/DECISIONS.md` and `docs/CHANGELOG.md` describe architecture decisions and observed history.
-- `.github/workflows/ci.yml` builds the macOS app unsigned, ad-hoc signs it using its `CFBundleIdentifier`, then packages a DMG; it leaves the iOS app unsigned and packages an IPA.
+- `.github/workflows/ci.yml` builds the macOS app and widget unsigned, then ad-hoc signs their embedded frameworks, extension, and host with separate entitlements before packaging a DMG. This checks the package signature, not runtime App Group access. CI leaves the iOS app unsigned and packages an IPA.
 
 ## Implementation boundaries
 
@@ -151,7 +432,7 @@ Keep each change narrow and explain the user-visible behavior or maintenance nee
 
 For interface changes, include screenshots only when they reflect the actual app and do not contain private user data. Never claim that a system or device scenario passed based on a build, test double, or screenshot from another version.
 
-CI uploads build artifacts for pushes and pull requests. Release runs are started by a version tag or manually. CI applies and verifies an ad-hoc signature to the macOS app in the DMG using the app's `CFBundleIdentifier`; this is not a Developer ID signature. The iOS IPA remains unsigned for user signing. Do not commit signing credentials or alter signing settings for convenience.
+CI uploads build artifacts for pushes and pull requests. Release runs are started by a version tag or manually. CI signs the macOS frameworks, WidgetKit extension, and host app with ad-hoc signatures for package verification; these signatures do not establish runtime App Group access and are not Developer ID signatures. The iOS IPA remains unsigned for user signing. Do not commit signing credentials or alter signing settings for convenience.
 
 macOS stable releases use Sparkle 2.10.1 and a signed GitHub Release appcast; the GitHub DMG remains a manual fallback. Stable release publication fails if update signing is not configured. Release tag, bundle version, build number and update assets must agree; the workflow validates these before publication. Prereleases do not update the stable appcast. Production download, Gatekeeper, install, relaunch and permission preservation remain **Not tested** until exercised with a real signed feed and release.
 
