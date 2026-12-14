@@ -4,6 +4,10 @@
 
 本记录汇总开发历史。测试和构建条目只反映相应日期记录的证据，不能证明后续改动或所有设备场景都已验证。
 
+## 1.7.1 — 2026-12-14
+
+- 修复 macOS 设置为隐藏 Dock 图标时，启动过程中 Dock 图标闪烁的问题。此前 macOS 无签名构建通过；Dock 闪烁的实机验证和显示开关验证尚未完成，hosted tests 未运行。
+
 ## 1.7.0 — 2026-12-13
 
 - 新增原生 macOS `DaybreakMacWidget` target，覆盖现有五种小组件配置及 macOS 支持的四种 system family；另新增原生收藏画廊，可浏览收藏图片并切换收藏状态。Mac 主应用和移动端共用 schema v6 快照 builder；Mac extension 使用 AppKit 解码缓存图片，点击后跳转到对应 Mac 页面。
