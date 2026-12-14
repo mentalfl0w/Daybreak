@@ -4,6 +4,10 @@
 
 This changelog consolidates development records. Test and build entries reflect evidence recorded on the dates shown; they do not establish that later edits or every device scenario were verified.
 
+## 1.7.1 — 2026-12-14
+
+- Fixed a startup flash of the Dock icon when macOS is configured to hide it. The earlier unsigned macOS build passed; physical-device verification of the Dock flash and the show/hide setting remains unverified. Hosted tests were not run.
+
 ## 1.7.0 — 2026-12-13
 
 - Added the native `DaybreakMacWidget` target, covering the five existing widget configurations across the four macOS system families, and a native Favorites gallery for browsing saved images and changing favorite state. The Mac host and mobile host share the schema-v6 snapshot builder; the Mac extension decodes cached images with AppKit and routes taps to the corresponding Mac page.

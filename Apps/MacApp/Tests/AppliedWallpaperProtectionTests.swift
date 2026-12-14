@@ -929,6 +929,14 @@ struct DockIconVisibilityTests {
             DockIconVisibility.activationPolicy(showDockIcon: false) == .accessory
         )
     }
+
+    @Test("The app launches as an agent before applying its saved Dock choice")
+    func bundleStartsAsAgent() {
+        let bundle = Bundle(for: DaybreakAppDelegate.self)
+        #expect(
+            bundle.object(forInfoDictionaryKey: "LSUIElement") as? Bool == true
+        )
+    }
 }
 
 // MARK: - Dock toggle window preservation
