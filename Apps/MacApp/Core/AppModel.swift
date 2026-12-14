@@ -18,19 +18,9 @@ enum TodayLoadState: Equatable {
 
 // MARK: - Dock icon visibility
 
-/// Persisted Dock icon choice and the public activation-policy mapping that
-/// applies it. Hiding the Dock icon uses `NSApplication.ActivationPolicy
-/// .accessory`; the app keeps its menu bar extra and main window, so there is
-/// no second UI mode to maintain. Showing it again uses `.regular`.
-///
-/// Applying a policy change at runtime or launch goes through
-/// `MainWindowAccess`, which also keeps the on-screen main window visible and
-/// focused across the transition. This type stays limited to the persisted
-/// value and the raw AppKit call.
-///
-/// The default is visible for new and existing installs: the absence of a
-/// saved preference must not hide the Dock icon for users upgrading from a
-/// build that never had this setting.
+/// Persisted Dock icon choice and the activation-policy mapping that applies
+/// it. The default is visible so upgrades from builds without this setting do
+/// not unexpectedly hide the Dock icon.
 enum DockIconVisibility {
     static let defaultsKey = "daybreak.showDockIcon"
 
@@ -42,18 +32,16 @@ enum DockIconVisibility {
         defaults.set(enabled, forKey: defaultsKey)
     }
 
-    /// Pure mapping so preference behavior can be tested without changing
-    /// the process-wide activation policy of the test host.
+    /// Pure mapping so preference behavior can be tested without changing the
+    /// process-wide activation policy of the test host.
     static func activationPolicy(
         showDockIcon: Bool
     ) -> NSApplication.ActivationPolicy {
         showDockIcon ? .regular : .accessory
     }
 
-    /// Applies the choice immediately. Returns the API result so callers can
-    /// keep the persisted value and UI state aligned with the actual policy.
-    /// Re-asserting the current policy is a no-op, which matters at launch and
-    /// after every external reopen event.
+    /// Applies the choice immediately. The equality guard avoids redundant
+    /// activation-policy transitions at launch and on reopen.
     @MainActor
     @discardableResult
     static func apply(showDockIcon: Bool) -> Bool {
