@@ -4,6 +4,13 @@
 
 This changelog consolidates development records. Test and build entries reflect evidence recorded on the dates shown; they do not establish that later edits or every device scenario were verified.
 
+## 1.8.0 — 2026-12-15
+
+- Today on iPhone and iPad displays the wallpaper edge to edge. Drag the Liquid Glass drawer to view the story, wallpaper actions, and history. In wider windows, the drawer sits at the lower left. The native toolbar adapts the status and refresh controls to the available space.
+- On macOS, the photo extends behind the title bar. Drag the information drawer to expand or collapse it. The drawer respects Reduce Motion.
+- About on both platforms uses the same author portrait and alignment. If the primary image fails, the app tries the repository portrait before showing initials.
+- Unsigned Release builds passed for macOS and iOS. Three focused avatar tests covered fallback, response size limits, and cancellation. Device layout, drag behavior, and network reachability were not verified for this release.
+
 ## 1.7.1 — 2026-12-14
 
 - Fixed a startup flash of the Dock icon when macOS is configured to hide it. The earlier unsigned macOS build passed; physical-device verification of the Dock flash and the show/hide setting remains unverified. Hosted tests were not run.
