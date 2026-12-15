@@ -11,14 +11,14 @@ import SwiftUI
 /// panel fully opaque or suppress its collapse animation.
 struct TodayView: View {
     let model: AppModel
+    @Binding var isInformationPanelExpanded: Bool
     let onOpenHistory: (OccurrenceKey) -> Void
     @State private var overwriteCandidate: WallpaperGuardInfo?
     @State private var isShowingStatusDetails = false
     @State private var historyItems: [MemoryGalleryItem] = []
     @State private var historyArtworkURLs: [WallpaperID: URL] = [:]
     @State private var historySourceKey: String?
-    @State private var isInformationPanelExpanded = true
-    @State private var informationPanelDragOffset: CGFloat = 0
+    @GestureState private var informationPanelDragOffset: CGFloat = 0
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -145,13 +145,14 @@ struct TodayView: View {
 
     @ViewBuilder
     private func panelContent(for payload: TodayPayload) -> some View {
-        if let copyright = payload.copyright, !copyright.isEmpty {
-            Text(copyright)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
         photoOperations(for: payload)
         if !model.guardBlocks.isEmpty { guardBlocksCard }
+        if let copyright = payload.copyright, !copyright.isEmpty {
+            Text(verbatim: copyright)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+        }
         Divider()
         storySection(for: payload)
         if historySourceKey == payload.key.description, !historyItems.isEmpty {
@@ -184,16 +185,12 @@ struct TodayView: View {
             return
         }
 
-        let sourceDate = payload.sourceDate
         let snapshot = await service.repository.snapshot()
         guard !Task.isCancelled, model.payload?.key == payload.key else { return }
 
-        let occurrences = GalleryOccurrenceSelector.uniqueSorted(
-            snapshot.occurrences.filter {
-                $0.localDate.year < sourceDate.year
-                    && $0.localDate.month == sourceDate.month
-                    && $0.localDate.day == sourceDate.day
-            },
+        let occurrences = GalleryOccurrenceSelector.onThisDay(
+            snapshot.occurrences,
+            sourceDate: payload.sourceDate,
             preferredMarket: payload.market
         )
         let missingAssetIDs = Set(snapshot.missingAssets.map(\.id))
@@ -266,17 +263,10 @@ struct TodayView: View {
         GeometryReader { geometry in
             let usableHeight = max(0, height - 32)
             let wide = geometry.size.width >= 800 && !dynamicTypeSize.isAccessibilitySize
-            let collapsedPanelHeight = min(usableHeight, max(94, panelSummaryHeight + 55))
-            let expandedPanelHeight = max(
-                collapsedPanelHeight,
-                wide ? usableHeight : usableHeight * 0.82
-            )
-            let settledPanelHeight = isInformationPanelExpanded
-                ? expandedPanelHeight
-                : collapsedPanelHeight
-            let panelHeight = min(
-                max(settledPanelHeight - informationPanelDragOffset, collapsedPanelHeight),
-                expandedPanelHeight
+            let heights = TodayDrawerHeights(
+                summary: max(94, panelSummaryHeight + 56),
+                preferred: wide ? usableHeight : usableHeight * 0.82,
+                available: usableHeight
             )
             let panelWidth = wide
                 ? min(460, max(340, geometry.size.width * 0.40))
@@ -298,12 +288,7 @@ struct TodayView: View {
                     placeholderStage(for: payload, height: height)
                 }
 
-                photoInformationPanel(
-                    for: payload,
-                    height: panelHeight,
-                    collapsedHeight: collapsedPanelHeight,
-                    expandedHeight: expandedPanelHeight
-                )
+                photoInformationPanel(for: payload, heights: heights)
                 .frame(width: panelWidth)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 16)
@@ -318,20 +303,16 @@ struct TodayView: View {
         .frame(height: height)
     }
 
-    private func photoInformationPanel(
-        for payload: TodayPayload,
-        height: CGFloat,
-        collapsedHeight: CGFloat,
-        expandedHeight: CGFloat
-    ) -> some View {
-        photoInformationSurface {
-            VStack(alignment: .leading, spacing: 10) {
-                Button(action: toggleInformationPanel) {
+    private func photoInformationPanel(for payload: TodayPayload, heights: TodayDrawerHeights) -> some View {
+        let height = heights.height(isExpanded: isInformationPanelExpanded, translation: informationPanelDragOffset)
+        let scrollSummary = isInformationPanelExpanded && heights.expanded - heights.collapsed < 140
+        return photoInformationSurface {
+            VStack(alignment: .leading, spacing: 8) {
+                Button { settleInformationPanel(to: !isInformationPanelExpanded) } label: {
                     Capsule()
                         .fill(Color.primary.opacity(0.28))
                         .frame(width: 36, height: 5)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, minHeight: 28)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -342,39 +323,40 @@ struct TodayView: View {
                 .accessibilityAdjustableAction { direction in
                     switch direction {
                     case .increment:
-                        setInformationPanelExpanded(true)
+                        settleInformationPanel(to: true)
                     case .decrement:
-                        setInformationPanelExpanded(false)
+                        settleInformationPanel(to: false)
                     default:
                         break
                     }
                 }
                 .highPriorityGesture(
                     DragGesture(minimumDistance: 4, coordinateSpace: .global)
-                        .onChanged { value in
-                            informationPanelDragOffset = value.translation.height
+                        .updating($informationPanelDragOffset) { value, translation, transaction in
+                            transaction.animation = nil
+                            translation = value.translation.height
                         }
                         .onEnded { value in
-                            let settledHeight = isInformationPanelExpanded
-                                ? expandedHeight
-                                : collapsedHeight
-                            let projectedHeight = min(
-                                max(settledHeight - value.predictedEndTranslation.height, collapsedHeight),
-                                expandedHeight
-                            )
-                            let expands = projectedHeight >= (collapsedHeight + expandedHeight) / 2
-                            settleInformationPanel(to: expands)
+                            settleInformationPanel(to: heights.settlesExpanded(
+                                isExpanded: isInformationPanelExpanded,
+                                predictedTranslation: value.predictedEndTranslation.height
+                            ))
                         }
                 )
 
-                photoMetadata(for: payload)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { panelSummaryHeight = $0 }
+                if !scrollSummary {
+                    photoMetadata(for: payload)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) {
+                            if !isInformationPanelExpanded { panelSummaryHeight = $0 }
+                        }
+                }
 
-                if isInformationPanelExpanded || informationPanelDragOffset < -4 {
+                if isInformationPanelExpanded || height > heights.collapsed {
                     Divider()
                     ScrollView(.vertical) {
                         VStack(alignment: .leading, spacing: 16) {
+                            if scrollSummary { photoMetadata(for: payload) }
                             panelContent(for: payload)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -385,11 +367,13 @@ struct TodayView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .frame(height: height, alignment: .top)
+            .clipped()
         }
-        .shadow(color: .black.opacity(0.20), radius: 18, x: 0, y: 8)
+        .animation(reduceMotion || informationPanelDragOffset != 0 ? nil : .interactiveSpring(), value: informationPanelDragOffset == 0)
     }
 
     @State private var panelSummaryHeight: CGFloat = 0
@@ -402,6 +386,11 @@ struct TodayView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             sourceDateLabel(for: payload)
+            if !isInformationPanelExpanded,
+               let fact = TodaySourceQuickFact.text(from: payload.storyMatch, occurrence: payload.occurrence) {
+                TodaySourceQuickFactView(text: fact, compact: true)
+                    .padding(.top, 4)
+            }
         }
     }
 
@@ -413,9 +402,6 @@ struct TodayView: View {
         if #available(macOS 26.0, *), !reduceTransparency, colorSchemeContrast != .increased {
             content()
                 .glassEffect(.regular, in: shape)
-                .overlay {
-                    shape.strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-                }
         } else if reduceTransparency || colorSchemeContrast == .increased {
             content()
                 .background(Color(nsColor: .controlBackgroundColor), in: shape)
@@ -431,23 +417,9 @@ struct TodayView: View {
         }
     }
 
-    private func toggleInformationPanel() {
-        settleInformationPanel(to: !isInformationPanelExpanded)
-    }
-
-    private func setInformationPanelExpanded(_ expanded: Bool) {
-        settleInformationPanel(to: expanded)
-    }
-
     private func settleInformationPanel(to expanded: Bool) {
-        if reduceMotion {
+        withAnimation(reduceMotion ? nil : .interactiveSpring()) {
             isInformationPanelExpanded = expanded
-            informationPanelDragOffset = 0
-        } else {
-            withAnimation(.interactiveSpring(response: 0.38, dampingFraction: 0.88, blendDuration: 0.12)) {
-                isInformationPanelExpanded = expanded
-                informationPanelDragOffset = 0
-            }
         }
     }
 
@@ -491,8 +463,8 @@ struct TodayView: View {
 
     private func photoOperations(for payload: TodayPayload) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            downloadControl(for: payload)
             wallpaperControls
+            downloadControl(for: payload)
         }
     }
 
@@ -888,28 +860,15 @@ struct TodayView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if let quickFact = story.quickFact, !quickFact.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("来源速览")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Text(quickFact)
-                        .font(.callout)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    Color.primary.opacity(0.045),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                )
+            if isInformationPanelExpanded,
+               let fact = TodaySourceQuickFact.text(from: payload.storyMatch, occurrence: payload.occurrence) {
+                TodaySourceQuickFactView(text: fact, compact: false)
             }
 
             if let body = story.body, !body.isEmpty {
-                Text(body)
-                    .font(.callout)
-                    .lineSpacing(3)
+                Text(verbatim: body)
+                    .font(.body)
+                    .lineSpacing(dynamicTypeSize.isAccessibilitySize ? 4 : 3)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1046,7 +1005,7 @@ struct TodayView: View {
         VStack(spacing: 12) {
             ProgressView()
                 .controlSize(.large)
-            Text("正在读取本地缓存并获取今日内容…")
+            Text("正在载入今日照片…")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
@@ -1057,7 +1016,7 @@ struct TodayView: View {
         ContentUnavailableView {
             Label("还没有可显示的今日内容", systemImage: "sunrise")
         } description: {
-            Text("连接网络后刷新；离线时只会显示已经缓存的内容，不会补造图片或介绍。")
+            Text("本机暂无这一天的照片。请联网后刷新。")
         } actions: {
             Button("刷新今日", action: model.retry)
                 .modifier(TodayPrimaryActionStyle())
@@ -1229,7 +1188,7 @@ private struct TodayStatusBadge: View {
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .frame(minHeight: 28)
         .contentShape(Capsule())
     }
 }

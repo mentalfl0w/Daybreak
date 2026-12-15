@@ -236,6 +236,32 @@ struct AboutAuthorAvatarTests {
         #expect(requests == 2)
     }
 
+    @Test("a network that blocks both GitHub hosts can load the project portrait")
+    func loadsPortraitWithoutGitHubConnectivity() async throws {
+        let portrait = try onePixelPNG()
+        let image = await AuthorAvatarImageLoader.load { request in
+            let url = try #require(request.url)
+            guard url.host == "cdn.jsdelivr.net" else { throw URLError(.cannotConnectToHost) }
+            return (portrait, HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil,
+                headerFields: ["Content-Type": "image/png"]
+            )!)
+        }
+        #expect(image?.width == 1)
+    }
+
+    @Test("an unexpected response URL must not replace the author's portrait")
+    func rejectsRedirectedPortrait() async throws {
+        let portrait = try onePixelPNG()
+        let image = await AuthorAvatarImageLoader.load { _ in
+            (portrait, HTTPURLResponse(
+                url: URL(string: "https://example.org/other.png")!, statusCode: 200, httpVersion: nil,
+                headerFields: ["Content-Type": "image/png"]
+            )!)
+        }
+        #expect(image == nil)
+    }
+
     @Test("cancellation stops before trying another host")
     func cancellationStopsFallback() async {
         var requests = 0

@@ -374,10 +374,7 @@ public enum RecapBuilder {
         market: Market
     ) -> OnThisDayRecap {
         let matching = OccurrenceIndex.latest(occurrences.filter { occurrence in
-            occurrence.market == market
-                && occurrence.localDate.year < asOf.year
-                && occurrence.localDate.month == asOf.month
-                && occurrence.localDate.day == asOf.day
+            occurrence.market == market && occurrence.localDate.isAnniversaryBefore(asOf)
         })
         .sorted { lhs, rhs in
             if lhs.localDate != rhs.localDate { return lhs.localDate > rhs.localDate }

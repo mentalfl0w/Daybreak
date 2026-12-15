@@ -118,9 +118,10 @@ struct TimelineDayCell: View {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(alignment: .top, spacing: 2) {
                             Text(day.date.day, format: .number)
-                                .font(.callout.weight(day.date == model.asOf ? .bold : .semibold))
+                                .font(.callout.weight(isToday ? .bold : .semibold))
                                 .foregroundStyle(numberColor)
-                                .shadow(color: hasImage ? .black.opacity(0.55) : .clear, radius: 1.5)
+                                .padding(.horizontal, hasImage ? 3 : 0)
+                                .background(hasImage ? Color.black.opacity(0.62) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
                             Spacer(minLength: 0)
                             if model.isFavorite(day.content?.wallpaperID) {
                                 Image(systemName: "heart.fill")
@@ -131,6 +132,12 @@ struct TimelineDayCell: View {
                             }
                         }
                         Spacer(minLength: 0)
+                        if isToday {
+                            Circle()
+                                .fill(hasImage ? Color.white : Color.accentColor)
+                                .frame(width: 6, height: 6)
+                                .shadow(color: hasImage ? .black.opacity(0.8) : .clear, radius: 2)
+                        }
                     }
                     .padding(5)
                 }
@@ -173,14 +180,11 @@ struct TimelineDayCell: View {
         if isSelected {
             return .accentColor
         }
-        if isToday {
-            return Color.accentColor.opacity(0.5)
-        }
         return .clear
     }
 
     private var borderWidth: CGFloat {
-        isSelected ? 2.5 : (isToday ? 1.5 : 0)
+        isSelected ? 2.5 : 0
     }
 
 
@@ -492,7 +496,11 @@ struct TimelineMonthLegend: View {
     let month: TimelineMonth
 
     var body: some View {
-        HStack(spacing: 10) {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 68), alignment: .leading)],
+            alignment: .leading,
+            spacing: 8
+        ) {
             legendDot(color: .accentColor, text: Text("今天"))
             HStack(spacing: 3) {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
@@ -512,9 +520,8 @@ struct TimelineMonthLegend: View {
                     .foregroundStyle(.pink)
                 Text("收藏")
             }
-            Spacer(minLength: 0)
         }
-        .font(.caption2)
+        .font(.caption)
         .foregroundStyle(.secondary)
         .accessibilityElement(children: .combine)
     }
@@ -522,7 +529,7 @@ struct TimelineMonthLegend: View {
     private func legendDot(color: Color, text: Text) -> some View {
         HStack(spacing: 4) {
             Circle()
-                .strokeBorder(color, lineWidth: 1.5)
+                .fill(color)
                 .frame(width: 7, height: 7)
             text
         }

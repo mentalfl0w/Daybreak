@@ -5,6 +5,12 @@
 ### Cross-platform UI layout contracts
 Production SwiftUI surfaces keep photography content, safe interaction bounds, ordinary content margins and shadow/animation drawing bounds as separate contracts. Shared Gallery views own horizontal scrolling and selection continuity; page hosts own navigation and context-sensitive toolbar actions. Favorites use one title/summary owner and a sibling favorite action, so a detail action never contains another button. This preserves native toolbar behavior, Dynamic Type, VoiceOver and responsive macOS/iPhone/iPad composition without changing recap, repository or wallpaper semantics.
 
+### Window state and local records
+
+Each mobile window owns its preview and Shortcuts handoff across layout changes. Only an explicit request in the preview can start a handoff when that preview closes. Crop settings apply to file export, not to the shortcut. The Mac storage and recap views read the same repository independently. Storage does not calculate recaps. Cleanup must still check protection for the current desktop and active writes.
+
+The Today gallery selects earlier anniversaries of the source date across markets before grouping by image. A single-market recap retains all matching occurrences for its coverage calculation.
+
 ### Public Apple APIs only
 macOS wallpaper operations use public `NSWorkspace` and display APIs. The app does not edit Dock or WallpaperAgent databases and does not promise atomic updates across inactive Spaces.
 

@@ -4,6 +4,13 @@
 
 This changelog consolidates development records. Test and build entries reflect evidence recorded on the dates shown; they do not establish that later edits or every device scenario were verified.
 
+## 1.9.0 — 2026-12-15
+
+- Refined Today, Timeline and Recap layouts across Mac, iPhone and iPad. New windows start with the Today drawer closed and show a matching source Quick Fact when available. On mobile, long Quick Facts fit or scroll.
+- Improved photo gallery edges, shadows, annual layouts and the Mac recap selector. About loads the author portrait from the network, with cached and alternate sources.
+- Separated Mac storage from recap loading and unified mobile preview handoff to Shortcuts. A preview crop applies to saved or shared files; Shortcuts controls its own wallpaper output.
+- Verified unsigned macOS and iOS builds and focused local tests. iPhone, iPad and Duo device layouts, wallpaper handoff and avatar network access remain **Not tested**.
+
 ## 1.8.0 — 2026-12-15
 
 - Today on iPhone and iPad displays the wallpaper edge to edge. Drag the Liquid Glass drawer to view the story, wallpaper actions, and history. In wider windows, the drawer sits at the lower left. The native toolbar adapts the status and refresh controls to the available space.

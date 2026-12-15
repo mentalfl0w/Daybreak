@@ -8,6 +8,34 @@ import UniformTypeIdentifiers
 
 @Suite("Shortcuts intent link and identity rules")
 struct ShortcutIntentTests {
+    @Test("Preview handoff retains the selected occurrence independently in each window")
+    @MainActor
+    func previewHandoffIsWindowScoped() throws {
+        let date = try #require(LocalDate(iso8601: "2026-11-25"))
+        let wallpaperID = WallpaperID(source: .bing, sourceImageID: "OHR.Example_2026")
+        let request = WallpaperPreviewRequest(
+            id: "selected",
+            displayImageURL: URL(fileURLWithPath: "/preview.jpg"),
+            wallpaperID: wallpaperID,
+            market: .jaJP,
+            sourceDate: date
+        )
+        let firstPreview = WindowWallpaperPreview()
+        let secondPreview = WindowWallpaperPreview()
+        firstPreview.present(request)
+        secondPreview.present(request)
+
+        let action = try #require(firstPreview.presentation?.onSetWallpaperRequested)
+        action()
+        let selected = try #require(firstPreview.takeShortcutRequest())
+        #expect(selected.wallpaperID == wallpaperID)
+        #expect(selected.occurrenceKey == OccurrenceKey(
+            source: .bing, market: .jaJP, localDate: date
+        ))
+        #expect(firstPreview.takeShortcutRequest() == nil)
+        #expect(secondPreview.takeShortcutRequest() == nil)
+    }
+
     @Test("Wallpaper reference round-trips its ID, market, and source date")
     func wallpaperReferenceRoundTrip() throws {
         let date = try #require(LocalDate(iso8601: "2026-11-25"))

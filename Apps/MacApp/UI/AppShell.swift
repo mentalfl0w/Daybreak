@@ -40,7 +40,9 @@ struct AppShell: View {
     @Binding var pendingWidgetDestination: DaybreakWidgetDestination?
     @State private var library: LibraryModel?
     @State private var recap: RecapScreenModel?
+    @State private var storage: StorageScreenModel?
     @State private var pendingHistoryKey: OccurrenceKey?
+    @State private var isTodayDrawerExpanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
 
@@ -113,6 +115,7 @@ struct AppShell: View {
     private var todayPage: some View {
         TodayView(
             model: model,
+            isInformationPanelExpanded: $isTodayDrawerExpanded,
             onOpenHistory: { key in
                 selection = .library
                 libraryMode = .gallery
@@ -163,17 +166,28 @@ struct AppShell: View {
         .task(id: model.service != nil) {
             model.start()
             guard let service = model.service, library == nil else { return }
+            let archive = RecapScreenModel(
+                repository: service.repository,
+                noteSyncActivity: model.noteSyncActivity
+            )
+            recap = archive
             library = LibraryModel(
                 service: service,
                 market: model.market,
-                noteSyncActivity: model.noteSyncActivity
+                noteSyncActivity: model.noteSyncActivity,
+                favoritesDidChange: { await archive.reload() }
             )
-            recap = RecapScreenModel(
+            storage = StorageScreenModel(
                 repository: service.repository,
                 currentWallpaperProtection: model.currentWallpaperProtection,
-                noteSyncActivity: model.noteSyncActivity,
-                notifyWidgetDataChanged: { clearThumbnails in
+                notifyWidgetDataChanged: { [model] clearThumbnails in
                     model.noteWidgetSnapshotChange(clearThumbnails: clearThumbnails)
+                },
+                repositoryDidChange: { [selection = $selection, library, recap] in
+                    // A cleanup can finish after the user has returned to Timeline.
+                    guard selection.wrappedValue == .library else { return }
+                    await library?.reload()
+                    await recap?.reload()
                 }
             )
             if let key = pendingHistoryKey {
@@ -193,13 +207,16 @@ struct AppShell: View {
         }
         .onChange(of: model.syncDataRevision) { _, _ in
             // Folder sync imported records, favorites, pins or verified assets
-            // in the background. Reload both repository-backed pages in place:
-            // the selected month, scope, day and gallery identity stay as the
-            // user left them, and no page is torn down or reset.
+            // in the background. Refresh the visible repository-backed page;
+            // the other page reloads when it next appears.
             model.noteWidgetSnapshotChange()
             Task {
-                await library?.reload()
-                await recap?.reload()
+                if selection == .library {
+                    await library?.reload()
+                    await recap?.reload()
+                } else if selection == .settings, settingsSection == .storage {
+                    await storage?.reload()
+                }
             }
         }
         .onChange(of: locale) { _, _ in
@@ -209,10 +226,15 @@ struct AppShell: View {
             // selected interface language instead of keeping the old language.
             model.interfaceLanguageDidChange()
             recap?.dismissActionFeedback()
+            storage?.dismissActionFeedback()
             library?.dismissMessages()
             Task {
-                await recap?.reload()
-                await library?.reload()
+                if selection == .library {
+                    await recap?.reload()
+                    await library?.reload()
+                } else if selection == .settings, settingsSection == .storage {
+                    await storage?.reload()
+                }
             }
         }
     }
@@ -270,7 +292,7 @@ struct AppShell: View {
     private var settingsPage: some View {
         SettingsView(
             model: model,
-            recap: recap,
+            storage: storage,
             section: $settingsSection,
             onApply: { goToToday(.applyWallpaper) },
             onEnableAutoSync: { goToToday(.enableAutoSync) },

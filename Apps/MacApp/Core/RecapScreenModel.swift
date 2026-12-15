@@ -27,134 +27,29 @@ enum RecapSection: String, CaseIterable, Identifiable, Sendable {
 
 // MARK: - Destructive actions
 
-/// Every entry here is destructive and is presented by the UI behind an
-/// explicit confirmation. None of them removes metadata, and bulk asset
-/// cleanup relies on the repository's protection rules so favorites, pinned
-/// dates and currently applied images survive.
 enum RecapCleanupAction: Identifiable, Equatable, Sendable {
-    case clearUnprotectedThumbnails
-    case clearUnprotectedOriginals
-    case applyDefaultLimits
-    case clearStories
-    case repairIndex
-    case removeAsset(kind: AssetKind, wallpaperID: WallpaperID)
     case removeFavorite(WallpaperID)
 
     var id: String {
         switch self {
-        case .clearUnprotectedThumbnails:
-            return "clear-unprotected-thumbnails"
-        case .clearUnprotectedOriginals:
-            return "clear-unprotected-originals"
-        case .applyDefaultLimits:
-            return "apply-default-limits"
-        case .clearStories:
-            return "clear-stories"
-        case .repairIndex:
-            return "repair-index"
-        case .removeAsset(let kind, let wallpaperID):
-            return "remove-asset:\(kind.rawValue):\(wallpaperID.description)"
         case .removeFavorite(let wallpaperID):
             return "remove-favorite:\(wallpaperID.description)"
         }
     }
 
-    var clearsWidgetThumbnails: Bool {
-        switch self {
-        case .clearUnprotectedThumbnails, .clearUnprotectedOriginals,
-             .applyDefaultLimits, .repairIndex, .removeAsset:
-            return true
-        case .clearStories, .removeFavorite:
-            return false
-        }
-    }
-
-    var title: String {
-        title(in: WallpaperInterfaceLocale.current)
-    }
-
+    var title: String { title(in: WallpaperInterfaceLocale.current) }
     func title(in locale: Locale) -> String {
-        switch self {
-        case .clearUnprotectedThumbnails:
-            return MacLocalizedString.resolve("清理未受保护缩略图？", locale: locale)
-        case .clearUnprotectedOriginals:
-            return MacLocalizedString.resolve("清理未受保护原图？", locale: locale)
-        case .applyDefaultLimits:
-            return MacLocalizedString.resolve("按内置上限清理缓存？", locale: locale)
-        case .clearStories:
-            return MacLocalizedString.resolve("清除已缓存的介绍文本？", locale: locale)
-        case .repairIndex:
-            return MacLocalizedString.resolve("修复本地缓存？", locale: locale)
-        case .removeAsset(let kind, _):
-            return kind == .original
-                ? MacLocalizedString.resolve("删除这张原图缓存？", locale: locale)
-                : MacLocalizedString.resolve("删除这张缩略图缓存？", locale: locale)
-        case .removeFavorite:
-            return MacLocalizedString.resolve("取消这张图片的收藏？", locale: locale)
-        }
+        MacLocalizedString.resolve("取消这张图片的收藏？", locale: locale)
     }
 
-    var message: String {
-        message(in: WallpaperInterfaceLocale.current)
-    }
-
+    var message: String { message(in: WallpaperInterfaceLocale.current) }
     func message(in locale: Locale) -> String {
-        switch self {
-        case .clearUnprotectedThumbnails:
-            return MacLocalizedString.resolve("只删除未被收藏、固定日期或当前壁纸保护的缩略图。原图、图片信息、介绍和收藏都会保留，缩略图可在联网后重新缓存。", locale: locale)
-        case .clearUnprotectedOriginals:
-            return MacLocalizedString.resolve("只删除未被收藏、固定日期或当前壁纸保护的原图。缩略图、图片信息、介绍和收藏都会保留；删除的原图需要重新下载才能设为壁纸。", locale: locale)
-        case .applyDefaultLimits:
-            return MacLocalizedString.resolve("按内置默认上限（缩略图 200 MB、原图 800 MB）清理最久未使用的缓存。收藏、固定日期和当前使用的图片不会被删除；介绍文本也会保留。", locale: locale)
-        case .clearStories:
-            return MacLocalizedString.resolve("删除所有已缓存的每日介绍文本。图片、图片信息、收藏和固定日期保持不变；介绍需要在联网后重新获取。此操作不可撤销。", locale: locale)
-        case .repairIndex:
-            return MacLocalizedString.resolve("移除缓存中没有任何记录引用的残留文件，并检查记录中缺失的文件。不会删除图片信息、介绍、收藏或受保护图片。", locale: locale)
-        case .removeAsset:
-            return MacLocalizedString.resolve("只删除这一份缓存文件，图片信息与介绍保持不变。受收藏、固定日期或当前壁纸保护的图片会被拒绝删除。", locale: locale)
-        case .removeFavorite:
-            return MacLocalizedString.resolve("取消收藏后，这张图片不再受收藏保护；之后的缓存清理可能删除缩略图或原图。本机图片信息、介绍以及固定日期/当前壁纸保护不受影响。", locale: locale)
-        }
+        MacLocalizedString.resolve("取消收藏后，这张图片不再受收藏保护；之后的缓存清理可能删除缩略图或原图。本机图片信息、介绍以及固定日期/当前壁纸保护不受影响。", locale: locale)
     }
 
-    var confirmLabel: String {
-        confirmLabel(in: WallpaperInterfaceLocale.current)
-    }
-
+    var confirmLabel: String { confirmLabel(in: WallpaperInterfaceLocale.current) }
     func confirmLabel(in locale: Locale) -> String {
-        switch self {
-        case .clearUnprotectedThumbnails, .clearUnprotectedOriginals, .applyDefaultLimits:
-            return MacLocalizedString.resolve("清理", locale: locale)
-        case .clearStories:
-            return MacLocalizedString.resolve("清除介绍", locale: locale)
-        case .repairIndex:
-            return MacLocalizedString.resolve("修复", locale: locale)
-        case .removeAsset:
-            return MacLocalizedString.resolve("删除缓存", locale: locale)
-        case .removeFavorite:
-            return MacLocalizedString.resolve("取消收藏", locale: locale)
-        }
-    }
-}
-
-// MARK: - Storage rows
-
-struct RecapAssetRow: Identifiable, Equatable, Sendable {
-    let asset: CachedImageAsset
-    let title: String?
-    let protection: Set<PinReason>
-    let isMissing: Bool
-
-    var id: String { asset.id }
-
-    var isProtected: Bool { !protection.isEmpty }
-
-    var protectionLabel: String {
-        if protection.isEmpty { return MacLocalizedString.resolve("可清理", locale: WallpaperInterfaceLocale.current) }
-        return protection
-            .map { RecapCopy.protectionLabel($0) }
-            .sorted()
-            .joined(separator: " · ")
+        MacLocalizedString.resolve("取消收藏", locale: locale)
     }
 }
 
@@ -231,11 +126,6 @@ enum RecapStoryPresentation: Equatable, Sendable {
 
 enum RecapScreenError: Error, Equatable, LocalizedError, Sendable {
     case clockUnavailable
-    case protectedAsset
-    case missingAsset
-    /// The current desktop wallpaper has not been reconciled yet, so deleting
-    /// originals could remove the image that is actually in use.
-    case appliedProtectionUnavailable
 
     var errorDescription: String? {
         description(in: WallpaperInterfaceLocale.current)
@@ -245,19 +135,13 @@ enum RecapScreenError: Error, Equatable, LocalizedError, Sendable {
         switch self {
         case .clockUnavailable:
             return MacLocalizedString.resolve("无法按来源地区换算当前日期，暂不生成回顾。", locale: locale)
-        case .protectedAsset:
-            return MacLocalizedString.resolve("该图片受收藏、固定日期或当前壁纸保护，不能单独删除缓存。请先在对应界面解除保护。", locale: locale)
-        case .missingAsset:
-            return MacLocalizedString.resolve("该缓存项已不存在，列表已刷新。", locale: locale)
-        case .appliedProtectionUnavailable:
-            return MacLocalizedString.resolve("暂时无法确认当前桌面壁纸，为避免误删正在使用的原图，本次没有清理原图。请稍后重试。", locale: locale)
         }
     }
 }
 
 // MARK: - Screen model
 
-/// Reads recap and storage state from the single shared repository actor and
+/// Reads recap state from the single shared repository actor and
 /// sends every mutation back through that same actor. It never creates another
 /// repository and never invents missing days, favorites or stories.
 @MainActor
@@ -276,8 +160,6 @@ final class RecapScreenModel {
     private(set) var yearlyRecap: YearlyRecap?
     private(set) var favoriteRecap: FavoriteRecap?
     private(set) var snapshot: RepositorySnapshot?
-    private(set) var storageUsage: StorageUsage?
-    private(set) var cachedAssets: [RecapAssetRow] = []
     private(set) var pendingCleanup: RecapCleanupAction?
     private(set) var isLoading = false
     private(set) var isPerformingAction = false
@@ -288,18 +170,12 @@ final class RecapScreenModel {
     /// Every catalog market. This is a filter list, not a claim that each
     /// market has distinct or complete provider coverage.
     static let supportedMarkets: [Market] = BingMarketProfile.catalog.map(\.market)
-    static let defaultCacheLimits = CacheLimits()
 
     private let repository: WallpaperRepository
-    /// Shared with `AppModel`. When present, explicit original deletion waits
-    /// until live current-desktop protection has been reconciled.
-    private let currentWallpaperProtection: CurrentWallpaperProtectionGate?
-    private let imageLoader = ImageAssetLoader()
     let now: @Sendable () -> Date
     /// Coalescing hand-off to the one sync controller. Favorite changes are
-    /// synchronized content; recap and storage updates never wait for it.
+    /// synchronized content; recap updates never wait for it.
     @ObservationIgnored private let noteSyncActivity: @MainActor () -> Void
-    @ObservationIgnored private let notifyWidgetDataChanged: @MainActor (Bool) -> Void
 
     private var didInitializeSelection = false
     private var loadToken = 0
@@ -310,16 +186,12 @@ final class RecapScreenModel {
 
     init(
         repository: WallpaperRepository,
-        currentWallpaperProtection: CurrentWallpaperProtectionGate? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
-        noteSyncActivity: @escaping @MainActor () -> Void = {},
-        notifyWidgetDataChanged: @escaping @MainActor (Bool) -> Void = { _ in }
+        noteSyncActivity: @escaping @MainActor () -> Void = {}
     ) {
         self.repository = repository
-        self.currentWallpaperProtection = currentWallpaperProtection
         self.now = now
         self.noteSyncActivity = noteSyncActivity
-        self.notifyWidgetDataChanged = notifyWidgetDataChanged
 
         let reference = LocalDate(date: now(), timeZone: .current)
         self.selectedYear = reference?.year ?? 1970
@@ -391,7 +263,7 @@ final class RecapScreenModel {
         await reload()
     }
 
-    /// Refreshes every recap window and the storage snapshot from the shared
+    /// Refreshes every recap window from the shared
     /// repository. A newer selection invalidates older in-flight results.
     func reload() async {
         loadToken += 1
@@ -434,13 +306,11 @@ final class RecapScreenModel {
                 asOf: asOf,
                 markets: markets
             )
-            let usage = Self.storageUsage(from: snapshot)
 
             guard token == loadToken else { return }
             self.monthlyRecap = monthly
             self.yearlyRecap = yearly
             self.favoriteRecap = favorites
-            self.storageUsage = usage
             applySnapshot(snapshot)
         } catch is CancellationError {
             // Keep the previously presented data.
@@ -562,45 +432,13 @@ final class RecapScreenModel {
 
     func requestRemoveFavorite(_ wallpaperID: WallpaperID) {
         guard isFavorite(wallpaperID) else { return }
-        requestCleanup(.removeFavorite(wallpaperID))
-    }
-
-    // MARK: Destructive actions
-
-    func requestCleanup(_ action: RecapCleanupAction) {
         guard !isPerformingAction else { return }
         actionMessage = nil
         actionError = nil
-
-        switch action {
-        case .removeAsset(let kind, let wallpaperID):
-            guard let snapshot,
-                  snapshot.asset(kind: kind, for: wallpaperID) != nil else {
-                actionError = RecapScreenError.missingAsset.localizedDescription
-                return
-            }
-            guard snapshot.pinReasons(for: wallpaperID).isEmpty else {
-                actionError = RecapScreenError.protectedAsset.localizedDescription
-                return
-            }
-            if kind == .original, !canDeleteOriginals {
-                actionError = RecapScreenError.appliedProtectionUnavailable.localizedDescription
-                return
-            }
-        case .removeFavorite(let wallpaperID):
-            guard isFavorite(wallpaperID) else { return }
-        case .clearUnprotectedOriginals:
-            guard canDeleteOriginals else {
-                actionError = RecapScreenError.appliedProtectionUnavailable.localizedDescription
-                return
-            }
-        case .clearUnprotectedThumbnails,
-             .applyDefaultLimits, .clearStories, .repairIndex:
-            break
-        }
-
-        pendingCleanup = action
+        pendingCleanup = .removeFavorite(wallpaperID)
     }
+
+    // MARK: Destructive actions
 
     func cancelPendingCleanup() {
         pendingCleanup = nil
@@ -617,9 +455,6 @@ final class RecapScreenModel {
 
         do {
             let message = try await perform(action)
-            if action.clearsWidgetThumbnails {
-                notifyWidgetDataChanged(true)
-            }
             await reload()
             actionMessage = message
         } catch is CancellationError {
@@ -637,91 +472,6 @@ final class RecapScreenModel {
 
     private func perform(_ action: RecapCleanupAction) async throws -> String {
         switch action {
-        case .clearUnprotectedThumbnails:
-            let result = try await repository.evictLeastRecentlyUsed(
-                limits: CacheLimits(thumbnailBytes: 0, originalBytes: Int.max)
-            )
-            return Self.evictionMessage(
-                result,
-                empty: MacLocalizedString.resolve("没有可清理的未受保护缩略图。", locale: WallpaperInterfaceLocale.current)
-            )
-        case .clearUnprotectedOriginals:
-            guard canDeleteOriginals else {
-                throw RecapScreenError.appliedProtectionUnavailable
-            }
-            let result = try await repository.evictLeastRecentlyUsed(
-                limits: CacheLimits(thumbnailBytes: Int.max, originalBytes: 0)
-            )
-            return Self.evictionMessage(
-                result,
-                empty: MacLocalizedString.resolve("没有可清理的未受保护原图。", locale: WallpaperInterfaceLocale.current)
-            )
-        case .applyDefaultLimits:
-            // Thumbnails can never be the current wallpaper. When the live
-            // protection set cannot be proven, still clean them but leave
-            // originals untouched and say so instead of silently over-cleaning.
-            let originalsAreSafe = canDeleteOriginals
-            let result = try await repository.evictLeastRecentlyUsed(
-                limits: originalsAreSafe
-                    ? Self.defaultCacheLimits
-                    : CacheLimits(
-                        thumbnailBytes: CacheLimits().thumbnailBytes,
-                        originalBytes: Int.max
-                    )
-            )
-            let base: String
-            if result.evictedAssets.isEmpty {
-                base = MacLocalizedString.resolve("缓存已在内置上限内，没有清理任何文件。", locale: WallpaperInterfaceLocale.current)
-            } else {
-                base = String(
-                    format: MacLocalizedString.resolve("已按内置上限清理 %lld 个缓存文件，释放 %@。", locale: WallpaperInterfaceLocale.current),
-                    result.evictedAssets.count,
-                    StatusFormatter.bytes(result.evictedBytes)
-                )
-            }
-            guard !originalsAreSafe else { return base }
-            return base + MacLocalizedString.resolve(" 当前壁纸尚未确认，已跳过原图清理。", locale: WallpaperInterfaceLocale.current)
-        case .clearStories:
-            let count = try await repository.clearStories()
-            if count == 0 { return MacLocalizedString.resolve("没有已缓存的介绍文本。", locale: WallpaperInterfaceLocale.current) }
-            return String(
-                format: MacLocalizedString.resolve("已清除 %lld 条介绍文本；图片、图片信息与收藏未受影响。", locale: WallpaperInterfaceLocale.current),
-                count
-            )
-        case .repairIndex:
-            let report = try await repository.repair()
-            var parts: [String] = [
-                String(
-                    format: MacLocalizedString.resolve("已移除 %lld 个没有记录的残留文件", locale: WallpaperInterfaceLocale.current),
-                    report.orphanedFilesRemoved.count
-                )
-            ]
-            if !report.missingAssets.isEmpty {
-                parts.append(String(
-                    format: MacLocalizedString.resolve("%lld 条缓存记录缺少文件", locale: WallpaperInterfaceLocale.current),
-                    report.missingAssets.count
-                ))
-            }
-            if !report.failedOrphanRemovals.isEmpty {
-                parts.append(String(
-                    format: MacLocalizedString.resolve("%lld 个文件无法移除", locale: WallpaperInterfaceLocale.current),
-                    report.failedOrphanRemovals.count
-                ))
-            }
-            return parts.joined(separator: MacLocalizedString.resolve("；", locale: WallpaperInterfaceLocale.current))
-                + MacLocalizedString.resolve("。图片信息、介绍与收藏未被删除。", locale: WallpaperInterfaceLocale.current)
-        case .removeAsset(let kind, let wallpaperID):
-            let reasons = await repository.pinReasons(for: wallpaperID)
-            guard reasons.isEmpty else {
-                throw RecapScreenError.protectedAsset
-            }
-            if kind == .original, !canDeleteOriginals {
-                throw RecapScreenError.appliedProtectionUnavailable
-            }
-            try await repository.removeAsset(kind: kind, for: wallpaperID)
-            return kind == .original
-                ? MacLocalizedString.resolve("已删除该原图缓存；缩略图、图片信息、介绍与收藏未受影响。", locale: WallpaperInterfaceLocale.current)
-                : MacLocalizedString.resolve("已删除该缩略图缓存；原图、图片信息、介绍与收藏未受影响。", locale: WallpaperInterfaceLocale.current)
         case .removeFavorite(let wallpaperID):
             let changed = try await repository.setFavorite(wallpaperID, isFavorite: false)
             guard changed else { return MacLocalizedString.resolve("该图片已不在收藏中。", locale: WallpaperInterfaceLocale.current) }
@@ -737,13 +487,6 @@ final class RecapScreenModel {
     }
 
     // MARK: Presentation helpers
-
-    /// Original deletion requires a reconciled live protection set. Without an
-    /// injected gate the set is unproven, so fail closed rather than risk
-    /// deleting the wallpaper currently in use.
-    private var canDeleteOriginals: Bool {
-        currentWallpaperProtection?.isReconciled ?? false
-    }
 
     func thumbnailURL(for wallpaperID: WallpaperID) -> URL? {
         thumbnailURLs[wallpaperID]
@@ -883,16 +626,6 @@ final class RecapScreenModel {
         entry.occurrences.last
     }
 
-    // MARK: Image loading
-
-    func thumbnailImage(at url: URL, maxPixelSize: Int = 360) async -> NSImage? {
-        do {
-            return try await imageLoader.image(at: url, maxPixelSize: maxPixelSize).image
-        } catch {
-            return nil
-        }
-    }
-
     // MARK: Internals
 
     private func currentAsOf(snapshot: RepositorySnapshot) -> LocalDate? {
@@ -963,17 +696,6 @@ final class RecapScreenModel {
             }
         }
 
-        var rows: [RecapAssetRow] = []
-        rows.reserveCapacity(snapshot.assets.count)
-        for asset in snapshot.assets.sorted(by: Self.assetSortOrder) {
-            rows.append(RecapAssetRow(
-                asset: asset,
-                title: wallpapersByID[asset.wallpaperID]?.canonicalTitle,
-                protection: snapshot.pinReasons(for: asset.wallpaperID),
-                isMissing: missingIDs.contains(asset.id)
-            ))
-        }
-        cachedAssets = rows
     }
 
     /// Pure path resolution; file existence is already reflected by
@@ -984,47 +706,6 @@ final class RecapScreenModel {
         let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"
         guard candidate.path.hasPrefix(rootPath) else { return nil }
         return candidate
-    }
-
-    private static func storageUsage(from snapshot: RepositorySnapshot) -> StorageUsage {
-        var thumbnailBytes = 0
-        var originalBytes = 0
-        for asset in snapshot.assets {
-            switch asset.kind {
-            case .thumbnail:
-                thumbnailBytes += asset.byteCount
-            case .original:
-                originalBytes += asset.byteCount
-            }
-        }
-        return StorageUsage(
-            thumbnailBytes: thumbnailBytes,
-            originalBytes: originalBytes,
-            assetCount: snapshot.assets.count,
-            missingAssetCount: snapshot.missingAssets.count
-        )
-    }
-
-    private static func assetSortOrder(_ lhs: CachedImageAsset, _ rhs: CachedImageAsset) -> Bool {
-        if lhs.kind != rhs.kind {
-            return lhs.kind == .original
-        }
-        if lhs.lastAccessedAt != rhs.lastAccessedAt {
-            return lhs.lastAccessedAt > rhs.lastAccessedAt
-        }
-        return lhs.id < rhs.id
-    }
-
-    private static func evictionMessage(
-        _ result: CacheEvictionResult,
-        empty: String
-    ) -> String {
-        guard !result.evictedAssets.isEmpty else { return empty }
-        return String(
-            format: MacLocalizedString.resolve("已清理 %lld 个缓存文件，释放 %@。", locale: WallpaperInterfaceLocale.current),
-            result.evictedAssets.count,
-            StatusFormatter.bytes(result.evictedBytes)
-        )
     }
 
     private static func loadDescription(_ error: Error) -> String {

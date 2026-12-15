@@ -186,6 +186,7 @@ final class LibraryModel {
     /// Coalescing hand-off to the one sync controller. Favorites are
     /// synchronized content; the gallery update never waits for folder IO.
     @ObservationIgnored private let noteSyncActivity: @MainActor () -> Void
+    @ObservationIgnored private let favoritesDidChange: @MainActor () async -> Void
     @ObservationIgnored private let imageLoader = LibraryImageLoader()
     @ObservationIgnored private var snapshot: RepositorySnapshot?
     @ObservationIgnored private var searchSelectionKey: OccurrenceKey?
@@ -204,10 +205,12 @@ final class LibraryModel {
         service: TodayService,
         market: Market,
         now: @escaping @Sendable () -> Date = { Date() },
-        noteSyncActivity: @escaping @MainActor () -> Void = {}
+        noteSyncActivity: @escaping @MainActor () -> Void = {},
+        favoritesDidChange: @escaping @MainActor () async -> Void = {}
     ) {
         self.service = service
         self.noteSyncActivity = noteSyncActivity
+        self.favoritesDidChange = favoritesDidChange
         let profile = BingMarketProfile.profile(for: market)
         self.market = profile?.market ?? market
         self.now = now
@@ -856,6 +859,7 @@ final class LibraryModel {
                 ? MacLocalizedString.resolve("已取消收藏。收藏按图片记录，同一图片的其他日期也已同步更新。", locale: WallpaperInterfaceLocale.current)
                 : MacLocalizedString.resolve("已收藏这张图片。收藏按图片计算，不会因跨日期或跨地区重复计数。", locale: WallpaperInterfaceLocale.current)
             await performReload()
+            if changed { await favoritesDidChange() }
         } catch {
             errorMessage = MacLocalizedString.resolve("收藏状态未能保存：\(Self.describe(error))", locale: WallpaperInterfaceLocale.current)
         }

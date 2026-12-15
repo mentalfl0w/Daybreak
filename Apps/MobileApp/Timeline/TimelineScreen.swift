@@ -21,17 +21,10 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
 
     @Binding private var path: [TimelineDetailRoute]
     @Binding private var isTimelineSearchPresented: Bool
-    /// Owned by the window shell with the model and path: the preview's apply
-    /// button can run after the screen that presented it was replaced.
-    private let shortcutHandoff: TimelineShortcutHandoff
     /// Presented by the window shell so a chrome swap cannot dismiss it.
-    @Binding private var previewPresentation: WallpaperPreviewPresentation?
+    private let preview: WindowWallpaperPreview
     @Binding private var currentWindowSize: CGSize
 
-    @AppStorage(DaybreakShortcutGuideStorage.applyConfigured)
-    private var applyShortcutConfigured = false
-
-    @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
     /// Clearance kept by the wide shell's floating tab bar; zero in the
@@ -44,23 +37,19 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
         model: TimelineModel,
         currentWindowSize: Binding<CGSize>,
         path: Binding<[TimelineDetailRoute]>,
-        shortcutHandoff: TimelineShortcutHandoff,
-        previewPresentation: Binding<WallpaperPreviewPresentation?>,
+        preview: WindowWallpaperPreview,
         isTimelineSearchPresented: Binding<Bool>
     ) {
         self.store = store
         self.navigation = navigation
         self.model = model
         _currentWindowSize = currentWindowSize
-        self.shortcutHandoff = shortcutHandoff
         _path = path
-        _previewPresentation = previewPresentation
+        self.preview = preview
         _isTimelineSearchPresented = isTimelineSearchPresented
     }
 
     var body: some View {
-        @Bindable var shortcutHandoff = shortcutHandoff
-
         GeometryReader { proxy in
             let isWide = TimelineLayout.isWide(proxy.size)
             Group {
@@ -119,17 +108,6 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
                 await model.refresh()
             }
         }
-        .sheet(item: $shortcutHandoff.activeGuide) { guide in
-            sheetContent(guide)
-        }
-        .alert("无法打开快捷指令", isPresented: $shortcutHandoff.showsFailure) {
-            Button("打开设置指南") {
-                showShortcutGuide(for: shortcutHandoff.pendingWallpaperReference)
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("请确认已安装并命名为“Daybreak Apply”的快捷指令。Daybreak 不会直接修改系统壁纸。")
-        }
         .overlay(alignment: .bottom) {
             if let banner = model.banner {
                 TimelineBannerView(banner: banner)
@@ -158,25 +136,7 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
             // Content region is configured in Settings. Keeping only the
             // "今天" action avoids the globe pill reading as a language
             // selector in the compact and Duo layouts.
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        isTimelineSearchPresented = true
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                    }
-                    .accessibilityLabel(Text("搜索"))
-                }
-                if model.section == .recap, model.recapScope != .favorites {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        recapMarketScopeMenu
-                    }
-                }
-                contextualCalendarButton
-                ToolbarItem(placement: .topBarTrailing) {
-                    todayButton
-                }
-            }
+            .toolbar { timelineToolbar }
             .navigationDestination(for: TimelineDetailRoute.self) { _ in
                 TimelineDetailScreen(onPreview: handlePreview)
             }
@@ -193,25 +153,28 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
             }
             .navigationTitle("时光", locale: locale)
             .toolbarTitleDisplayMode(.inlineLarge)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        isTimelineSearchPresented = true
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                    }
-                    .accessibilityLabel(Text("搜索"))
-                }
-                if model.section == .recap, model.recapScope != .favorites {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        recapMarketScopeMenu
-                    }
-                }
-                contextualCalendarButton
-                ToolbarItem(placement: .topBarTrailing) {
-                    todayButton
-                }
+            .toolbar { timelineToolbar }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var timelineToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                isTimelineSearchPresented = true
+            } label: {
+                Image(systemName: "magnifyingglass")
             }
+            .accessibilityLabel(Text("搜索"))
+        }
+        if model.section == .recap, model.recapScope != .favorites {
+            ToolbarItem(placement: .topBarTrailing) {
+                recapMarketScopeMenu
+            }
+        }
+        contextualCalendarButton
+        ToolbarItem(placement: .topBarTrailing) {
+            todayButton
         }
     }
 
@@ -463,25 +426,6 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
         path.append(.occurrence(key))
     }
 
-    @ViewBuilder
-    private func sheetContent(_ guide: TimelineShortcutGuide) -> some View {
-        NavigationStack {
-            ScrollView {
-                ShortcutsGuideView(selectedWallpaperReference: guide.wallpaperReference)
-                    .padding()
-            }
-            .navigationTitle("快捷指令设置壁纸", locale: locale)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") {
-                        shortcutHandoff.activeGuide = nil
-                    }
-                }
-            }
-        }
-    }
-
     // MARK: Hand-off
 
     private func consumeTimelineRequest() async {
@@ -511,99 +455,9 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
             sourcePageURL: content.sourcePageURL,
             assetUseLease: content.assetUseLease
         )
-        previewPresentation = WallpaperPreviewPresentation(
-            request: request,
-            // The preview dismisses itself after this call; the hand-off state
-            // lives in the shell, so this still reaches the current screen
-            // when the shell was replaced while the preview was open.
-            onSetWallpaperRequested: { _ in
-                runApplyShortcut(for: request)
-            },
-            onDismiss: {
-                Task {
-                    await model.refresh()
-                }
-            }
-        )
-    }
-
-    /// Runs the user's `Daybreak Apply` shortcut for the exact selected
-    /// occurrence. The system shortcut resolves that record and performs its
-    /// own wallpaper step; Daybreak never claims that step succeeded.
-    private func runApplyShortcut(for request: WallpaperPreviewRequest) {
-        guard let wallpaperID = request.wallpaperID,
-              let market = request.market,
-              let sourceDate = request.sourceDate
-        else {
-            shortcutHandoff.pendingWallpaperReference = nil
-            shortcutHandoff.showsFailure = true
-            return
-        }
-
-        let reference = DaybreakWallpaperReference(
-            wallpaperID: wallpaperID,
-            occurrenceKey: OccurrenceKey(
-                source: wallpaperID.source,
-                market: market,
-                localDate: sourceDate
-            )
-        )
-        let text = reference.text
-        shortcutHandoff.pendingWallpaperReference = reference
-        guard applyShortcutConfigured else {
-            showShortcutGuide(for: reference)
-            return
-        }
-        guard let url = DaybreakShortcutURL.runShortcutURL(
-            name: DaybreakShortcutName.apply,
-            textInput: text
-        ) else {
-            shortcutHandoff.showsFailure = true
-            return
-        }
-        openURL(url) { accepted in
-            Task { @MainActor in
-                guard accepted else {
-                    shortcutHandoff.showsFailure = true
-                    return
-                }
-                DaybreakShortcutGuideStorage.recordHandoff(
-                    name: DaybreakShortcutName.apply,
-                    wallpaperID: text
-                )
-            }
+        preview.present(request) {
+            Task { await model.refresh() }
         }
     }
 
-    /// The setup marker is a user confirmation, not proof that Shortcuts ran
-    /// or that the system wallpaper changed.
-    private func showShortcutGuide(for reference: DaybreakWallpaperReference?) {
-        Task {
-            try? await Task.sleep(for: .milliseconds(320))
-            shortcutHandoff.activeGuide = TimelineShortcutGuide(wallpaperReference: reference)
-        }
-    }
-}
-
-/// One shortcut-guide presentation. Owned by the shell with the rest of the
-/// Timeline hand-off state, so it can be shown by the screen that is current
-/// when the preview finishes rather than the one that presented it.
-struct TimelineShortcutGuide: Identifiable {
-    let wallpaperReference: DaybreakWallpaperReference?
-
-    var id: String { "shortcutGuide-\(wallpaperReference?.text ?? "none")" }
-}
-
-/// Timeline's shortcut hand-off UI state, owned by the window shell.
-///
-/// The preview's "用快捷指令设置壁纸" button can run after a compact/wide swap
-/// replaced the screen that presented it. Keeping the guide, failure and
-/// pending wallpaper ID in a stable observable lets whichever Timeline screen
-/// is on screen show the same result the original screen would have shown.
-@MainActor
-@Observable
-final class TimelineShortcutHandoff {
-    var activeGuide: TimelineShortcutGuide?
-    var showsFailure = false
-    var pendingWallpaperReference: DaybreakWallpaperReference?
 }

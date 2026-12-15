@@ -357,23 +357,25 @@ public final class MobileStore {
                 for: snapshot.occurrence,
                 allowNetwork: true
             )
-            if let refreshed = try? await dataStore.cachedTodaySnapshot(
-                market: snapshot.market
-            ) {
-                today = refreshed.withWarnings(snapshot.warnings)
+            if let refreshed = try? await dataStore.cachedTodaySnapshot(market: snapshot.market),
+               let current = today, current.occurrence == snapshot.occurrence,
+               refreshed.occurrence == snapshot.occurrence {
+                today = refreshed.withWarnings(current.warnings)
                 lastUpdated = refreshed.cachedAt
             }
             storageUsage = try? await dataStore.storageUsage()
-            lastError = nil
+            if today?.occurrence == snapshot.occurrence { lastError = nil }
             dataRevision += 1
             return url
         } catch is CancellationError {
             return nil
         } catch let error as MobileStoreError {
-            lastError = error
+            if today?.occurrence == snapshot.occurrence { lastError = error }
             return nil
         } catch {
-            lastError = .imageUnavailable(MobileErrorText.describe(error))
+            if today?.occurrence == snapshot.occurrence {
+                lastError = .imageUnavailable(MobileErrorText.describe(error))
+            }
             return nil
         }
     }

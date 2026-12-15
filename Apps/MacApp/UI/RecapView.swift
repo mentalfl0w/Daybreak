@@ -38,104 +38,12 @@ struct RecapView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let message = model.actionMessage {
-                feedbackBanner(message, systemImage: "checkmark.circle", tint: .green)
-                Divider()
-            }
-            if let error = model.actionError {
-                feedbackBanner(error, systemImage: "xmark.octagon", tint: .red)
-                Divider()
-            }
             if let loadError = model.loadError {
                 loadErrorBanner(loadError)
                 Divider()
             }
             content
         }
-        .navigationTitle("回顾")
-        .navigationSubtitle(subtitle)
-        .toolbar { toolbarContent }
-        .onAppear {
-            Task { await model.reload() }
-        }
-        .onChange(of: model.section) { _, _ in
-            Task { await model.reload() }
-        }
-        .alert(
-            model.pendingCleanup?.title ?? MacLocalizedString.resolve("确认操作", locale: WallpaperInterfaceLocale.current),
-            isPresented: pendingBinding,
-            presenting: model.pendingCleanup
-        ) { action in
-            Button("取消", role: .cancel) {
-                model.cancelPendingCleanup()
-            }
-            Button(role: .destructive) {
-                Task { await model.confirmPendingCleanup(action) }
-            } label: {
-                Text(action.confirmLabel)
-            }
-        } message: { action in
-            Text(action.message)
-        }
-    }
-
-    // MARK: Toolbar
-
-    @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            Picker("视图", selection: sectionBinding) {
-                ForEach(RecapSection.allCases) { section in
-                    Text(section.title).tag(section)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(minWidth: 190)
-            .help("在月度、年度与收藏之间切换")
-            .accessibilityLabel("回顾视图")
-
-            Button {
-                Task {
-                    await model.reload()
-                }
-            } label: {
-                if model.isLoading {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Label("刷新", systemImage: "arrow.clockwise")
-                }
-            }
-            .disabled(model.isLoading)
-            .help("重新读取本地记录并重新计算回顾")
-            .accessibilityLabel("刷新回顾")
-
-        }
-    }
-
-    private var subtitle: String {
-        var parts = [MacLocalizedString.resolve("仅统计本机记录", locale: WallpaperInterfaceLocale.current)]
-        if let asOf = model.asOf {
-            parts.append(String(format: MacLocalizedString.resolve("截至 %@", locale: WallpaperInterfaceLocale.current), asOf.iso8601))
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private var sectionBinding: Binding<RecapSection> {
-        Binding(
-            get: { model.section },
-            set: { model.selectSection($0) }
-        )
-    }
-
-    private var pendingBinding: Binding<Bool> {
-        Binding(
-            get: { model.pendingCleanup != nil },
-            set: { newValue in
-                if !newValue { model.cancelPendingCleanup() }
-            }
-        )
     }
 
 
@@ -167,6 +75,35 @@ struct RecapView: View {
         }
     }
 
+    private var sectionMenu: some View {
+        Menu {
+            Picker("回顾视图", selection: Binding(
+                get: { model.section },
+                set: { model.selectSection($0) }
+            )) {
+                ForEach(RecapSection.allCases) { section in
+                    Text(verbatim: section.title(in: locale)).tag(section)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            if model.section == .favorites {
+                Text("收藏图片")
+            } else {
+                Text(verbatim: model.section.title(in: locale))
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.visible)
+        .font(.title2.weight(.semibold))
+        .fixedSize()
+        .frame(minHeight: 32)
+        .accessibilityLabel("回顾视图")
+        .accessibilityValue(Text(verbatim: model.section.title(in: locale)))
+        .help("回顾视图")
+    }
+
     private var horizontalPadding: CGFloat {
         viewportWidth < 760 ? 16 : 24
     }
@@ -190,6 +127,14 @@ struct RecapView: View {
         case .yearly:
             insetContent(VStack(alignment: .leading, spacing: 26) { yearlyContent() })
         case .favorites:
+            insetContent(HStack(spacing: 10) {
+                sectionMenu
+                if let count = model.favoriteRecap?.favoriteImageCount {
+                    Text("\(count) 张")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            })
             favoritesContent()
         }
     }
@@ -273,14 +218,13 @@ struct RecapView: View {
                 items: items,
                 monthID: "\(model.selectedYear)-\(model.selectedMonth)",
                 title: "月度留影",
-                contentMargin: (viewportWidth - contentWidth) / 2,
+                contentMargin: max(0, (viewportWidth - contentWidth) / 2),
                 viewportHeight: viewportHeight,
                 artwork: { item, maxPixelSize in
                     AnyView(
                         RecapThumbnail(
                             url: model.originalURL(for: item.wallpaperID),
                             fallbackURL: model.thumbnailURL(for: item.wallpaperID),
-                            model: model,
                             maxPixelSize: Int(maxPixelSize.rounded(.up)),
                             cornerRadius: 14
                         )
@@ -335,19 +279,11 @@ struct RecapView: View {
 
     private var monthNavigator: some View {
         HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(String(model.selectedYear))
-                    .font(.caption.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                Text("\(model.selectedMonth)月")
-                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                    .monospacedDigit()
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(
-                RecapCopy.monthTitle(year: model.selectedYear, month: model.selectedMonth)
-            )
+            sectionMenu
+            Spacer(minLength: 10)
+            Text(RecapCopy.monthTitle(year: model.selectedYear, month: model.selectedMonth, locale: locale))
+                .font(.headline)
+                .monospacedDigit()
 
             HStack(spacing: 6) {
                 Button {
@@ -374,8 +310,6 @@ struct RecapView: View {
                 .help(model.canGoToNextMonth ? MacLocalizedString.resolve("下一个月", locale: WallpaperInterfaceLocale.current) : MacLocalizedString.resolve("不能浏览未来月份", locale: WallpaperInterfaceLocale.current))
             }
             .padding(.leading, 4)
-
-            Spacer(minLength: 10)
 
             if !model.isCurrentMonth {
                 Button("回到本月") {
@@ -480,7 +414,6 @@ struct RecapView: View {
                         RecapThumbnail(
                             url: model.originalURL(for: item.wallpaperID),
                             fallbackURL: model.thumbnailURL(for: item.wallpaperID),
-                            model: model,
                             maxPixelSize: Int(maxPixelSize.rounded(.up)),
                             cornerRadius: 14
                         )
@@ -497,8 +430,10 @@ struct RecapView: View {
 
     private var yearNavigator: some View {
         HStack(alignment: .center, spacing: 12) {
+            sectionMenu
+            Spacer(minLength: 10)
             Text("\(String(model.selectedYear))年")
-                .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                .font(.headline)
                 .monospacedDigit()
                 .accessibilityLabel("\(String(model.selectedYear))年")
 
@@ -527,8 +462,6 @@ struct RecapView: View {
                 .help(model.canGoToNextYear ? MacLocalizedString.resolve("下一年", locale: WallpaperInterfaceLocale.current) : MacLocalizedString.resolve("不能浏览未来年份", locale: WallpaperInterfaceLocale.current))
             }
             .padding(.leading, 4)
-
-            Spacer(minLength: 10)
 
             if !model.isCurrentYear {
                 Button("回到今年") {
@@ -615,35 +548,24 @@ struct RecapView: View {
         let undatedEntries = recap.entries.filter { !$0.isDated }
 
         return VStack(alignment: .leading, spacing: 18) {
-            insetContent(
-                Label("收藏图片", systemImage: "heart.fill")
-                    .font(.title3.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-            )
-
             ForEach(recap.months) { month in
                 if let entries = entriesByMonth[month.id], !entries.isEmpty {
-                    insetContent(VStack(alignment: .leading, spacing: 10) {
-                        Text(RecapCopy.monthTitle(
-                            year: month.year,
-                            month: month.month,
-                            locale: locale
-                        ))
-                        .font(.headline)
-                        .accessibilityAddTraits(.isHeader)
-
+                    VStack(alignment: .leading, spacing: 0) {
+                        insetContent(
+                            Text(RecapCopy.monthTitle(year: month.year, month: month.month, locale: locale))
+                                .font(.headline)
+                                .accessibilityAddTraits(.isHeader)
+                        )
                         favoriteMemoryGallery(entries, monthID: month.id)
-                    })
+                    }
                 }
             }
 
             if !undatedEntries.isEmpty {
-                insetContent(VStack(alignment: .leading, spacing: 10) {
-                    Text("无日期记录")
-                        .font(.headline)
-                        .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 0) {
+                    insetContent(Text("无日期记录").font(.headline).accessibilityAddTraits(.isHeader))
                     favoriteMemoryGallery(undatedEntries, monthID: "favorite-undated")
-                })
+                }
             }
         }
     }
@@ -679,14 +601,13 @@ struct RecapView: View {
                 monthID: monthID,
                 title: "收藏图片",
                 showsHeader: false,
-                contentMargin: 0,
+                contentMargin: max(0, (viewportWidth - contentWidth) / 2),
                 viewportHeight: viewportHeight,
                 artwork: { item, maxPixelSize in
                     AnyView(
                         RecapThumbnail(
                             url: model.originalURL(for: item.wallpaperID),
                             fallbackURL: model.thumbnailURL(for: item.wallpaperID),
-                            model: model,
                             maxPixelSize: Int(maxPixelSize.rounded(.up)),
                             cornerRadius: 24
                         )
@@ -768,28 +689,6 @@ struct RecapView: View {
         .padding(.horizontal, 22)
         .padding(.vertical, 10)
         .background(Color.orange.opacity(0.12))
-    }
-
-    private func feedbackBanner(
-        _ message: String,
-        systemImage: String,
-        tint: Color
-    ) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: systemImage)
-                .foregroundStyle(tint)
-            Text(message)
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            Button("关闭") {
-                model.dismissActionFeedback()
-            }
-            .buttonStyle(.borderless)
-        }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 10)
-        .background(tint.opacity(0.10))
     }
 
     // MARK: Layout
@@ -1250,7 +1149,6 @@ struct FavoriteTile: View {
             ZStack(alignment: .topTrailing) {
                 RecapThumbnail(
                     url: model.thumbnailURL(for: entry.wallpaperID),
-                    model: model,
                     maxPixelSize: 640,
                     cornerRadius: 11
                 )
@@ -1444,7 +1342,7 @@ private struct FavoriteEntryControls: View {
 struct RecapThumbnail: View {
     let url: URL?
     let fallbackURL: URL?
-    let model: RecapScreenModel
+    private static let loader = ImageAssetLoader()
     let maxPixelSize: Int
     let cornerRadius: CGFloat
 
@@ -1453,13 +1351,11 @@ struct RecapThumbnail: View {
     init(
         url: URL?,
         fallbackURL: URL? = nil,
-        model: RecapScreenModel,
         maxPixelSize: Int,
         cornerRadius: CGFloat
     ) {
         self.url = url
         self.fallbackURL = fallbackURL
-        self.model = model
         self.maxPixelSize = maxPixelSize
         self.cornerRadius = cornerRadius
     }
@@ -1505,12 +1401,12 @@ struct RecapThumbnail: View {
             image = nil
             return
         }
-        var loaded = await model.thumbnailImage(at: primaryURL, maxPixelSize: maxPixelSize)
-        if loaded == nil, let fallbackURL, fallbackURL != primaryURL {
-            loaded = await model.thumbnailImage(at: fallbackURL, maxPixelSize: maxPixelSize)
+        var loaded = try? await Self.loader.image(at: primaryURL, maxPixelSize: maxPixelSize)
+        if loaded == nil, !Task.isCancelled, let fallbackURL, fallbackURL != primaryURL {
+            loaded = try? await Self.loader.image(at: fallbackURL, maxPixelSize: maxPixelSize)
         }
         guard !Task.isCancelled else { return }
-        image = loaded
+        image = loaded?.image
     }
 }
 

@@ -7,6 +7,18 @@ import Foundation
 /// occurrence ordering. Image-level duplicates are removed only after that
 /// ordering so the retained occurrence carries the correct source identity.
 public enum GalleryOccurrenceSelector {
+    /// Unlike a single-market recap, the photo stack can include other markets.
+    public static func onThisDay(
+        _ occurrences: [WallpaperOccurrence],
+        sourceDate: LocalDate,
+        preferredMarket: Market
+    ) -> [WallpaperOccurrence] {
+        uniqueSorted(
+            occurrences.filter { $0.localDate.isAnniversaryBefore(sourceDate) },
+            preferredMarket: preferredMarket
+        )
+    }
+
     public static func uniqueSorted(
         _ occurrences: [WallpaperOccurrence],
         preferredMarket: Market? = nil
@@ -35,5 +47,11 @@ public enum GalleryOccurrenceSelector {
         return sorted.filter { occurrence in
             seenWallpaperIDs.insert(occurrence.wallpaperID).inserted
         }
+    }
+}
+
+extension LocalDate {
+    func isAnniversaryBefore(_ date: LocalDate) -> Bool {
+        year < date.year && month == date.month && day == date.day
     }
 }

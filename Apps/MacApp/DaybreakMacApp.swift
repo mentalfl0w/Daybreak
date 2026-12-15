@@ -540,6 +540,7 @@ final class DaybreakAppDelegate: NSObject, NSApplicationDelegate {
 
 struct DaybreakCommands: Commands {
     let model: AppModel
+    @FocusedValue(\.refreshLocalLibrary) private var refreshLocalLibrary
     @Binding var selection: AppSection?
     @Binding var pendingAction: AppPendingAction?
     @Binding var settingsSection: SettingsSection
@@ -590,11 +591,15 @@ struct DaybreakCommands: Commands {
             Button("设置") { navigate(to: .settings) }
         }
         CommandMenu("今日") {
-            Button("刷新今日") {
-                model.refreshNow()
+            if selection == .library {
+                Button("刷新本地记录") { refreshLocalLibrary?() }
+                    .keyboardShortcut("r")
+                    .disabled(refreshLocalLibrary == nil)
+            } else {
+                Button("刷新今日") { model.refreshNow() }
+                    .keyboardShortcut("r")
+                    .disabled(selection == .settings || model.isRefreshing)
             }
-            .keyboardShortcut("r")
-            .disabled(model.isRefreshing)
 
             Button("下载原图") {
                 model.downloadOriginal()

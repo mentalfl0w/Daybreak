@@ -15,14 +15,14 @@ import UIKit
 ///
 /// ```swift
 /// .fullScreenCover(item: $previewRequest) { request in
-///     WallpaperPreviewView(request: request) { settings in
-///         // Caller opens its Shortcut flow with the current crop settings.
+///     WallpaperPreviewView(request: request) {
+///         // The Shortcut resolves the selected occurrence independently.
 ///     }
 /// }
 /// ```
 public struct WallpaperPreviewView: View {
     private let request: WallpaperPreviewRequest
-    private let onSetWallpaperRequested: ((WallpaperCropSettings) -> Void)?
+    private let onSetWallpaperRequested: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -51,7 +51,7 @@ public struct WallpaperPreviewView: View {
 
     public init(
         request: WallpaperPreviewRequest,
-        onSetWallpaperRequested: ((WallpaperCropSettings) -> Void)? = nil
+        onSetWallpaperRequested: (() -> Void)? = nil
     ) {
         self.request = request
         self.onSetWallpaperRequested = onSetWallpaperRequested
@@ -449,9 +449,12 @@ public struct WallpaperPreviewView: View {
             }
 
             if let onSetWallpaperRequested {
+                Text("保存和分享会保留当前裁切。快捷指令使用自己的构图设置。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button {
-                    let current = settings
-                    onSetWallpaperRequested(current)
+                    onSetWallpaperRequested()
                     dismiss()
                 } label: {
                     Label("用快捷指令设置壁纸…", systemImage: "wand.and.stars")

@@ -286,8 +286,10 @@ struct MemoryGalleryFocusTests {
                 viewportHeight: layout.height
             )
             let imageHeight = cardWidth * 9 / 16
-            #expect(abs(imageHeight + 2 * MemoryGalleryLayout.verticalInset - layout.height) < 0.01)
-            #expect(imageHeight + 2 * MemoryGalleryLayout.verticalInset <= layout.height + 0.01)
+            let clearance = (layout.height - imageHeight) / 2
+            let shadowReach = 2 * MemoryGalleryLayout.shadowRadius + abs(MemoryGalleryLayout.shadowOffset)
+            #expect(clearance >= shadowReach - 0.01)
+            #expect(abs(clearance - MemoryGalleryLayout.verticalInset) < 0.01)
         }
     }
 

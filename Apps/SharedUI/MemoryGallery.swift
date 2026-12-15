@@ -195,7 +195,6 @@ struct MemoryGalleryView: View {
     private var requestedIndex: Int { items.firstIndex { $0.id == selectedID } ?? 0 }
     private var imageHeight: CGFloat { cardWidth * 9 / 16 }
 
-    private var galleryVerticalInset: CGFloat { MemoryGalleryLayout.verticalInset }
     private var focusedIndex: Int {
         guard let selectedID = visibleID ?? selectedID,
               let index = items.firstIndex(where: { $0.id == selectedID })
@@ -225,7 +224,7 @@ struct MemoryGalleryView: View {
                 }
 
                 galleryTrack
-                .frame(height: imageHeight + 2 * galleryVerticalInset)
+                .frame(height: imageHeight + 2 * MemoryGalleryLayout.verticalInset)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(Text(title))
                 #if os(macOS)
@@ -318,7 +317,7 @@ struct MemoryGalleryView: View {
                 galleryCards
                 trackEdge(width: trailingTrackMargin)
             }
-            .padding(.vertical, galleryVerticalInset)
+            .padding(.vertical, MemoryGalleryLayout.verticalInset)
         }
         .scrollIndicators(.hidden)
         .scrollTargetBehavior(MemoryGalleryCenteredTargetBehavior(stride: stride, count: items.count, origin: snapOrigin))
@@ -575,7 +574,11 @@ private struct MemoryGalleryCard: View {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .strokeBorder(.white.opacity(0.16), lineWidth: 1)
         }
-        .shadow(color: .black.opacity(0.18), radius: 20, y: 10)
+        .shadow(
+            color: .black.opacity(0.18),
+            radius: MemoryGalleryLayout.shadowRadius,
+            y: MemoryGalleryLayout.shadowOffset
+        )
     }
 
     private func occurrenceMenu(
@@ -961,11 +964,10 @@ private struct MemoryStackPreviewMatrix: View {
 
 // MARK: - About portrait
 
-/// Decorative GitHub profile portrait shared by the macOS and iOS About pages.
-/// Its fixed frame keeps the initials fallback and the downloaded image aligned.
+/// The About screen owns the request, not a recyclable row in a List or Form.
 struct AuthorAvatarView: View {
     private static let diameter: CGFloat = 58
-    @State private var image: CGImage?
+    let image: CGImage?
 
     var body: some View {
         ZStack {
@@ -997,18 +999,11 @@ struct AuthorAvatarView: View {
                 .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
         }
         .accessibilityHidden(true)
-        .task {
-            guard image == nil else { return }
-            let loadedImage = await AuthorAvatarImageLoader.load()
-            guard !Task.isCancelled else { return }
-            image = loadedImage
-        }
     }
 }
 
-/// Loads only the author's small public GitHub avatar. The CDN is primary;
-/// the repository's official portrait is a host-independent fallback. URLCache
-/// can satisfy later appearances without requiring another network request.
+/// The last endpoint serves the same repository portrait without requiring
+/// connectivity to either GitHub host. No portrait is bundled in the app.
 @MainActor
 enum AuthorAvatarImageLoader {
     typealias Fetch = @MainActor (URLRequest) async throws -> (Data, URLResponse)
@@ -1021,6 +1016,10 @@ enum AuthorAvatarImageLoader {
     )!
     static let fallbackURL = URL(
         string: "https://api.github.com/repos/mentalfl0w/Daybreak/git/blobs/106f12ad5ef0f7fe11c5be97f7d27bb458139787"
+    )!
+
+    static let mirrorURL = URL(
+        string: "https://cdn.jsdelivr.net/gh/mentalfl0w/Daybreak@9587f7a802d4ef852429c817e52355bdf6110c68/Assets/iOS/Assets.xcassets/AuthorAvatar.imageset/AuthorAvatar@2x.png"
     )!
 
     private struct Endpoint {
@@ -1039,13 +1038,46 @@ enum AuthorAvatarImageLoader {
             url: fallbackURL,
             accept: "application/vnd.github.raw+json",
             contentTypes: ["application/octet-stream", "image/png"]
-        )
+        ),
+        Endpoint(url: mirrorURL, accept: "image/png", contentTypes: ["image/png"])
     ]
 
     static func load() async -> CGImage? {
-        await load { request in
+        // A previously validated response is usable offline, even when the
+        // profile server asks for revalidation. Never reuse an error page.
+        for endpoint in endpoints {
+            guard !Task.isCancelled else { return nil }
+            let request = request(for: endpoint)
+            if let cached = await cachedResponse(for: request),
+               let image = avatar(cached.data, response: cached.response, endpoint: endpoint) {
+                return image
+            }
+        }
+        return await load { request in
             try await download(request)
         }
+    }
+
+    @concurrent
+    nonisolated private static func cachedResponse(for request: URLRequest) async -> CachedURLResponse? {
+        URLCache.shared.cachedResponse(for: request)
+    }
+
+    private static func request(for endpoint: Endpoint) -> URLRequest {
+        var request = URLRequest(url: endpoint.url, timeoutInterval: 3)
+        request.setValue(endpoint.accept, forHTTPHeaderField: "Accept")
+        return request
+    }
+
+    private static func avatar(_ data: Data, response: URLResponse, endpoint: Endpoint) -> CGImage? {
+        guard let response = response as? HTTPURLResponse,
+              response.statusCode == 200,
+              response.url == endpoint.url,
+              data.count <= maximumImageBytes,
+              let contentType = normalizedContentType(response),
+              endpoint.contentTypes.contains(contentType)
+        else { return nil }
+        return decodeImage(data)
     }
 
     static func load(fetch: Fetch) async -> CGImage? {
@@ -1053,27 +1085,9 @@ enum AuthorAvatarImageLoader {
             do {
                 try Task.checkCancellation()
 
-                var request = URLRequest(url: endpoint.url, timeoutInterval: 8)
-                request.cachePolicy = .returnCacheDataElseLoad
-                request.setValue(endpoint.accept, forHTTPHeaderField: "Accept")
-
-                let (data, response) = try await fetch(request)
+                let (data, response) = try await fetch(request(for: endpoint))
                 try Task.checkCancellation()
-
-                guard
-                    let response = response as? HTTPURLResponse,
-                    response.statusCode == 200,
-                    response.url?.scheme == "https",
-                    response.url?.host == endpoint.url.host,
-                    data.count <= maximumImageBytes,
-                    let contentType = normalizedContentType(response),
-                    endpoint.contentTypes.contains(contentType),
-                    let image = decodeImage(data)
-                else {
-                    continue
-                }
-
-                return image
+                if let image = avatar(data, response: response, endpoint: endpoint) { return image }
             } catch is CancellationError {
                 return nil
             } catch {

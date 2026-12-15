@@ -52,11 +52,13 @@ struct TimelineDetailView: View {
                 marketMismatchBanner(detail)
             }
 
-            TimelineHeroImage(
-                wallpaperID: detail.wallpaperID,
-                hasCachedAsset: detail.hasThumbnail || detail.hasOriginal,
-                isWide: isWide
-            )
+            if !isWide {
+                TimelineHeroImage(
+                    wallpaperID: detail.wallpaperID,
+                    hasCachedAsset: detail.hasThumbnail || detail.hasOriginal,
+                    isWide: isWide
+                )
+            }
 
             VStack(alignment: .leading, spacing: 8) {
                 dayNavigation(detail)
@@ -104,6 +106,14 @@ struct TimelineDetailView: View {
 
             if detail.occurrence != nil {
                 actionRow(detail)
+            }
+
+            if isWide {
+                TimelineHeroImage(
+                    wallpaperID: detail.wallpaperID,
+                    hasCachedAsset: detail.hasThumbnail || detail.hasOriginal,
+                    isWide: isWide
+                )
             }
 
             if detail.day.state != .observed {

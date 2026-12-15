@@ -20,10 +20,8 @@ import UniformTypeIdentifiers
 /// the frost shows between their native section cards.
 struct SettingsView: View {
     let model: AppModel
-    /// Shared with Recap so the Storage tab manages the same local repository
-    /// and cache-protection state. Loading can still be in flight when the
-    /// user opens Settings, so the Storage tab renders its own placeholder.
-    let recap: RecapScreenModel?
+    /// The storage model uses the same repository as the library and recap.
+    let storage: StorageScreenModel?
     /// Owned by the app shell so menu commands and the Recap storage button can
     /// select the Storage tab even if Settings is already visible.
     @Binding var section: SettingsSection
@@ -66,7 +64,7 @@ struct SettingsView: View {
                 .tabItem { tabLabel(for: .sync) }
                 .tag(SettingsSection.sync)
 
-            StorageSettingsTab(recap: recap)
+            StorageSettingsTab(storage: storage)
                 .tabItem { tabLabel(for: .storage) }
                 .tag(SettingsSection.storage)
 
@@ -164,7 +162,7 @@ private extension View {
 private struct SettingsPaneHeader: View {
     let systemImage: String
     let title: LocalizedStringKey
-    let subtitle: LocalizedStringKey
+    var subtitle: LocalizedStringKey? = nil
     var tint: Color = .accentColor
     var status: SettingsHeaderStatus?
 
@@ -178,10 +176,12 @@ private struct SettingsPaneHeader: View {
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                Text(subtitle)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .layoutPriority(1)
 
@@ -1786,21 +1786,20 @@ private extension DaybreakSyncStatus {
 /// Settings-owned wrapper around the full `StorageView`. The page header stays
 /// in Settings so its layout matches the other tabs; all data, pagination,
 /// confirmation and reload behavior lives in `StorageView` and its shared
-/// `RecapScreenModel`.
+/// `StorageScreenModel`.
 private struct StorageSettingsTab: View {
-    let recap: RecapScreenModel?
+    let storage: StorageScreenModel?
 
     var body: some View {
         VStack(spacing: 0) {
             SettingsPaneHeader(
                 systemImage: "internaldrive",
                 title: "存储",
-                subtitle: "本地缓存、收藏保护与清理",
                 status: headerStatus
             )
 
-            if let recap {
-                StorageView(model: recap)
+            if let storage {
+                StorageView(model: storage)
             } else {
                 ProgressView("正在载入本地内容…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1809,8 +1808,8 @@ private struct StorageSettingsTab: View {
     }
 
     private var headerStatus: SettingsHeaderStatus? {
-        guard let recap else { return nil }
-        if let usage = recap.storageUsage {
+        guard let storage else { return nil }
+        if let usage = storage.storageUsage {
             return SettingsHeaderStatus.text(
                 String(
                     format: MacLocalizedString.resolve("%@ · %lld 个缓存文件", locale: WallpaperInterfaceLocale.current),
@@ -1819,7 +1818,7 @@ private struct StorageSettingsTab: View {
                 )
             )
         }
-        if recap.isLoading {
+        if storage.isLoading {
             return SettingsHeaderStatus.key(
                 "正在读取本地缓存…",
                 systemImage: "hourglass",
@@ -1837,6 +1836,7 @@ private struct AboutSettingsPane: View {
     private static let authorEmailURL = URL(string: "mailto:mentalflow@ourdocs.cn")!
     let model: AppModel
     @State private var loginItem = LoginItemController()
+    @State private var authorAvatar: CGImage?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -2041,6 +2041,10 @@ private struct AboutSettingsPane: View {
                 }
             }
         }
+        .task {
+            guard authorAvatar == nil else { return }
+            authorAvatar = await AuthorAvatarImageLoader.load()
+        }
     }
 
     /// Public GitHub profile details only. The avatar is decorative: an
@@ -2048,7 +2052,7 @@ private struct AboutSettingsPane: View {
     /// usable without fetching it.
     private var authorCard: some View {
         HStack(alignment: .center, spacing: 14) {
-            AuthorAvatarView()
+            AuthorAvatarView(image: authorAvatar)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Dylan Liu")

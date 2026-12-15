@@ -56,7 +56,7 @@ struct AnnualBentoGalleryView: View {
 
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var availableWidth: CGFloat = 320
 
     @ViewBuilder
@@ -85,8 +85,8 @@ struct AnnualBentoGalleryView: View {
                     }
                 }
 
-                if dynamicTypeSize.isAccessibilitySize {
-                    accessibilityRows(width: availableWidth)
+                if dynamicTypeSize >= .xxLarge || availableWidth < 400 {
+                    singleColumn(width: availableWidth)
                 } else {
                     bentoRows(width: availableWidth)
                 }
@@ -114,12 +114,12 @@ struct AnnualBentoGalleryView: View {
         availableWidth = width
     }
 
-    private func rowGroups(for itemCount: Int) -> [Range<Int>] {
+    private func rowGroups(for itemCount: Int, width: CGFloat) -> [Range<Int>] {
         var groups: [Range<Int>] = []
         var index = 0
         while index < itemCount {
             let remaining = itemCount - index
-            let rowSize = remaining == 4 ? 2 : min(3, remaining)
+            let rowSize = remaining == 4 ? 2 : min(width < 680 ? 2 : 3, remaining)
             groups.append(index..<(index + rowSize))
             index += rowSize
         }
@@ -127,7 +127,7 @@ struct AnnualBentoGalleryView: View {
     }
 
     private func bentoRows(width: CGFloat) -> some View {
-        let groups = rowGroups(for: items.count)
+        let groups = rowGroups(for: items.count, width: width)
         return VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(groups.enumerated()), id: \.offset) { rowIndex, indices in
                 bentoRow(indices: indices, rowIndex: rowIndex, width: width)
@@ -136,11 +136,11 @@ struct AnnualBentoGalleryView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func accessibilityRows(width: CGFloat) -> some View {
+    private func singleColumn(width: CGFloat) -> some View {
         let cardWidth = min(width, 760)
         return VStack(alignment: .leading, spacing: 12) {
-            ForEach(items.indices, id: \.self) { index in
-                accessibilityCard(item: items[index], width: cardWidth)
+            ForEach(items) { item in
+                accessibilityCard(item: item, width: cardWidth)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -148,80 +148,48 @@ struct AnnualBentoGalleryView: View {
 
     @ViewBuilder
     private func bentoRow(indices: Range<Int>, rowIndex: Int, width: CGFloat) -> some View {
-        let height = rowHeight(for: indices.count, width: width)
         switch indices.count {
         case 1:
-            galleryCard(item: items[indices.lowerBound], width: min(width, 760), height: height, isProminent: true)
+            accessibilityCard(item: items[indices.lowerBound], width: min(width, 760))
         case 2:
-            splitRow(indices: indices, rowIndex: rowIndex, width: width, height: height)
+            let cardWidth = (width - 12) / 2
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(items[indices]) { item in
+                    galleryCard(item: item, width: cardWidth, isProminent: true)
+                }
+            }
         case 3:
-            trioRow(indices: indices, rowIndex: rowIndex, width: width, height: height)
+            trioRow(indices: indices, rowIndex: rowIndex, width: width)
         default:
             EmptyView()
         }
     }
 
-    private func rowHeight(for count: Int, width: CGFloat) -> CGFloat {
+    private func trioRow(indices: Range<Int>, rowIndex: Int, width: CGFloat) -> some View {
         let spacing: CGFloat = 12
-        switch count {
-        case 1:
-            return min(max(width * 9 / 16 + 96, 250), 520)
-        case 2:
-            let cardWidth = max((width - spacing) / 2, 160)
-            return min(max(cardWidth * 9 / 16 + 96, 220), 420)
-        case 3:
-            let prominentFraction: CGFloat = width < 480 ? 0.5 : 0.62
-            let usableWidth = max(width - spacing, 0)
-            let prominentWidth = usableWidth * prominentFraction
-            let supportWidth = usableWidth - prominentWidth
-            let prominentHeight = prominentWidth * 9 / 16 + 96
-            let supportCardHeight = supportWidth * 9 / 16 + 82
-            return min(max(max(prominentHeight, supportCardHeight * 2 + spacing), 300), 520)
-        default:
-            return 0
-        }
-    }
-
-    private func splitRow(indices: Range<Int>, rowIndex: Int, width: CGFloat, height: CGFloat) -> some View {
-        let spacing: CGFloat = 12
-        let prominentOnLeading = rowIndex % 2 == 0
-        let prominentFraction: CGFloat = 0.5
-        let usableWidth = max(width - spacing, 0)
-        let prominentWidth = usableWidth * prominentFraction
-        let supportWidth = usableWidth - prominentWidth
-        let firstIsProminent = prominentOnLeading
-
-        return HStack(alignment: .top, spacing: spacing) {
-            galleryCard(item: items[indices.lowerBound], width: firstIsProminent ? prominentWidth : supportWidth, height: height, isProminent: firstIsProminent)
-            galleryCard(item: items[indices.lowerBound + 1], width: firstIsProminent ? supportWidth : prominentWidth, height: height, isProminent: !firstIsProminent)
-        }
-    }
-
-    private func trioRow(indices: Range<Int>, rowIndex: Int, width: CGFloat, height: CGFloat) -> some View {
-        let spacing: CGFloat = 12
-        let prominentOnLeading = rowIndex % 2 == 0
-        let prominentFraction: CGFloat = width < 480 ? 0.5 : (prominentOnLeading ? 0.62 : 0.58)
-        let usableWidth = max(width - spacing, 0)
-        let prominentWidth = usableWidth * prominentFraction
-        let supportWidth = usableWidth - prominentWidth
-        let supportHeight = max((height - spacing) / 2, 120)
+        let prominentOnLeading = rowIndex.isMultiple(of: 2)
+        // The smaller column has a second caption and one more gap. Reserve
+        // that space when balancing the 16:9 photos, not below the large card.
+        let usableWidth = width - spacing
+        let supportWidth = (usableWidth + 2 * photoInset - (captionHeight + spacing) * 16 / 9) / 3
+        let prominentWidth = usableWidth - supportWidth
         let firstSupport = prominentOnLeading ? indices.lowerBound + 1 : indices.lowerBound
         let secondSupport = prominentOnLeading ? indices.lowerBound + 2 : indices.lowerBound + 1
         let prominentIndex = prominentOnLeading ? indices.lowerBound : indices.lowerBound + 2
 
         return HStack(alignment: .top, spacing: spacing) {
             if prominentOnLeading {
-                galleryCard(item: items[prominentIndex], width: prominentWidth, height: height, isProminent: true)
+                galleryCard(item: items[prominentIndex], width: prominentWidth, isProminent: true)
                 VStack(spacing: spacing) {
-                    galleryCard(item: items[firstSupport], width: supportWidth, height: supportHeight, isProminent: false)
-                    galleryCard(item: items[secondSupport], width: supportWidth, height: supportHeight, isProminent: false)
+                    galleryCard(item: items[firstSupport], width: supportWidth, isProminent: false)
+                    galleryCard(item: items[secondSupport], width: supportWidth, isProminent: false)
                 }
             } else {
                 VStack(spacing: spacing) {
-                    galleryCard(item: items[firstSupport], width: supportWidth, height: supportHeight, isProminent: false)
-                    galleryCard(item: items[secondSupport], width: supportWidth, height: supportHeight, isProminent: false)
+                    galleryCard(item: items[firstSupport], width: supportWidth, isProminent: false)
+                    galleryCard(item: items[secondSupport], width: supportWidth, isProminent: false)
                 }
-                galleryCard(item: items[prominentIndex], width: prominentWidth, height: height, isProminent: true)
+                galleryCard(item: items[prominentIndex], width: prominentWidth, isProminent: true)
             }
         }
     }
@@ -241,11 +209,11 @@ struct AnnualBentoGalleryView: View {
                     .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityHidden(true)
-                    .padding(8)
+                    .padding(photoInset)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(monthTitle(for: item))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
                     galleryTitle(for: item)
                         .font(.headline)
@@ -261,9 +229,12 @@ struct AnnualBentoGalleryView: View {
                 .padding(.bottom, 12)
             }
             .frame(width: width, alignment: .topLeading)
-            .background { cardBackground(in: cardShape) }
-            .clipShape(cardShape)
-            .overlay { cardShape.strokeBorder(Color.primary.opacity(0.16), lineWidth: 1) }
+            .background(.quaternary.opacity(0.4), in: cardShape)
+            .overlay {
+                if contrast == .increased {
+                    cardShape.strokeBorder(.secondary, lineWidth: 1)
+                }
+            }
             .contentShape(cardShape)
         }
         .buttonStyle(.plain)
@@ -272,14 +243,17 @@ struct AnnualBentoGalleryView: View {
         .frame(width: width, alignment: .leading)
     }
 
+    private let photoInset: CGFloat = 8
+    @ScaledMetric(relativeTo: .body) private var captionHeight: CGFloat = 100
+
     private func galleryCard(
         item: MemoryGalleryItem,
         width: CGFloat,
-        height: CGFloat,
         isProminent: Bool
     ) -> some View {
         let cardShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let imageHeight = min(width * 9 / 16, max(height - 96, 72))
+        let imageHeight = (width - 2 * photoInset) * 9 / 16
+        let height = imageHeight + captionHeight
         return Button {
             if let occurrenceID = item.occurrenceID {
                 onOpenMonth(occurrenceID.localDate.year, occurrenceID.localDate.month)
@@ -291,12 +265,12 @@ struct AnnualBentoGalleryView: View {
                     .frame(height: imageHeight)
                     .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .padding(8)
+                    .padding(photoInset)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(monthTitle(for: item))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                     galleryTitle(for: item)
                         .font(isProminent ? .headline : .subheadline.weight(.medium))
@@ -312,9 +286,12 @@ struct AnnualBentoGalleryView: View {
                 .padding(.bottom, 12)
             }
             .frame(width: width, height: height, alignment: .topLeading)
-            .background { cardBackground(in: cardShape) }
-            .clipShape(cardShape)
-            .overlay { cardShape.strokeBorder(Color.primary.opacity(0.16), lineWidth: 1) }
+            .background(.quaternary.opacity(0.4), in: cardShape)
+            .overlay {
+                if contrast == .increased {
+                    cardShape.strokeBorder(.secondary, lineWidth: 1)
+                }
+            }
             .contentShape(cardShape)
         }
         .buttonStyle(.plain)
@@ -333,21 +310,6 @@ struct AnnualBentoGalleryView: View {
         }
     }
 
-    @ViewBuilder
-    private func cardBackground(in shape: RoundedRectangle) -> some View {
-        if reduceTransparency {
-#if os(macOS)
-            shape.fill(Color(nsColor: .windowBackgroundColor))
-#elseif canImport(UIKit)
-            shape.fill(Color(uiColor: .systemBackground))
-#else
-            shape.fill(.background)
-#endif
-        } else {
-            shape.fill(.regularMaterial)
-        }
-    }
-
     private func monthTitle(for item: MemoryGalleryItem) -> String {
         guard let sourceDate = item.occurrenceID?.localDate else {
             return item.dateText
@@ -362,12 +324,10 @@ struct AnnualBentoGalleryView: View {
             return "\(sourceDate.year)-\(sourceDate.month)"
         }
 
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.setLocalizedDateFormatFromTemplate("yMMMM")
-        return formatter.string(from: date)
+        return date.formatted(
+            Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
+                .year().month(.wide).locale(locale)
+        )
     }
 
     private func details(for item: MemoryGalleryItem) -> String { item.dateText }

@@ -19,12 +19,12 @@ struct TodayImageDetailView: View {
     let onRequestOriginal: () -> Void
     let onOpenTimeline: () -> Void
     let onOpenHistory: (MemoryGalleryItem) -> Void
+    @Binding var isDetailsExpanded: Bool
     let historyArtwork: (MemoryGalleryItem, CGFloat) -> AnyView
 
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.wideShellTabBarClearance) private var tabBarClearance
-    @SceneStorage("today.drawer.expanded") private var isDetailsExpanded = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -161,13 +161,11 @@ private struct TodayImageDetailDrawer: View {
 
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @GestureState private var draggedHeight: CGFloat?
+    @GestureState private var dragTranslation: CGFloat?
     @State private var measuredHeaderHeight: CGFloat = 0
 
-    private var animation: Animation {
-        reduceMotion
-            ? .easeOut(duration: 0.15)
-            : .spring(response: 0.3, dampingFraction: 0.8)
+    private var animation: Animation? {
+        reduceMotion ? nil : .interactiveSpring()
     }
 
     private var panelWidth: CGFloat {
@@ -187,21 +185,11 @@ private struct TodayImageDetailDrawer: View {
         max(0, availableSize.height - 12 - floatingBottomInset - wideShellTabBarClearance)
     }
 
-    private var collapsedHeight: CGFloat {
-        min(maximumHeight, max(measuredHeaderHeight, 72) + panelBottomInset)
-    }
-
-    private var expandedHeight: CGFloat {
-        if isWideLayout || maximumHeight < 420 { return maximumHeight }
-        return min(maximumHeight, max(collapsedHeight + 180, maximumHeight * 0.76))
-    }
-
-    private var restingHeight: CGFloat {
-        isExpanded ? expandedHeight : collapsedHeight
-    }
-
-    private var drawerHeight: CGFloat {
-        draggedHeight ?? restingHeight
+    private var heights: TodayDrawerHeights {
+        let summary = max(measuredHeaderHeight, 72) + panelBottomInset
+        let preferred = isWideLayout || maximumHeight < 420
+            ? maximumHeight : max(summary + 180, maximumHeight * 0.76)
+        return TodayDrawerHeights(summary: summary, preferred: preferred, available: maximumHeight)
     }
 
     private var drawerShape: RoundedRectangle {
@@ -209,46 +197,61 @@ private struct TodayImageDetailDrawer: View {
     }
 
     var body: some View {
-        let compactHeader = isExpanded && maximumHeight - collapsedHeight < 140
-        // Keep the scroll viewport at its final size. Dragging reveals the
-        // existing layout instead of reflowing the story at each touch sample.
-        VStack(alignment: .leading, spacing: 0) {
-            panelHeader(compact: compactHeader)
-                .fixedSize(horizontal: false, vertical: true)
-
-            drawerBody(compactHeader: compactHeader)
-                .opacity(drawerHeight > collapsedHeight || isExpanded ? 1 : 0)
-                .allowsHitTesting(isExpanded && draggedHeight == nil)
-                .accessibilityHidden(!isExpanded)
+        MobileTodayDrawerViewport(
+            heights: heights,
+            bottomInset: panelBottomInset,
+            isExpanded: isExpanded,
+            dragTranslation: dragTranslation
+        ) {
+            panelHeader
+        } summary: {
+            summary
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, panelHorizontalInset)
+                .padding(.bottom, 6)
+        } details: {
+            drawerBody
         }
-        .padding(.bottom, panelBottomInset)
-        .frame(width: panelWidth, height: expandedHeight, alignment: .topLeading)
-        .frame(height: drawerHeight, alignment: .top)
+        .frame(width: panelWidth)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+            guard !isExpanded, dragTranslation == nil else { return }
+            measuredHeaderHeight = max(0, height - panelBottomInset)
+        }
         .background { TodayGlassSurface(shape: drawerShape) }
         .clipShape(drawerShape)
         .contentShape(drawerShape)
-        .animation(draggedHeight == nil ? animation : nil, value: draggedHeight == nil)
-        .onPreferenceChange(TodayImageDetailDrawerHeaderHeightPreferenceKey.self) { height in
-            guard abs(height - measuredHeaderHeight) > 0.5 else { return }
-            measuredHeaderHeight = height
-        }
+        .animation(dragTranslation == nil ? animation : nil, value: dragTranslation == nil)
+        // Bound the proposal, not the glass or its hit area.
+        .frame(height: maximumHeight, alignment: .bottom)
     }
 
-    private func drawerBody(compactHeader: Bool) -> some View {
+    private var drawerBody: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 18) {
-                if compactHeader { summary }
-                TodayStoryView(content: content)
-
+                summary
                 TodayActionsView(
                     content: content,
                     isPreparingPreview: isPreparingPreview,
                     isDownloadingOriginal: isDownloadingOriginal,
                     onToggleFavorite: onToggleFavorite,
                     onPreview: onPreview,
-                    onRequestOriginal: onRequestOriginal,
-                    onOpenTimeline: onOpenTimeline
+                    onRequestOriginal: onRequestOriginal
                 )
+
+                if let credit = content.copyright, !credit.isEmpty {
+                    Text(verbatim: credit)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                Divider()
+                TodayStoryView(content: content, showsQuickFact: isExpanded)
+                Button(action: onOpenTimeline) {
+                    Label("查看时光", systemImage: "calendar")
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityHint("切换到时光并选中这张图片的来源日期")
 
                 if !historyItems.isEmpty {
                     Divider()
@@ -276,24 +279,28 @@ private struct TodayImageDetailDrawer: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(verbatim: content.title ?? MobileLocalizedString.resolve("来源未提供标题", locale: locale))
                 .font(.headline)
-            Text(verbatim: TodayFormatting.sourceDate(content.sourceDate, locale: locale))
+                .lineLimit(2)
+            let date = TodayFormatting.sourceDate(content.sourceDate, locale: locale)
+            let market = TimelinePresentation.marketShortName(for: content.market, in: locale)
+            Text(verbatim: "\(date) · \(market)")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+            if !isExpanded,
+               let fact = TodaySourceQuickFact.text(from: content.storyMatch, occurrence: content.occurrence) {
+                TodaySourceQuickFactView(text: fact, compact: true)
+                    .padding(.top, 4)
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func panelHeader(compact: Bool) -> some View {
+    private var panelHeader: some View {
         VStack(alignment: .leading, spacing: 10) {
             Capsule()
                 .fill(.secondary)
                 .frame(width: 42, height: 5)
                 .frame(maxWidth: .infinity)
                 .accessibilityHidden(true)
-
-            if !compact {
-                summary.lineLimit(2)
-            }
         }
         .padding(.horizontal, panelHorizontalInset)
         .padding(.top, 9)
@@ -301,61 +308,86 @@ private struct TodayImageDetailDrawer: View {
         .frame(minHeight: 44)
         .contentShape(Rectangle())
         .gesture(drawerDragGesture)
+        .focusable()
+        .onKeyPress(keys: [.space, .return]) { _ in
+            toggleDrawer()
+            return .handled
+        }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits([.isHeader, .isButton])
-        .accessibilityLabel(Text("收起今日介绍"), isEnabled: compact)
+        .accessibilityLabel(isExpanded ? Text("收起今日介绍") : Text("展开今日介绍"))
+        .accessibilityValue(isExpanded ? Text("已展开") : Text("已收起"))
         .accessibilityHint(isExpanded ? Text("收起今日介绍") : Text("展开今日介绍"))
-        .accessibilityAction {
-            withAnimation(animation) { isExpanded.toggle() }
-        }
-        .background {
-            GeometryReader { proxy in
-                Color.clear.preference(
-                    key: TodayImageDetailDrawerHeaderHeightPreferenceKey.self,
-                    value: compact ? measuredHeaderHeight : proxy.size.height
-                )
-            }
-        }
+        .accessibilityAction { toggleDrawer() }
+    }
+
+    private func toggleDrawer() {
+        withAnimation(animation) { isExpanded.toggle() }
     }
 
     private var drawerDragGesture: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
-            .updating($draggedHeight) { value, height, transaction in
+            .updating($dragTranslation) { value, translation, transaction in
                 let delta = value.translation.height
-                guard height != nil || (abs(delta) > 8 && abs(delta) > abs(value.translation.width)) else {
+                guard translation != nil || (abs(delta) > 8 && abs(delta) > abs(value.translation.width)) else {
                     return
                 }
                 transaction.animation = nil
-                height = min(expandedHeight, max(collapsedHeight, restingHeight - delta))
+                translation = delta
             }
             .onEnded { value in
                 let translation = value.translation
                 let isVerticalDrag = abs(translation.height) > 8
                     && abs(translation.height) > abs(translation.width)
-                guard isVerticalDrag else {
-                    withAnimation(animation) {
-                        if max(abs(translation.height), abs(translation.width)) <= 8 {
-                            isExpanded.toggle()
-                        }
+                guard isVerticalDrag || dragTranslation != nil else {
+                    if max(abs(translation.height), abs(translation.width)) <= 8 {
+                        toggleDrawer()
                     }
                     return
                 }
-
-                let projectedHeight = restingHeight - value.predictedEndTranslation.height
-                let midpoint = (collapsedHeight + expandedHeight) / 2
-
                 withAnimation(animation) {
-                    isExpanded = projectedHeight >= midpoint
+                    isExpanded = heights.settlesExpanded(
+                        isExpanded: isExpanded,
+                        predictedTranslation: value.predictedEndTranslation.height
+                    )
                 }
             }
     }
 }
 
-private struct TodayImageDetailDrawerHeaderHeightPreferenceKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
+/// At rest the header determines the height in the same layout pass, even
+/// before the first measurement or when the story arrives after the photo.
+struct MobileTodayDrawerViewport<Header: View, Summary: View, Details: View>: View {
+    let heights: TodayDrawerHeights
+    let bottomInset: CGFloat
+    let isExpanded: Bool
+    let dragTranslation: CGFloat?
+    @ViewBuilder let header: () -> Header
+    @ViewBuilder let summary: () -> Summary
+    @ViewBuilder let details: () -> Details
 
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
+    var body: some View {
+        let revealing = isExpanded || dragTranslation != nil
+        let visibleHeight = heights.height(isExpanded: isExpanded, translation: dragTranslation ?? 0)
+        VStack(alignment: .leading, spacing: 0) {
+            header().fixedSize(horizontal: false, vertical: true)
+            if revealing {
+                details()
+                    .allowsHitTesting(isExpanded && dragTranslation == nil)
+                    .accessibilityHidden(!isExpanded)
+            } else {
+                ViewThatFits(in: .vertical) {
+                    summary().fixedSize(horizontal: false, vertical: true)
+                    ScrollView { summary() }
+                }
+                .layoutPriority(1)
+            }
+        }
+        .padding(.bottom, bottomInset)
+        // Keep the expanded scroll viewport fixed while dragging. Never use
+        // a cached height to clip the resting summary.
+        .frame(height: revealing ? heights.expanded : nil, alignment: .top)
+        .frame(height: revealing ? visibleHeight : nil, alignment: .top)
     }
 }
 

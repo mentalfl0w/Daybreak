@@ -575,25 +575,39 @@ struct RecapScreenTests {
         let now = RecapTestFixture.noonUTC(year: 2026, month: 11, day: 30)
         let protection = CurrentWallpaperProtectionGate()
         protection.setReconciled(true)
-        let model = RecapScreenModel(
+        let recap = RecapScreenModel(repository: repository, now: { now })
+        var widgetRefreshes: [Bool] = []
+        let model = StorageScreenModel(
             repository: repository,
             currentWallpaperProtection: protection,
-            now: { now }
+            notifyWidgetDataChanged: { widgetRefreshes.append($0) },
+            repositoryDidChange: { await recap.reload() }
         )
         await model.reload()
+        await recap.reload()
 
         #expect(model.cachedAssets.count == 4)
         #expect(model.storageUsage?.totalAssetBytes == 12)
-        #expect(model.thumbnailURL(for: imageA) != nil)
-        #expect(model.thumbnailURL(for: imageB) != nil)
-        #expect(model.protectionReasons(for: imageA) == Set<PinReason>([.favorite]))
-        #expect(model.protectionReasons(for: imageB).isEmpty)
+        #expect(recap.thumbnailURL(for: imageA) != nil)
+        #expect(recap.thumbnailURL(for: imageB) != nil)
+        #expect(recap.protectionReasons(for: imageA) == Set<PinReason>([.favorite]))
+        #expect(recap.protectionReasons(for: imageB).isEmpty)
 
         model.requestCleanup(.removeAsset(kind: .thumbnail, wallpaperID: imageA))
         #expect(model.pendingCleanup == nil)
         #expect(model.actionError != nil)
         let protectedThumbnail = await repository.asset(kind: .thumbnail, for: imageA)
         #expect(protectedThumbnail != nil)
+
+        model.dismissActionFeedback()
+        model.requestCleanup(.removeAsset(kind: .original, wallpaperID: imageB))
+        let staleConfirmation = try #require(model.pendingCleanup)
+        _ = try await repository.setFavorite(imageB, isFavorite: true)
+        await model.confirmPendingCleanup(staleConfirmation)
+        #expect(model.actionError != nil)
+        #expect(await repository.asset(kind: .original, for: imageB) != nil)
+        _ = try await repository.setFavorite(imageB, isFavorite: false)
+        await model.reload()
 
         model.dismissActionFeedback()
         model.requestCleanup(.removeAsset(kind: .original, wallpaperID: imageB))
@@ -617,15 +631,16 @@ struct RecapScreenTests {
         #expect(evictedThumbnail == nil)
         #expect(originalAfterCleanup != nil)
         #expect(model.storageUsage?.assetCount == 2)
+        #expect(widgetRefreshes == [true, true])
 
         _ = try await repository.upsertStories([
             RecapTestFixture.availableStory("2026-11-23", imageID: "A")
         ])
-        await model.reload()
+        await recap.reload()
 
-        let day = try #require(model.monthlyRecap?.days.first)
+        let day = try #require(recap.monthlyRecap?.days.first)
         let occurrence = try #require(day.occurrences.first)
-        guard case .available(let story) = model.storyPresentation(for: occurrence) else {
+        guard case .available(let story) = recap.storyPresentation(for: occurrence) else {
             Issue.record("Expected the strict matcher to attach the synthetic story")
             return
         }
@@ -641,11 +656,12 @@ struct RecapScreenTests {
             for: imageA
         )
         #expect(remainingStories.isEmpty)
-        #expect(model.isFavorite(imageA))
+        #expect(widgetRefreshes == [true, true])
+        #expect(recap.isFavorite(imageA))
         #expect(protectedOriginalAfterStoryClear != nil)
 
-        let afterClear = try #require(model.monthlyRecap?.days.first?.occurrences.first)
-        #expect(model.storyPresentation(for: afterClear) == .notFetched)
+        let afterClear = try #require(recap.monthlyRecap?.days.first?.occurrences.first)
+        #expect(recap.storyPresentation(for: afterClear) == .notFetched)
 
         model.requestCleanup(.removeAsset(kind: .original, wallpaperID: imageA))
         #expect(model.pendingCleanup == nil)
@@ -677,11 +693,9 @@ struct RecapScreenTests {
         )
 
         let protection = CurrentWallpaperProtectionGate()
-        let now = RecapTestFixture.noonUTC(year: 2026, month: 11, day: 30)
-        let model = RecapScreenModel(
+        let model = StorageScreenModel(
             repository: repository,
-            currentWallpaperProtection: protection,
-            now: { now }
+            currentWallpaperProtection: protection
         )
         await model.reload()
 
@@ -689,7 +703,7 @@ struct RecapScreenTests {
         #expect(model.pendingCleanup == nil)
         #expect(
             model.actionError
-                == RecapScreenError.appliedProtectionUnavailable.localizedDescription
+                == StorageScreenError.appliedProtectionUnavailable.localizedDescription
         )
 
         // A confirmation that outlived its protection window is refused too.
@@ -734,11 +748,9 @@ struct RecapScreenTests {
         )
 
         let protection = CurrentWallpaperProtectionGate()
-        let now = RecapTestFixture.noonUTC(year: 2026, month: 11, day: 30)
-        let model = RecapScreenModel(
+        let model = StorageScreenModel(
             repository: repository,
-            currentWallpaperProtection: protection,
-            now: { now }
+            currentWallpaperProtection: protection
         )
         await model.reload()
 
@@ -832,8 +844,10 @@ struct RecapScreenTests {
 
         #expect(model.loadError == nil)
         #expect(model.snapshot?.firstObservedDate == nil)
-        #expect(model.cachedAssets.isEmpty)
-        #expect(model.storageUsage?.assetCount == 0)
+        let storage = StorageScreenModel(repository: repository)
+        await storage.reload()
+        #expect(storage.cachedAssets.isEmpty)
+        #expect(storage.storageUsage?.assetCount == 0)
         #expect(model.favoriteRecap?.favoriteImageCount == 0)
 
         let monthly = try #require(model.monthlyRecap)

@@ -1,6 +1,24 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "年度留影": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Year in Photos" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "一年の写真" } }
+      }
+    },
+    "每个有记录的月份各选一张图片。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "One photo from each month with local records." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "記録のある月ごとに1枚ずつ表示します。" } }
+      }
+    },
+    "未命名图片": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Untitled photo" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "タイトルのない写真" } }
+      }
+    },
     "%@ 年的今天": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "On this day in %@" } },
@@ -8803,19 +8821,19 @@
         }
       }
     },
-    "正在读取本地缓存并获取今日内容…": {
+    "正在载入今日照片…": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reading local cache and fetching today's content…"
+            "value": "Loading today’s photo…"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ローカルキャッシュを読み込み、今日のコンテンツを取得しています…"
+            "value": "今日の写真を読み込み中…"
           }
         }
       }
@@ -11336,19 +11354,19 @@
         }
       }
     },
-    "连接网络后刷新；离线时只会显示已经缓存的内容，不会补造图片或介绍。": {
+    "本机暂无这一天的照片。请联网后刷新。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Refresh after connecting to the network; offline, only cached content is shown, and no images or stories are fabricated."
+            "value": "There’s no photo for this date on this device. Connect to the internet and refresh."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ネットワークに接続してから更新してください。オフライン時はキャッシュ済みの内容のみを表示し、画像やストーリーを新たに作成しません。"
+            "value": "この日の写真はこのデバイスにありません。インターネットに接続して更新してください。"
           }
         }
       }

@@ -25,7 +25,8 @@ struct TodayPresentationTests {
     private func story(
         for occurrence: WallpaperOccurrence,
         availability: StoryAvailability,
-        body: String? = "完整介绍正文"
+        body: String? = "完整介绍正文",
+        quickFact: String? = nil
     ) -> DailyStoryRecord {
         DailyStoryRecord(
             id: "story-\(occurrence.market.rawValue)-\(occurrence.localDate.iso8601)",
@@ -36,7 +37,7 @@ struct TodayPresentationTests {
             title: "标题",
             headline: "导语",
             body: body,
-            quickFact: nil,
+            quickFact: quickFact,
             copyright: "摄影：Example",
             originalLocale: "zh-Hans",
             fetchedAt: Date(timeIntervalSince1970: 1_800_000_000),
@@ -62,6 +63,26 @@ struct TodayPresentationTests {
             originalURL: nil,
             cachedAt: nil
         )
+    }
+
+    @Test("quick fact requires an available story for this occurrence")
+    func sourceQuickFactMatchesOccurrence() {
+        let current = occurrence()
+        let record = story(for: current, availability: .available, quickFact: "Original source fact")
+        let matched = StoryMatch.matched(record, evidence: .imageIdentityMarketAndDate)
+        #expect(TodaySourceQuickFact.text(from: matched, occurrence: current) == "Original source fact")
+        #expect(TodaySourceQuickFact.text(from: matched, occurrence: occurrence(date: "2026-11-22")) == nil)
+        #expect(TodaySourceQuickFact.text(from: matched, occurrence: occurrence(market: .enUS)) == nil)
+        #expect(TodaySourceQuickFact.text(from: matched, occurrence: occurrence(imageID: "image-b")) == nil)
+        #expect(TodaySourceQuickFact.text(from: .unmatched(.noCandidate), occurrence: current) == nil)
+        #expect(TodaySourceQuickFact.text(from: nil, occurrence: current) == nil)
+
+        let blank = story(for: current, availability: .available, quickFact: "  \n ")
+        #expect(TodaySourceQuickFact.text(
+            from: .matched(blank, evidence: .imageIdentityMarketAndDate), occurrence: current
+        ) == nil)
+        let unavailable = story(for: current, availability: .unavailable(.emptyContent), body: nil)
+        #expect(TodaySourceQuickFact.text(from: .unavailable(unavailable), occurrence: current) == nil)
     }
 
     @Test("available story keeps full body and provenance")
@@ -514,18 +535,18 @@ struct CoreInterfaceLocaleRegressionTests {
             let locale = Locale(identifier: language)
             #expect(RecapSection.monthly.title(in: locale) == localized("月度", language))
             #expect(
-                RecapCleanupAction.clearUnprotectedThumbnails.title(in: locale)
+                StorageCleanupAction.clearUnprotectedThumbnails.title(in: locale)
                     == localized("清理未受保护缩略图？", language)
             )
             #expect(
-                RecapCleanupAction.clearUnprotectedThumbnails.message(in: locale)
+                StorageCleanupAction.clearUnprotectedThumbnails.message(in: locale)
                     == localized(
                         "只删除未被收藏、固定日期或当前壁纸保护的缩略图。原图、图片信息、介绍和收藏都会保留，缩略图可在联网后重新缓存。",
                         language
                     )
             )
             #expect(
-                RecapCleanupAction.clearUnprotectedThumbnails.confirmLabel(in: locale)
+                StorageCleanupAction.clearUnprotectedThumbnails.confirmLabel(in: locale)
                     == localized("清理", language)
             )
             #expect(
