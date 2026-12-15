@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Storage and cache-protection management for the shared local repository.
 ///
-/// Every destructive control routes through `RecapScreenModel` and requires a
+/// Every destructive control routes through `StorageScreenModel` and requires a
 /// confirmation. Bulk cleanup uses the repository's LRU/protection rules, so
 /// favorites, pinned dates and currently applied images are never victims.
 ///
@@ -17,7 +17,7 @@ import SwiftUI
 /// `AppShell` supplies the main window's frosted backdrop, so panels here keep
 /// opaque semantic fills and text never sits on two stacked blurs.
 struct StorageView: View {
-    let model: RecapScreenModel
+    let model: StorageScreenModel
     @Environment(\.locale) private var locale
 
     @State private var selectedAssetKind: AssetKind = .original
@@ -26,7 +26,7 @@ struct StorageView: View {
     /// Scroll target used to bring a newly selected page's rows into view.
     private static let assetsAnchorID = "storage.cached-assets"
 
-    init(model: RecapScreenModel) {
+    init(model: StorageScreenModel) {
         self.model = model
     }
 
@@ -53,8 +53,7 @@ struct StorageView: View {
             }
     }
 
-    /// Feedback banners stay above the scrolling content so a cleanup result or
-    /// load error remains visible while the user reviews cache rows.
+    /// Feedback banners stay visible while the user reviews cache rows.
     private var pageBody: some View {
         VStack(spacing: 0) {
             if let message = model.actionMessage {
@@ -63,10 +62,6 @@ struct StorageView: View {
             }
             if let error = model.actionError {
                 feedbackBanner(error, systemImage: "xmark.octagon", tint: .red)
-                Divider()
-            }
-            if let loadError = model.loadError {
-                loadErrorBanner(loadError)
                 Divider()
             }
             content
@@ -217,12 +212,12 @@ struct StorageView: View {
                     capacityMeter(
                         label: "缩略图容量",
                         bytes: usage.thumbnailBytes,
-                        limit: RecapScreenModel.defaultCacheLimits.thumbnailBytes
+                        limit: StorageScreenModel.defaultCacheLimits.thumbnailBytes
                     )
                     capacityMeter(
                         label: "原图容量",
                         bytes: usage.originalBytes,
-                        limit: RecapScreenModel.defaultCacheLimits.originalBytes
+                        limit: StorageScreenModel.defaultCacheLimits.originalBytes
                     )
                 }
             }
@@ -487,7 +482,7 @@ struct StorageView: View {
                     Divider().padding(.vertical, 14)
                     cleanupRow(
                         title: "按内置上限清理",
-                        detail: "按缩略图 \(StatusFormatter.bytes(RecapScreenModel.defaultCacheLimits.thumbnailBytes))、原图 \(StatusFormatter.bytes(RecapScreenModel.defaultCacheLimits.originalBytes)) 清理最久未使用的缓存。",
+                        detail: "按缩略图 \(StatusFormatter.bytes(StorageScreenModel.defaultCacheLimits.thumbnailBytes))、原图 \(StatusFormatter.bytes(StorageScreenModel.defaultCacheLimits.originalBytes)) 清理最久未使用的缓存。",
                         systemImage: "speedometer",
                         buttonTitle: "按上限清理",
                         action: .applyDefaultLimits
@@ -518,7 +513,7 @@ struct StorageView: View {
         detail: LocalizedStringKey,
         systemImage: String,
         buttonTitle: LocalizedStringKey,
-        action: RecapCleanupAction
+        action: StorageCleanupAction
     ) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: systemImage)
@@ -633,7 +628,7 @@ struct StorageView: View {
         assetPageIndex(for: selectedAssetKind)
     }
 
-    private func assets(for kind: AssetKind) -> [RecapAssetRow] {
+    private func assets(for kind: AssetKind) -> [StorageAssetRow] {
         model.cachedAssets.filter { $0.asset.kind == kind }
     }
 
@@ -710,7 +705,7 @@ struct StorageView: View {
         assetPageIndices[kind] = pagination.pageIndex
     }
 
-    private func assetGroup(kind: AssetKind, rows: [RecapAssetRow]) -> some View {
+    private func assetGroup(kind: AssetKind, rows: [StorageAssetRow]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Label(
@@ -737,11 +732,10 @@ struct StorageView: View {
         }
     }
 
-    private func assetRow(_ row: RecapAssetRow) -> some View {
+    private func assetRow(_ row: StorageAssetRow) -> some View {
         HStack(alignment: .center, spacing: 12) {
             RecapThumbnail(
                 url: model.thumbnailURL(for: row.asset.wallpaperID),
-                model: model,
                 maxPixelSize: 180,
                 cornerRadius: 7
             )
@@ -866,29 +860,6 @@ struct StorageView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func loadErrorBanner(_ message: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle")
-                .foregroundStyle(.orange)
-            Text(message)
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            Button("重试") {
-                Task { await model.reload() }
-            }
-            .disabled(model.isLoading)
-        }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 10)
-        .background {
-            ZStack {
-                Color(nsColor: .controlBackgroundColor)
-                Color.orange.opacity(0.12)
-            }
-        }
-    }
-
     private func feedbackBanner(
         _ message: String,
         systemImage: String,
@@ -919,7 +890,7 @@ struct StorageView: View {
 
 /// Pure page arithmetic for the cached-asset list.
 ///
-/// Each kind's list is a stable filter of `RecapScreenModel`'s deterministic
+/// Each kind's list is a stable filter of `StorageScreenModel`'s deterministic
 /// order. Pagination keeps that order and clamps the requested page when a
 /// deletion or refresh shrinks the list.
 struct StoragePagination: Equatable, Sendable {

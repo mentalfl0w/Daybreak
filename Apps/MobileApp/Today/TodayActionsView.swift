@@ -12,86 +12,45 @@ struct TodayActionsView: View {
     let onToggleFavorite: () -> Void
     let onPreview: () -> Void
     let onRequestOriginal: () -> Void
-    var onOpenTimeline: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(spacing: 10) {
             if dynamicTypeSize.isAccessibilitySize {
-                accessibilityLayout
+                setWallpaperButton
+                favoriteButton
+                previewButton
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 10) {
                         favoriteButton
-                            .frame(minWidth: 120, maxWidth: .infinity)
                         previewButton
-                            .frame(minWidth: 120, maxWidth: .infinity)
-                        DaybreakSetWallpaperButton(
-                            wallpaperID: content.wallpaperID,
-                            occurrenceKey: content.key
-                        )
-                        .frame(minWidth: 120, maxWidth: .infinity)
+                        setWallpaperButton
                     }
                     VStack(spacing: 10) {
-                        favoriteButton
-                        previewButton
-                        DaybreakSetWallpaperButton(
-                            wallpaperID: content.wallpaperID,
-                            occurrenceKey: content.key
-                        )
+                        setWallpaperButton
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 10) {
+                                favoriteButton
+                                previewButton
+                            }
+                            VStack(spacing: 10) {
+                                favoriteButton
+                                previewButton
+                            }
+                        }
                     }
                 }
-                supportingActions
             }
-        }
-    }
-
-    private var accessibilityLayout: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            favoriteButton
-                .frame(maxWidth: .infinity, alignment: .leading)
-            previewButton
-                .frame(maxWidth: .infinity, alignment: .leading)
-            DaybreakSetWallpaperButton(wallpaperID: content.wallpaperID, occurrenceKey: content.key)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
             if content.imageAvailability != .original {
                 originalButton
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if let onOpenTimeline {
-                timelineButton(action: onOpenTimeline)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
-    @ViewBuilder
-    private var supportingActions: some View {
-        if content.imageAvailability != .original || onOpenTimeline != nil {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    if content.imageAvailability != .original {
-                        originalButton
-                            .frame(minWidth: 120, maxWidth: .infinity)
-                    }
-                    if let onOpenTimeline {
-                        timelineButton(action: onOpenTimeline)
-                            .frame(minWidth: 120, maxWidth: .infinity)
-                    }
-                }
-                VStack(spacing: 10) {
-                    if content.imageAvailability != .original {
-                        originalButton
-                    }
-                    if let onOpenTimeline {
-                        timelineButton(action: onOpenTimeline)
-                    }
-                }
-            }
-        }
+    private var setWallpaperButton: some View {
+        DaybreakSetWallpaperButton(wallpaperID: content.wallpaperID, occurrenceKey: content.key)
     }
 
     private var favoriteButton: some View {
@@ -104,7 +63,7 @@ struct TodayActionsView: View {
             .frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.bordered)
-        .tint(.primary)
+        .tint(content.isFavorite ? .pink : .primary)
         .accessibilityLabel(content.isFavorite ? Text("取消收藏") : Text("收藏今日图片"))
     }
 
@@ -153,13 +112,4 @@ struct TodayActionsView: View {
         .disabled(isDownloadingOriginal)
     }
 
-    private func timelineButton(action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label("查看时光", systemImage: "calendar")
-                .frame(maxWidth: .infinity, minHeight: 44)
-        }
-        .buttonStyle(.bordered)
-        .tint(.primary)
-        .accessibilityHint("切换到时光并选中这张图片的来源日期")
-    }
 }

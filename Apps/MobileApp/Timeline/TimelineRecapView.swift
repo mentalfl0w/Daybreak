@@ -14,21 +14,18 @@ struct TimelineRecapView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Picker(
-                    "回顾范围",
-                    selection: Binding(
-                        get: { model.recapScope },
-                        set: { model.setRecapScope($0) }
-                    )
-                ) {
-                    Text("月度").tag(TimelineRecapScope.month)
-                    Text("年度").tag(TimelineRecapScope.year)
-                    Text("收藏").tag(TimelineRecapScope.favorites)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        scopeMenu
+                        Spacer(minLength: 0)
+                        periodNavigation
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        scopeMenu
+                        periodNavigation
+                    }
                 }
-                .pickerStyle(.segmented)
-                .accessibilityLabel(Text("回顾范围"))
                 .padding(.horizontal, contentMargin)
-
 
                 switch model.recapScope {
                 case .month:
@@ -52,42 +49,57 @@ struct TimelineRecapView: View {
         .wideShellTabBarInset()
     }
 
+    private var scopeMenu: some View {
+        Picker("回顾范围", selection: Binding(
+            get: { model.recapScope },
+            set: { model.setRecapScope($0) }
+        )) {
+            Text("月度").tag(TimelineRecapScope.month)
+            Text("年度").tag(TimelineRecapScope.year)
+            Text("收藏").tag(TimelineRecapScope.favorites)
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .font(.title3.weight(.semibold))
+        .tint(.primary)
+        .accessibilityLabel(Text("回顾范围"))
+    }
+
+    @ViewBuilder
+    private var periodNavigation: some View {
+        if model.recapScope != .favorites {
+            let monthly = model.recapScope == .month
+            let date = TimelineDateText(locale: locale, timeZone: model.timeZone)
+            HStack(spacing: 4) {
+                Button {
+                    if monthly { model.goToPreviousMonth() } else { model.goToPreviousYear() }
+                } label: {
+                    Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                }
+                .disabled(monthly ? !model.canGoToPreviousMonth : !model.canGoToPreviousYear)
+                .accessibilityLabel(monthly ? Text("上个月") : Text("上一年"))
+
+                Group {
+                    if monthly { date.month(model.monthKey) } else { date.year(model.displayYear) }
+                }
+                .font(.headline)
+
+                Button {
+                    if monthly { model.goToNextMonth() } else { model.goToNextYear() }
+                } label: {
+                    Image(systemName: "chevron.right").frame(width: 44, height: 44)
+                }
+                .disabled(monthly ? !model.canGoToNextMonth : !model.canGoToNextYear)
+                .accessibilityLabel(monthly ? Text("下个月") : Text("下一年"))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
     // MARK: Month
 
     @ViewBuilder
     private var monthContent: some View {
-        HStack(spacing: 10) {
-            Button {
-                model.goToPreviousMonth()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .disabled(!model.canGoToPreviousMonth)
-            .accessibilityLabel(Text("上个月"))
-
-            TimelineDateText(locale: locale, timeZone: model.timeZone)
-                .month(model.monthKey)
-                .font(.title3.weight(.semibold))
-
-            Button {
-                model.goToNextMonth()
-            } label: {
-                Image(systemName: "chevron.right")
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .disabled(!model.canGoToNextMonth)
-            .accessibilityLabel(Text("下个月"))
-
-            Spacer(minLength: 8)
-
-        }
-        .padding(.horizontal, contentMargin)
-
         if let data = model.monthRecap {
             if data.recap.summary.observedDays > 0 {
                 memorySurfaces(data)
@@ -117,6 +129,7 @@ struct TimelineRecapView: View {
             items: items,
             monthID: data.monthKey.id,
             title: "月度留影",
+            showsHeader: false,
             contentMargin: contentMargin,
             viewportHeight: viewportHeight,
             artwork: { item, maxPixelSize in
@@ -170,36 +183,6 @@ struct TimelineRecapView: View {
 
     @ViewBuilder
     private var yearContent: some View {
-        HStack(spacing: 10) {
-            Button {
-                model.goToPreviousYear()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .disabled(!model.canGoToPreviousYear)
-            .accessibilityLabel(Text("上一年"))
-
-            TimelineDateText(locale: locale, timeZone: model.timeZone)
-                .year(model.displayYear)
-                .font(.title3.weight(.semibold))
-
-            Button {
-                model.goToNextYear()
-            } label: {
-                Image(systemName: "chevron.right")
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .disabled(!model.canGoToNextYear)
-            .accessibilityLabel(Text("下一年"))
-
-            Spacer(minLength: 8)
-
-        }
         if let data = model.yearRecap {
             if data.recap.summary.observedDays == 0 {
                 Label("没有本地记录", systemImage: "chart.bar.xaxis")
@@ -312,9 +295,9 @@ struct TimelineRecapView: View {
                     Text("无日期记录")
                         .font(.subheadline.weight(.medium))
                         .accessibilityAddTraits(.isHeader)
+                        .padding(.horizontal, contentMargin)
                     favoriteMemoryGallery(undatedEntries, monthID: "favorite-undated")
                 }
-                .padding(.horizontal, contentMargin)
             }
         }
     }
@@ -492,6 +475,7 @@ struct TimelineRecapStatTile: Identifiable {
 
 struct TimelineRecapStatsGrid: View {
     let tiles: [TimelineRecapStatTile]
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var isSubdued = false
     init(summary: RecapSummary, isSubdued: Bool = false) {
         self.isSubdued = isSubdued
@@ -505,7 +489,7 @@ struct TimelineRecapStatsGrid: View {
             ),
             .init(
                 title: "覆盖率",
-                value: summary.coverage.map { "\(Int(($0 * 100).rounded()))%" } ?? "—",
+                value: summary.coverage.map { "\(Int(($0 * 100).rounded()))%" } ?? "",
                 caption: Self.coverageCaption(summary.coverageState),
                 systemImage: "chart.pie"
             )
@@ -518,7 +502,10 @@ struct TimelineRecapStatsGrid: View {
 
     var body: some View {
         LazyVGrid(
-            columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+            columns: Array(
+                repeating: GridItem(.flexible(), spacing: 10),
+                count: dynamicTypeSize.isAccessibilitySize ? 1 : 2
+            ),
             spacing: 10
         ) {
             ForEach(tiles) { tile in
@@ -532,13 +519,15 @@ struct TimelineRecapStatsGrid: View {
                             .font(.caption)
                     }
                     .foregroundStyle(.secondary)
-                    Text(verbatim: tile.value)
-                        .font(isSubdued ? .subheadline.weight(.semibold) : .title3.weight(.semibold))
-                        .monospacedDigit()
+                    if !tile.value.isEmpty {
+                        Text(verbatim: tile.value)
+                            .font(isSubdued ? .subheadline.weight(.semibold) : .title3.weight(.semibold))
+                            .monospacedDigit()
+                    }
                     if let caption = tile.caption {
                         Text(caption)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -583,14 +572,15 @@ struct TimelineCoverageNote: View {
             }
             if model.recapMarketScope == .allMarkets {
                 Text("统计涵盖本机有记录的所有地区；同一天只计一次，日期格仍显示当前地区。")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let range = summary.effectiveRange {
                 Text("观察窗口：\(rangeText(range))")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

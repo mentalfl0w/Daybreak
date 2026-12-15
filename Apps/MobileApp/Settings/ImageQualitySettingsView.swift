@@ -23,28 +23,22 @@ struct ImageQualitySettingsView: View {
             } header: {
                 Text(MobileLocalizedString.resolve("下载画质", locale: locale))
             } footer: {
-                Text(MobileLocalizedString.resolve(BingImagePreference.settingsFooterKey, locale: locale))
-            }
-
-            Section {
-                LabeledContent(MobileLocalizedString.resolve("当前选择", locale: locale)) {
-                    Text(qualityTitle(selection))
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(MobileLocalizedString.resolve(BingImagePreference.settingsFooterKey, locale: locale))
+                    Text(MobileLocalizedString.resolve("快捷指令会使用本机已缓存或可验证的原图。系统设置壁纸时仍可能裁切图片，最终效果以系统为准。", locale: locale))
                 }
-                if isUpdating {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text(MobileLocalizedString.resolve("正在保存画质偏好…", locale: locale))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            } footer: {
-                Text(MobileLocalizedString.resolve("快捷指令会使用本机已缓存或可验证的原图。系统设置壁纸时仍可能裁切图片，最终效果以系统为准。", locale: locale))
             }
         }
         .navigationTitle(MobileLocalizedString.resolve("图片质量", locale: locale))
         .wideShellTabBarInset()
         .disabled(isUpdating)
+        .overlay {
+            if isUpdating {
+                ProgressView(MobileLocalizedString.resolve("正在保存画质偏好…", locale: locale))
+                    .padding(16)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        }
     }
 
     private func qualityRow(_ preference: BingImagePreference) -> some View {
@@ -85,10 +79,6 @@ struct ImageQualitySettingsView: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func qualityTitle(_ preference: BingImagePreference) -> String {
-        MobileLocalizedString.resolve(preference.settingsTitleKey, locale: locale)
     }
 }
 

@@ -47,12 +47,12 @@ struct MobileRootView: View {
     @State private var timelinePath: [TimelineDetailRoute] = []
     @State private var settingsPath: [SettingsCategory] = []
     @State private var settingsSelection: SettingsCategory? = .language
-    @State private var shortcutHandoff = TimelineShortcutHandoff()
-    @State private var previewPresentation: WallpaperPreviewPresentation?
-    @State private var isPreparingPreview = false
-    @State private var previewPreparationTask: Task<Void, Never>?
-    @State private var previewAlert: TodayPreviewAlert?
+    @State private var shortcutHandoff = WallpaperShortcutHandoff()
+    @State private var preview = WindowWallpaperPreview()
+    @Environment(\.openURL) private var openURL
+    @AppStorage(DaybreakShortcutGuideStorage.applyConfigured) private var applyShortcutConfigured = false
     @State private var isTimelineSearchPresented = false
+    @State private var isTodayDrawerExpanded = false
 
     init(store: MobileStore, navigation: MobileNavigationState) {
         self.store = store
@@ -69,39 +69,15 @@ struct MobileRootView: View {
     }
 
     var body: some View {
+        @Bindable var preview = preview
         Group {
             if usesWideShell {
-                WideSectionShell(
-                    store: store,
-                    navigation: navigation,
-                    timelineModel: timelineModel,
-                    timelineWindowSize: $timelineWindowSize,
-                    timelinePath: $timelinePath,
-                    settingsPath: $settingsPath,
-                    settingsSelection: $settingsSelection,
-                    shortcutHandoff: shortcutHandoff,
-                    previewPresentation: $previewPresentation,
-                    isPreparingPreview: $isPreparingPreview,
-                    onPreparePreview: startPreviewPreparation,
-                    isTimelineSearchPresented: $isTimelineSearchPresented
-                )
+                WideSectionShell(navigation: navigation, locale: store.interfaceLocale, section: section)
             } else {
-                CompactSectionShell(
-                    store: store,
-                    navigation: navigation,
-                    timelineModel: timelineModel,
-                    timelineWindowSize: $timelineWindowSize,
-                    timelinePath: $timelinePath,
-                    settingsPath: $settingsPath,
-                    settingsSelection: $settingsSelection,
-                    shortcutHandoff: shortcutHandoff,
-                    previewPresentation: $previewPresentation,
-                    isPreparingPreview: $isPreparingPreview,
-                    onPreparePreview: startPreviewPreparation,
-                    isTimelineSearchPresented: $isTimelineSearchPresented
-                )
+                CompactSectionShell(navigation: navigation, locale: store.interfaceLocale, section: section)
             }
         }
+        .environment(shortcutHandoff)
         .sourceBrowserHost()
         .sheet(isPresented: $isTimelineSearchPresented) {
             NavigationStack {
@@ -116,7 +92,11 @@ struct MobileRootView: View {
         // Attached above the shell switch: replacing the shell must not end the
         // presentation, so the same `WallpaperPreviewView` keeps its identity
         // and all of its composition and export state.
-        .fullScreenCover(item: $previewPresentation) { presentation in
+        .fullScreenCover(item: $preview.presentation, onDismiss: {
+            if let reference = preview.takeShortcutRequest() {
+                shortcutHandoff.run(reference, configured: applyShortcutConfigured, openURL: openURL)
+            }
+        }) { presentation in
             WallpaperPreviewView(
                 request: presentation.request,
                 onSetWallpaperRequested: presentation.onSetWallpaperRequested
@@ -126,15 +106,19 @@ struct MobileRootView: View {
             }
         }
 
-        .alert(item: $previewAlert) { alert in
+        .wallpaperShortcutHandoffHost(shortcutHandoff)
+        .onDisappear { preview.cancel() }
+        .alert(item: $preview.alert) { alert in
             switch alert {
             case .originalUnavailable(let request):
                 return Alert(
                     title: Text("原图未能下载"),
                     message: Text("当前只能使用已缓存的预览图，导出的文件不会是原图。联网后可重新尝试下载原图。"),
-                    primaryButton: .cancel(Text("取消")),
+                    primaryButton: .cancel(Text("取消")) {
+                        Task { await request.assetUseLease?.release() }
+                    },
                     secondaryButton: .default(Text("仍要预览")) {
-                        presentPreview(request)
+                        preview.present(request)
                     }
                 )
             case .failed(let message):
@@ -161,6 +145,26 @@ struct MobileRootView: View {
             navigation.widgetTimelineRequest = nil
         }
     }
+
+    @ViewBuilder
+    private func section(_ section: MobileNavigationState.Section) -> some View {
+        switch section {
+        case .today:
+            TodayScreen(
+                store: store, navigation: navigation, preview: preview,
+                isDetailsExpanded: $isTodayDrawerExpanded
+            )
+        case .timeline:
+            TimelineScreen(
+                store: store, navigation: navigation, model: timelineModel,
+                currentWindowSize: $timelineWindowSize, path: $timelinePath,
+                preview: preview, isTimelineSearchPresented: $isTimelineSearchPresented
+            )
+        case .settings:
+            SettingsScreen(store: store, navigation: navigation, path: $settingsPath, selectedCategory: $settingsSelection)
+        }
+    }
+
     private func openTimelineSearchOccurrence(_ key: OccurrenceKey) {
         timelineModel.selectTarget(.occurrence(key))
         if timelineModel.section == .recap {
@@ -173,170 +177,24 @@ struct MobileRootView: View {
         )
         isTimelineSearchPresented = false
     }
-
-
-    private func startPreviewPreparation() {
-        guard !isPreparingPreview else { return }
-        isPreparingPreview = true
-        previewPreparationTask?.cancel()
-        previewPreparationTask = Task { await preparePreview() }
-    }
-
-    private func preparePreview() async {
-        defer { isPreparingPreview = false }
-
-        guard let snapshot = store.today else {
-            previewAlert = .failed(
-                MobileLocalizedString.resolve(
-                    "今日内容尚未载入，无法打开预览。",
-                    locale: locale
-                )
-            )
-            return
-        }
-
-        let assetUseLease: MobileAssetUseLease
-        do {
-            assetUseLease = try await store.acquireAssetUse(for: snapshot.wallpaperID)
-        } catch {
-            previewAlert = .failed(
-                MobileLocalizedString.resolve(
-                    "图片正在整理，暂时无法打开预览。",
-                    locale: locale
-                )
-            )
-            return
-        }
-        guard !Task.isCancelled else {
-            await assetUseLease.release()
-            return
-        }
-
-        // Share/export must not silently substitute the thumbnail for the
-        // original. Ask the single store to fetch the original on demand; if
-        // that fails offline, the alert states that export cannot be the
-        // original before offering a limited preview.
-        var originalURL = snapshot.originalURL
-        if originalURL == nil {
-            originalURL = await store.loadTodayOriginal()
-            guard !Task.isCancelled else {
-                await assetUseLease.release()
-                return
-            }
-        }
-
-        var displayURL = originalURL ?? snapshot.thumbnailURL
-        if displayURL == nil {
-            displayURL = await store.displayImageFileURL(for: snapshot.wallpaperID)
-            guard !Task.isCancelled else {
-                await assetUseLease.release()
-                return
-            }
-        }
-        guard let displayURL else {
-            await assetUseLease.release()
-            previewAlert = .failed(
-                MobileLocalizedString.resolve(
-                    "图片尚未缓存。请刷新或下载图片后再预览。",
-                    locale: locale
-                )
-            )
-            return
-        }
-
-        let request = WallpaperPreviewRequest(
-            id: "\(snapshot.key)|\(snapshot.wallpaperID)",
-            displayImageURL: displayURL,
-            originalImageURL: originalURL,
-            wallpaperID: snapshot.wallpaperID,
-            market: snapshot.market,
-            sourceDate: snapshot.sourceDate,
-            title: snapshot.title,
-            copyright: snapshot.copyright,
-            sourcePageURL: snapshot.sourceURL,
-            assetUseLease: assetUseLease
-        )
-
-        if originalURL == nil {
-            previewAlert = .originalUnavailable(request)
-        } else {
-            presentPreview(request)
-        }
-    }
-
-    private func presentPreview(_ request: WallpaperPreviewRequest) {
-        previewPresentation = WallpaperPreviewPresentation(
-            request: request,
-            onSetWallpaperRequested: nil,
-            onDismiss: nil
-        )
-    }
-}
-
-// MARK: - Window-level preview
-
-/// One crop/export session owned by the window rather than by a screen.
-///
-/// Only presentation identity and the two screen-specific callbacks live here;
-/// the composition itself stays inside `WallpaperPreviewView`, so the exposed
-/// state survives a compact/wide shell swap unchanged.
-private enum TodayPreviewAlert: Identifiable {
-    case originalUnavailable(WallpaperPreviewRequest)
-    case failed(String)
-
-    var id: String {
-        switch self {
-        case .originalUnavailable(let request): "original-\(request.id)"
-        case .failed(let message): "failed-\(message)"
-        }
-    }
-}
-
-struct WallpaperPreviewPresentation: Identifiable {
-    let request: WallpaperPreviewRequest
-    /// Timeline's shortcut hand-off. Today's preview has no such action.
-    let onSetWallpaperRequested: ((WallpaperCropSettings) -> Void)?
-    /// Runs after the preview is gone. Timeline refreshes its model here, as it
-    /// did when the cover lived on the Timeline screen.
-    let onDismiss: (() -> Void)?
-
-    var id: String { request.id }
 }
 
 // MARK: - Compact shell
 
 /// Native tab bar for iPhone, Duo folded and narrow iPad windows.
-private struct CompactSectionShell: View {
-    let store: MobileStore
+private struct CompactSectionShell<Content: View>: View {
     let navigation: MobileNavigationState
-    let timelineModel: TimelineModel
-    @Binding var timelineWindowSize: CGSize
-    @Binding var timelinePath: [TimelineDetailRoute]
-    @Binding var settingsPath: [SettingsCategory]
-    @Binding var settingsSelection: SettingsCategory?
-    let shortcutHandoff: TimelineShortcutHandoff
-    @Binding var previewPresentation: WallpaperPreviewPresentation?
-    @Binding var isPreparingPreview: Bool
-    let onPreparePreview: () -> Void
-    @Binding var isTimelineSearchPresented: Bool
+    let locale: Locale
+    let section: (MobileNavigationState.Section) -> Content
 
     var body: some View {
         @Bindable var navigation = navigation
-        // Tab titles are resolved to plain strings from the store's persisted
-        // interface language: the system tab bar applies a title value change
-        // in place, while an unresolved `LocalizedStringKey` kept the language
-        // it was installed with. Reading the locale here also makes this shell
-        // re-evaluate its labels as soon as the language changes.
-        let interfaceLocale = store.interfaceLocale
+        // Resolve the titles explicitly so changing language doesn't reset navigation.
+        let interfaceLocale = locale
 
         TabView(selection: $navigation.selectedSection) {
             Tab(value: MobileNavigationState.Section.today) {
-                TodayScreen(
-                    store: store,
-                    navigation: navigation,
-                    isPreparingPreview: $isPreparingPreview,
-                    onPreparePreview: onPreparePreview
-                )
+                section(.today)
             } label: {
                 Label(
                     MobileNavigationState.Section.today.localizedTitle(in: interfaceLocale),
@@ -345,16 +203,7 @@ private struct CompactSectionShell: View {
             }
 
             Tab(value: MobileNavigationState.Section.timeline) {
-                TimelineScreen(
-                    store: store,
-                    navigation: navigation,
-                    model: timelineModel,
-                    currentWindowSize: $timelineWindowSize,
-                    path: $timelinePath,
-                    shortcutHandoff: shortcutHandoff,
-                    previewPresentation: $previewPresentation,
-                    isTimelineSearchPresented: $isTimelineSearchPresented
-                )
+                section(.timeline)
             } label: {
                 Label(
                     MobileNavigationState.Section.timeline.localizedTitle(in: interfaceLocale),
@@ -363,12 +212,7 @@ private struct CompactSectionShell: View {
             }
 
             Tab(value: MobileNavigationState.Section.settings) {
-                SettingsScreen(
-                    store: store,
-                    navigation: navigation,
-                    path: $settingsPath,
-                    selectedCategory: $settingsSelection
-                )
+                section(.settings)
             } label: {
                 Label(
                     MobileNavigationState.Section.settings.localizedTitle(in: interfaceLocale),
@@ -390,12 +234,7 @@ private struct CompactSectionShell: View {
     }
 
     private var sectionBaseColor: Color {
-        switch navigation.selectedSection {
-        case .today, .timeline:
-            return Color(uiColor: .systemBackground)
-        case .settings:
-            return Color(uiColor: .systemGroupedBackground)
-        }
+        navigation.selectedSection.backgroundColor
     }
 }
 
@@ -407,19 +246,10 @@ private struct CompactSectionShell: View {
 /// Every visited section stays in the tree. Inactive sections are transparent
 /// and do not take hits, so switching is instant and keeps scroll position,
 /// sheets and in-flight work alive.
-private struct WideSectionShell: View {
-    let store: MobileStore
+private struct WideSectionShell<Content: View>: View {
     let navigation: MobileNavigationState
-    let timelineModel: TimelineModel
-    @Binding var timelineWindowSize: CGSize
-    @Binding var timelinePath: [TimelineDetailRoute]
-    @Binding var settingsPath: [SettingsCategory]
-    @Binding var settingsSelection: SettingsCategory?
-    let shortcutHandoff: TimelineShortcutHandoff
-    @Binding var previewPresentation: WallpaperPreviewPresentation?
-    @Binding var isPreparingPreview: Bool
-    let onPreparePreview: () -> Void
-    @Binding var isTimelineSearchPresented: Bool
+    let locale: Locale
+    let section: (MobileNavigationState.Section) -> Content
 
     /// Sections that have been opened at least once. The selected section is
     /// always included by the body, so a new section appears in the same
@@ -435,19 +265,6 @@ private struct WideSectionShell: View {
     /// fitting height, cannot put the last row under the bar.
     private var effectiveTabBarClearance: CGFloat {
         max(barHeight, estimatedNativeTabBarHeight)
-    }
-
-    /// Base color of the section currently on screen. It is drawn behind the
-    /// sections, never on top of them, so a split-view sidebar keeps its own
-    /// background and the area behind the floating bar reads as part of the
-    /// page instead of a separate opaque band.
-    private var sectionBaseColor: Color {
-        switch navigation.selectedSection {
-        case .settings:
-            return Color(uiColor: .systemGroupedBackground)
-        case .today, .timeline:
-            return Color(uiColor: .systemBackground)
-        }
     }
 
     var body: some View {
@@ -473,7 +290,7 @@ private struct WideSectionShell: View {
                 // floating bar show the page color. Ignoring the safe area
                 // keeps the window edge filled.
                 .background {
-                    sectionBaseColor
+                    selection.backgroundColor
                         .ignoresSafeArea()
                 }
 
@@ -483,7 +300,7 @@ private struct WideSectionShell: View {
             // be scrolled into view above it.
             NativeSectionTabBar(
                 selection: $navigation.selectedSection,
-                locale: store.interfaceLocale
+                locale: locale
             )
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.height
@@ -503,39 +320,26 @@ private struct WideSectionShell: View {
     ) -> some View {
         ZStack {
             if mounted.contains(.today) {
-                TodayScreen(
-                    store: store,
-                    navigation: navigation,
-                    isPreparingPreview: $isPreparingPreview,
-                    onPreparePreview: onPreparePreview
-                )
+                section(.today)
                 .sectionVisibility(selection == .today)
             }
 
             if mounted.contains(.timeline) {
-                TimelineScreen(
-                    store: store,
-                    navigation: navigation,
-                    model: timelineModel,
-                    currentWindowSize: $timelineWindowSize,
-                    path: $timelinePath,
-                    shortcutHandoff: shortcutHandoff,
-                    previewPresentation: $previewPresentation,
-                    isTimelineSearchPresented: $isTimelineSearchPresented
-                )
+                section(.timeline)
                 .sectionVisibility(selection == .timeline)
             }
 
             if mounted.contains(.settings) {
-                SettingsScreen(
-                    store: store,
-                    navigation: navigation,
-                    path: $settingsPath,
-                    selectedCategory: $settingsSelection
-                )
+                section(.settings)
                 .sectionVisibility(selection == .settings)
             }
         }
+    }
+}
+
+private extension MobileNavigationState.Section {
+    var backgroundColor: Color {
+        Color(uiColor: self == .settings ? .systemGroupedBackground : .systemBackground)
     }
 }
 

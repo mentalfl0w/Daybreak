@@ -122,7 +122,7 @@ struct TodayStatusView: View {
         switch phase {
         case .idle: "等待开始读取本地记录。"
         case .loadingCache: "先显示已缓存的内容，再尝试联网更新。"
-        case .refreshing: "正在获取所选地区的图片元数据与介绍。"
+        case .refreshing: "正在更新照片和介绍。"
         case .ready: content.isSourceDateToday ? "当前显示所选地区今天的内容。" : "当前显示所选地区可用的最新来源日期。"
         case .empty: "连接网络后刷新；离线时只显示已经缓存的内容。"
         case .failed: "已保留可用缓存；可稍后重试。"
@@ -183,20 +183,13 @@ struct TodayStatusView: View {
     }
 
     private func statusRow(label: LocalizedStringKey, value: String, systemImage: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: systemImage)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(width: 18)
-                .accessibilityHidden(true)
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(minWidth: 82, alignment: .leading)
+        LabeledContent {
             Text(verbatim: value)
                 .font(.callout)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
+        } label: {
+            Label(label, systemImage: systemImage)
+                .font(.subheadline)
         }
         .accessibilityElement(children: .combine)
     }

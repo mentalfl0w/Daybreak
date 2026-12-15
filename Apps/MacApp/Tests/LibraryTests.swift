@@ -403,9 +403,15 @@ struct LibraryTests {
             localDate: earlierDay,
             wallpaperID: imageID
         )
-        _ = try await service.repository.upsertOccurrences([occurrence, earlierOccurrence])
+        let repository = await service.repository
+        _ = try await repository.upsertOccurrences([occurrence, earlierOccurrence])
 
-        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        let recap = RecapScreenModel(repository: repository, now: now)
+        await recap.reload()
+        let model = LibraryModel(
+            service: service, market: .zhCN, now: now,
+            favoritesDidChange: { await recap.reload() }
+        )
         await model.load()
         #expect(model.galleryItems.count == 2)
         #expect(model.month?.observedDayCount == 2)
@@ -423,6 +429,7 @@ struct LibraryTests {
         await model.toggleFavorite(imageID)
         #expect(model.galleryItems.allSatisfy { $0.isFavorite })
         #expect(model.favoriteImageCount == 1)
+        #expect(recap.favoriteRecap?.entries.map(\.wallpaperID) == [imageID])
 
         model.setScope(.favorites)
         #expect(model.visibleGalleryItems.count == 1)
@@ -435,6 +442,7 @@ struct LibraryTests {
         await model.toggleFavorite(imageID)
         #expect(model.favoriteImageCount == 0)
         #expect(model.galleryItems.allSatisfy { !$0.isFavorite })
+        #expect(recap.favoriteRecap?.entries.isEmpty == true)
     }
     @Test("equivalent reload preserves completed search results and index version")
     @MainActor

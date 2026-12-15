@@ -8,12 +8,15 @@ import SwiftUI
 @MainActor
 struct TodayStoryView: View {
     let content: TodayDisplayContent
+    let showsQuickFact: Bool
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SectionHeader(title: "今日介绍", systemImage: "text.book.closed")
+            Text("每日介绍")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
 
             switch content.storyMatch {
             case .matched(let story, _) where story.isAvailable:
@@ -46,22 +49,14 @@ struct TodayStoryView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if let quickFact = story.quickFact, !quickFact.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("来源速览", systemImage: "sparkles")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Text(verbatim: quickFact)
-                        .font(.callout)
-                        .lineSpacing(2)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            if showsQuickFact,
+               let fact = TodaySourceQuickFact.text(from: content.storyMatch, occurrence: content.occurrence) {
+                TodaySourceQuickFactView(text: fact, compact: false)
             }
 
             if let body = story.body, !body.isEmpty {
                 Text(verbatim: body)
-                    .font(.callout)
+                    .font(.body)
                     .lineSpacing(dynamicTypeSize.isAccessibilitySize ? 4 : 3)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)

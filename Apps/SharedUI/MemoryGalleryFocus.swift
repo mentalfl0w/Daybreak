@@ -107,7 +107,10 @@ enum MemoryGalleryFocus {
 /// Sizes cards against gallery width and the enclosing vertical viewport,
 /// while accounting for focus scaling when calculating neighboring peeks.
 enum MemoryGalleryLayout {
-    static let verticalInset: CGFloat = 16
+    static let shadowRadius: CGFloat = 10
+    static let shadowOffset: CGFloat = 4
+    // Leave room for the full falloff on either edge, including flipped render contexts.
+    static let verticalInset = 2 * shadowRadius + abs(shadowOffset)
     static let minimumCardScale: CGFloat = 0.8
 
     static func cardSpacing(cardWidth: CGFloat, reduceMotion: Bool = false) -> CGFloat {

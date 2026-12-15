@@ -79,7 +79,7 @@ struct TimelineGalleryView: View {
         LazyVGrid(
             columns: [GridItem(.adaptive(minimum: isWide ? 116 : 104, maximum: 220), spacing: 10)],
             alignment: .leading,
-            spacing: 12
+            spacing: 10
         ) {
             ForEach(model.galleryItems) { item in
                 TimelineGalleryCell(

@@ -10,8 +10,8 @@ import UIKit
 struct TodayScreen: View {
     let store: MobileStore
     let navigation: MobileNavigationState
-    @Binding private var isPreparingPreview: Bool
-    let onPreparePreview: () -> Void
+    let preview: WindowWallpaperPreview
+    @Binding var isDetailsExpanded: Bool
 
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
@@ -24,18 +24,6 @@ struct TodayScreen: View {
     @State private var isShowingStatus = false
     @State private var historyItems: [MemoryGalleryItem] = []
     @State private var historySourceKey: String?
-
-    init(
-        store: MobileStore,
-        navigation: MobileNavigationState,
-        isPreparingPreview: Binding<Bool>,
-        onPreparePreview: @escaping () -> Void
-    ) {
-        self.store = store
-        self.navigation = navigation
-        _isPreparingPreview = isPreparingPreview
-        self.onPreparePreview = onPreparePreview
-    }
 
     var body: some View {
         NavigationStack {
@@ -50,19 +38,20 @@ struct TodayScreen: View {
                             store: store,
                             image: heroImageKey == content.key ? heroImage : nil,
                             isLoadingImage: isLoadingHeroImage || store.isDownloadingOriginal,
-                            isPreparingPreview: isPreparingPreview,
+                            isPreparingPreview: preview.isPreparing,
                             historyItems: historySourceKey == content.key.description ? historyItems : [],
                             onRefresh: { await store.refreshToday() },
                             onRequestImage: requestImage,
                             onToggleFavorite: {
                                 Task { await store.toggleTodayFavorite() }
                             },
-                            onPreview: onPreparePreview,
+                            onPreview: { preview.start(store: store, locale: locale) },
                             onRequestOriginal: requestImage,
                             onOpenTimeline: {
                                 navigation.openTimeline(date: content.sourceDate, market: content.market)
                             },
                             onOpenHistory: openHistoryItem,
+                            isDetailsExpanded: $isDetailsExpanded,
                             historyArtwork: { item, maxPixelSize in
                                 AnyView(
                                     TodayMemoryStackArtwork(
@@ -151,12 +140,9 @@ struct TodayScreen: View {
             }
 
             let timeZone = BingMarketProfile.profile(for: content.market)?.timeZone ?? .current
-            let occurrences = GalleryOccurrenceSelector.uniqueSorted(
-                snapshot.occurrences.filter {
-                    $0.localDate.year < content.sourceDate.year
-                        && $0.localDate.month == content.sourceDate.month
-                        && $0.localDate.day == content.sourceDate.day
-                },
+            let occurrences = GalleryOccurrenceSelector.onThisDay(
+                snapshot.occurrences,
+                sourceDate: content.sourceDate,
                 preferredMarket: content.market
             )
             historyItems = occurrences.map { occurrence in
@@ -214,7 +200,7 @@ struct TodayScreen: View {
         VStack(spacing: 14) {
             ProgressView()
                 .controlSize(.large)
-            Text("正在读取本地缓存并获取今日内容…")
+            Text("正在载入今日照片…")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -227,7 +213,7 @@ struct TodayScreen: View {
         ContentUnavailableView {
             Label("还没有可显示的今日内容", systemImage: "sunrise")
         } description: {
-            Text("连接网络后刷新；离线时只会显示已经缓存的内容，不会补造图片或介绍。")
+            Text("本机暂无这一天的照片。请联网后刷新。")
         } actions: {
             Button {
                 Task { await store.refreshToday() }

@@ -2,6 +2,17 @@ import AppKit
 import DaybreakCore
 import SwiftUI
 
+private struct LibraryRefreshKey: FocusedValueKey {
+    typealias Value = @MainActor () -> Void
+}
+
+extension FocusedValues {
+    var refreshLocalLibrary: (@MainActor () -> Void)? {
+        get { self[LibraryRefreshKey.self] }
+        set { self[LibraryRefreshKey.self] = newValue }
+    }
+}
+
 // MARK: - Browsing mode
 
 enum LibraryBrowseMode: String, CaseIterable, Identifiable, Sendable {
@@ -60,8 +71,10 @@ struct LibraryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
+            if !showsRecap {
+                header
+                Divider()
+            }
             if hasNotices {
                 notices
             }
@@ -111,10 +124,7 @@ struct LibraryView: View {
                 .accessibilityLabel("跳到来源今天")
 
                 Button {
-                    Task {
-                        await model.load()
-                        await recap.reload()
-                    }
+                    refreshLocalLibrary()
                 } label: {
                     Group {
                         if model.loadState == .loading || recap.isLoading {
@@ -155,6 +165,7 @@ struct LibraryView: View {
         .onChange(of: model.monthKey) { _, _ in
             Task { await syncRecapMonth() }
         }
+        .focusedSceneValue(\.refreshLocalLibrary, refreshLocalLibrary)
         // A completed apply may have downloaded a previously missing original;
         // re-read the local snapshot so the cache badges and detail image stop
         // showing stale state. This never fetches Today's image.
@@ -195,6 +206,14 @@ struct LibraryView: View {
         )
     }
 
+    private func refreshLocalLibrary() {
+        guard model.loadState != .loading, !recap.isLoading else { return }
+        Task {
+            await model.load()
+            await recap.reload()
+        }
+    }
+
     private func syncRecapMonth() async {
         let key = model.monthKey
         if recap.selectedYear != key.year || recap.selectedMonth != key.month || recap.monthlyRecap == nil {
@@ -207,11 +226,6 @@ struct LibraryView: View {
             && recap.selectedMonth == model.monthKey.month
     }
 
-    private var yearlyRecapMatchesSelection: Bool {
-        guard let yearly = recap.yearlyRecap else { return false }
-        return yearly.summary.range.start.year == model.monthKey.year
-    }
-
     // MARK: Header
 
     private var header: some View {
@@ -220,17 +234,11 @@ struct LibraryView: View {
                 browserTitle
                 Spacer(minLength: 12)
                 browserControls
-                if !isSearchPresented && !model.hasSearchQuery {
-                    summaryMetrics
-                }
             }
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center, spacing: 20) {
                     browserTitle
                     Spacer(minLength: 12)
-                    if !isSearchPresented && !model.hasSearchQuery {
-                        summaryMetrics
-                    }
                 }
                 browserControls
             }
@@ -249,7 +257,7 @@ struct LibraryView: View {
             switch modeBinding.wrappedValue {
             case .gallery: galleryTitleBlock
             case .calendar: calendarTitleBlock
-            case .recap: Text("回顾").font(.title2.weight(.semibold))
+            case .recap: EmptyView()
             }
         }
     }
@@ -282,29 +290,6 @@ struct LibraryView: View {
             }
             .toggleStyle(.button)
         }
-    }
-
-    /// Statistics remain separate from the current browser's title and controls.
-    private var summaryMetrics: some View {
-        HStack(alignment: .center, spacing: 18) {
-            LibraryMetric(
-                title: "有记录",
-                value: hasReadableHistory ? "\(model.observedDayCount) 天" : "—",
-                systemImage: "calendar"
-            )
-
-            Divider()
-                .frame(height: 32)
-
-            LibraryMetric(
-                title: "收藏图片",
-                value: hasReadableHistory ? "\(model.favoriteImageCount) 张" : "—",
-                systemImage: "heart.fill",
-                tint: .pink
-            )
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(summaryAccessibilityLabel)
     }
 
     private var subtitle: String {
@@ -351,16 +336,6 @@ struct LibraryView: View {
         }
         .accessibilityValue(Text(verbatim: marketLabel))
         .disabled(appModel.isApplyingWallpaper)
-    }
-
-
-    private var hasReadableHistory: Bool {
-        model.month != nil
-    }
-
-    private var summaryAccessibilityLabel: String {
-        guard hasReadableHistory else { return MacLocalizedString.resolve("本机记录尚未读取", locale: WallpaperInterfaceLocale.current) }
-        return MacLocalizedString.resolve("本机记录 \(model.observedDayCount) 天，收藏图片 \(model.favoriteImageCount) 张", locale: WallpaperInterfaceLocale.current)
     }
 
 
@@ -531,9 +506,13 @@ struct LibraryView: View {
 
     // MARK: Content
 
+    private var showsRecap: Bool {
+        !isSearchPresented && !model.hasSearchQuery && modeBinding.wrappedValue == .recap
+    }
+
     @ViewBuilder
     private var content: some View {
-        if !isSearchPresented && !model.hasSearchQuery && modeBinding.wrappedValue == .recap {
+        if showsRecap {
             RecapView(
                 model: recap,
                 onOpenOccurrence: { occurrenceID in
@@ -734,7 +713,7 @@ struct LibraryView: View {
             } else if model.visibleGalleryItems.isEmpty {
                 emptyFavorites
             } else {
-                LazyVStack(alignment: .leading, spacing: 30) {
+                LazyVStack(alignment: .leading, spacing: 26) {
                     ForEach(model.gallerySections) { section in
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1292,7 +1271,7 @@ private struct LibraryGalleryCell: View {
 
             HStack(spacing: 5) {
                 Text(verbatim: libraryMonthDay(item.date))
-                    .font(.caption.monospacedDigit())
+                    .font(.caption.weight(.medium).monospacedDigit())
                 Text("·")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
@@ -1399,7 +1378,7 @@ private struct LibraryCalendarDayCell: View {
                     }
                     .accessibilityHidden(true)
                     LinearGradient(
-                        colors: [.black.opacity(0.14), .black.opacity(0.58)],
+                        colors: [.black.opacity(0.38), .black.opacity(0.58)],
                         startPoint: .top,
                         endPoint: .bottom
                     )
@@ -1419,7 +1398,7 @@ private struct LibraryCalendarDayCell: View {
                         Spacer(minLength: 0)
                         if isToday {
                             Text("今日")
-                                .font(.system(size: 8, weight: .bold))
+                                .font(.system(size: 9, weight: .bold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 1)
@@ -1448,6 +1427,12 @@ private struct LibraryCalendarDayCell: View {
                         if day.state == .notRecorded {
                             Image(systemName: "questionmark")
                                 .font(.system(size: 9, weight: .semibold))
+                        }
+                        if isSelected {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .accessibilityHidden(true)
                         }
                     }
                     .foregroundStyle(statusIconColor)
@@ -1848,10 +1833,7 @@ private struct LibraryDetailPanel: View {
     private func favoriteButton(day: TimelineDay, payload: TodayPayload) -> some View {
         let isFavorite = day.content?.isFavorite == true
         return Button {
-            Task {
-                await model.toggleFavorite(payload.wallpaperID)
-                await recap.reload()
-            }
+            Task { await model.toggleFavorite(payload.wallpaperID) }
         } label: {
             Label(
                 isFavorite ? "已收藏" : "收藏",
@@ -2208,29 +2190,6 @@ private struct LibraryDetailImage: View {
 }
 
 // MARK: - Small components
-
-private struct LibraryMetric: View {
-    let title: LocalizedStringKey
-    let value: LocalizedStringKey
-    let systemImage: String
-    var tint: Color? = nil
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
-                Image(systemName: systemImage)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(tint ?? Color.secondary)
-                Text(title)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Text(value)
-                .font(.title2.weight(.semibold))
-                .monospacedDigit()
-        }
-    }
-}
 
 private struct LibraryTag: View {
     let text: LocalizedStringKey

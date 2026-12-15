@@ -11,6 +11,10 @@ import UIKit
 struct AboutSettingsView: View {
     @Environment(\.locale) private var locale
     @State private var showsLicense = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var authorAvatar: CGImage?
+    @State private var avatarLoadingFailed = false
+    @State private var avatarRetry = 0
 
     /// Breathing room between the author card and the wide shell's floating
     /// tab bar. The shell's measured bar height alone ends the scroll content
@@ -93,7 +97,23 @@ struct AboutSettingsView: View {
 
             Section {
                 HStack(alignment: .center, spacing: 14) {
-                    AuthorAvatarView()
+                    if avatarLoadingFailed {
+                        Button {
+                            avatarRetry += 1
+                        } label: {
+                            AuthorAvatarView(image: nil)
+                                .overlay(alignment: .bottomTrailing) {
+                                    Image(systemName: "arrow.clockwise.circle.fill")
+                                        .symbolRenderingMode(.palette)
+                                        .foregroundStyle(.white, Color.accentColor)
+                                        .font(.title3)
+                                }
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("重新加载作者头像")
+                    } else {
+                        AuthorAvatarView(image: authorAvatar)
+                    }
 
                     VStack(alignment: .leading, spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -135,6 +155,17 @@ struct AboutSettingsView: View {
         .navigationTitle("关于", locale: locale)
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
+        .task(id: avatarRetry) {
+            guard authorAvatar == nil else { return }
+            avatarLoadingFailed = false
+            let portrait = await AuthorAvatarImageLoader.load()
+            guard !Task.isCancelled else { return }
+            authorAvatar = portrait
+            avatarLoadingFailed = portrait == nil
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && avatarLoadingFailed { avatarRetry += 1 }
+        }
         .sheet(isPresented: $showsLicense) {
             LicenseSheet()
         }

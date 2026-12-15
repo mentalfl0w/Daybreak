@@ -190,6 +190,7 @@ struct SettingsScreen: View {
 
     @ViewBuilder
     private func destination(for category: SettingsCategory) -> some View {
+        Group {
         switch category {
         case .language:
             LanguageSettingsView(
@@ -262,6 +263,9 @@ struct SettingsScreen: View {
         case .about:
             AboutSettingsView()
         }
+        }
+        .frame(maxWidth: 720)
+        .frame(maxWidth: .infinity)
     }
 
     private var cacheDestination: some View {
