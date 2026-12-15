@@ -41,11 +41,15 @@ Use natural product language in the interface. Keep implementation details, erro
 
 ## macOS and mobile composition
 
+On macOS, fill the Today content area with the photograph without stretching it. Keep the sidebar and toolbar available. The collapsible reading panel sits on the left in wide windows and along the bottom in narrow windows. Scroll the story and history inside the panel, not the whole window.
+
 On macOS, keep the main window photo-first and let the menu bar offer a small set of daily wallpaper actions. Display selection, overwrite confirmation and automation failures remain available where the user can act on them. On mobile, keep Today as a continuous reading flow and hand system wallpaper changes to Shortcuts with an honest unknown final result.
 
 Timeline, Library and Recap should feel like a visual archive. Thumbnails, representative images and favorites lead the page; coverage and counts support the story without becoming a dashboard.
 
-Today keeps the photograph prominent and gives the story a separate readable measure. Place the title, source date and attribution in a compact photo overlay; use the available width to place actions alongside it or below the image. Keep the actual source date when it differs from today.
+Today keeps the photograph prominent and gives the story a separate readable measure. Place the title, source date and attribution in a compact information surface, and keep the actual source date when it differs from today. On mobile, place the story and actions in the adaptive photo drawer; on other platforms, use the available width to place actions beside or below the photograph.
+
+On mobile, the photograph fills the window. Keep the glass Today title fixed. Status and refresh use native toolbar actions that prefer the side navigation axis when supported, not a second rail. Each window remembers its drawer state. Initially the floating card shows a handle, title and source date. Expand it along the bottom in narrow windows or on the left in wide windows. In very short windows, scroll the heading with the story to keep the handle accessible. Keep controls clear of system bars and scroll indicators. Use a single layer of system glass and an opaque fallback for reduced transparency or increased contrast. Preserve VoiceOver, Dynamic Type, reduced motion, cached content, offline recovery, sources and history. The About portrait loads from the public profile with initials as its fallback.
 
 Gallery records and annual recap days have different scopes: the gallery can include older archived records, while recap coverage uses the local observation window. Explain the distinction without changing the underlying counts or implying that unobserved dates had no content.
 

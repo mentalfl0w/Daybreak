@@ -92,8 +92,8 @@ struct AboutSettingsView: View {
             }
 
             Section {
-                HStack(alignment: .top, spacing: 14) {
-                    authorAvatar
+                HStack(alignment: .center, spacing: 14) {
+                    AuthorAvatarView()
 
                     VStack(alignment: .leading, spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -117,7 +117,9 @@ struct AboutSettingsView: View {
                         .font(.callout)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
             } header: {
                 Text("作者")
@@ -167,39 +169,6 @@ struct AboutSettingsView: View {
         }
     }
 
-    /// The profile avatar published at github.com/mentalfl0w (GitHub user
-    /// 30333935), bundled so the author card renders without a network request.
-    /// Initials remain a graceful fallback if the asset is ever unavailable.
-    private var authorAvatar: some View {
-        Group {
-            if let image = UIImage(named: "AuthorAvatar") {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    LinearGradient(
-                        colors: [
-                            Color.accentColor.opacity(0.22),
-                            Color.accentColor.opacity(0.08)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    Text("DL")
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .frame(width: 58, height: 58)
-        .clipShape(Circle())
-        .overlay {
-            Circle()
-                .strokeBorder(Color(uiColor: .separator).opacity(0.5), lineWidth: 1)
-        }
-        .accessibilityHidden(true)
-    }
 
     private func featureRow(_ symbol: String, _ title: LocalizedStringKey) -> some View {
         Label(title, systemImage: symbol)

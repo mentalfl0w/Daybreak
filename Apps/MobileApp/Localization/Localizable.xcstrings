@@ -2380,6 +2380,57 @@
         }
       }
     },
+    "展开今日介绍": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand today's introduction"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日の紹介を展開"
+          }
+        }
+      }
+    },
+    "收起今日介绍": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse today's introduction"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日の紹介を折りたたむ"
+          }
+        }
+      }
+    },
+    "打开全屏图片与来源介绍": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the photo and its source details full screen"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写真と出典の詳細を全画面で開く"
+          }
+        }
+      }
+    },
     "关闭预览": {
       "extractionState": "manual",
       "localizations": {

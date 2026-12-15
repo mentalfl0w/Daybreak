@@ -41,12 +41,6 @@ struct AppShell: View {
     @State private var library: LibraryModel?
     @State private var recap: RecapScreenModel?
     @State private var pendingHistoryKey: OccurrenceKey?
-    /// True while the active page's vertical scroll view is offset past its
-    /// resting top edge. Only that state may reveal the window toolbar
-    /// backdrop; pointer hover must never do so. Today reports this from its
-    /// real scroll geometry; pages that do not route a top scroll surface keep
-    /// it false, so their bar stays hidden instead of being revealed by hover.
-    @State private var isTopScrollOverlap = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
 
@@ -129,8 +123,7 @@ struct AppShell: View {
                 } else {
                     pendingHistoryKey = key
                 }
-            },
-            isTopScrollOverlap: $isTopScrollOverlap
+            }
         )
             .task(id: pendingAction) {
                 guard let action = pendingAction else { return }
@@ -145,14 +138,7 @@ struct AppShell: View {
     var body: some View {
         NavigationStack {
             sectionPages
-                // Today owns the overlap signal; other pages keep their
-                // native scroll-edge behavior rather than inheriting
-                // Today's state.
-                .modifier(WindowToolbarBackdrop(
-                    isToday: currentSection == .today,
-                    isScrolled: isTopScrollOverlap
-                ))
-                .transaction { $0.animation = nil }
+                .modifier(WindowToolbarBackdrop(isToday: currentSection == .today))
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -197,11 +183,6 @@ struct AppShell: View {
             if let destination = pendingWidgetDestination {
                 openWidgetDestination(destination)
             }
-        }
-        .onChange(of: selection) { _, _ in
-            // A page change starts at a new top edge. Do not carry Today's
-            // scrolled state into a page whose scroll view has not reported.
-            isTopScrollOverlap = false
         }
         .onChange(of: pendingWidgetDestination) { _, destination in
             guard let destination else { return }
@@ -419,29 +400,19 @@ struct IconSegmentedControl<Selection: Hashable>: NSViewRepresentable {
     }
 }
 
-/// Controls the window toolbar background from the page's actual scroll
-/// overlap instead of AppKit's pointer-driven reveal.
-///
-/// With `.fullSizeContentView`, AppKit shows the titlebar separator on hover
-/// even when the scroll content has not moved. On macOS 15 and later, an
-/// explicit toolbar-background visibility replaces that heuristic: hidden at
-/// the resting top edge, visible only after the scroll view reports a real
-/// offset. macOS 14 uses the older toolbar background visibility modifier.
+/// The Today photograph extends behind the transparent toolbar; page controls
+/// stay in the safe content area and the drawer scrolls independently.
 private struct WindowToolbarBackdrop: ViewModifier {
     let isToday: Bool
-    let isScrolled: Bool
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if !isToday {
             content
         } else if #available(macOS 15.0, *) {
-            content.toolbarBackgroundVisibility(
-                isScrolled ? .visible : .hidden,
-                for: .windowToolbar
-            )
+            content.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         } else {
-            content.toolbarBackground(isScrolled ? .visible : .hidden, for: .windowToolbar)
+            content.toolbarBackground(.hidden, for: .windowToolbar)
         }
     }
 }

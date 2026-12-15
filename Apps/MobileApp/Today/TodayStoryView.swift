@@ -111,7 +111,8 @@ struct TodayStoryView: View {
 
             if let url = story.sourceURL {
                 SourceLink(destination: url, label: Text("查看来源页面"))
-                    .tint(.daybreakActionTint)
+                    .tint(.primary)
+                    .underline()
                     .font(.caption)
             }
 
@@ -137,7 +138,8 @@ struct TodayStoryView: View {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 if showSourceLink, let url = story.sourceURL {
                     SourceLink(destination: url, label: Text("查看原文"))
-                        .tint(.daybreakActionTint)
+                        .tint(.primary)
+                        .underline()
                         .font(.caption)
                 }
                 Spacer(minLength: 8)
@@ -146,7 +148,8 @@ struct TodayStoryView: View {
             VStack(alignment: .leading, spacing: 5) {
                 if showSourceLink, let url = story.sourceURL {
                     SourceLink(destination: url, label: Text("查看原文"))
-                        .tint(.daybreakActionTint)
+                        .tint(.primary)
+                        .underline()
                         .font(.caption)
                 }
                 provenance(story)

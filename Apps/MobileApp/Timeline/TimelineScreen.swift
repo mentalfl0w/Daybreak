@@ -154,7 +154,7 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
                 contentBody(isWide: false, availableWidth: currentWindowSize.width)
             }
             .navigationTitle("时光", locale: locale)
-            .navigationBarTitleDisplayMode(.large)
+            .toolbarTitleDisplayMode(.inlineLarge)
             // Content region is configured in Settings. Keeping only the
             // "今天" action avoids the globe pill reading as a language
             // selector in the compact and Duo layouts.
@@ -183,12 +183,7 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
         }
     }
 
-    /// The split layout keeps the same navigation container as Today's wide
-    /// layout. Both ask the system for its inline-large title, so the large
-    /// title is drawn inside the bar on the row with the trailing action,
-    /// without an extra large-title band, and no custom title item exists that
-    /// the bar could move into its overflow menu. The section picker remains
-    /// directly below the bar.
+    /// Keep the section picker directly below the inline navigation bar.
     private func wideLayout(availableWidth: CGFloat) -> some View {
         NavigationStack {
             VStack(spacing: 0) {

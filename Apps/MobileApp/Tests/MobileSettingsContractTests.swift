@@ -1,6 +1,9 @@
+import CoreGraphics
 import DaybreakCore
 import Foundation
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 @testable import DaybreakMobile
 
 @Suite("Mobile settings contract")
@@ -159,5 +162,116 @@ struct MobileSettingsContractTests {
             forKey: UserDefaultsMobileSettingsStore.interfaceLanguageKey
         )
         #expect(environment.settingsStore.load().interfaceLanguage == .system)
+    }
+}
+@Suite("About author avatar")
+@MainActor
+struct AboutAuthorAvatarTests {
+    @Test("uses the official repository portrait when the CDN request fails")
+    func fallsBackToRepositoryPortrait() async throws {
+        let fallbackPNG = try onePixelPNG()
+        var requests: [URLRequest] = []
+
+        let image = await AuthorAvatarImageLoader.load { request in
+            requests.append(request)
+            guard let url = request.url else {
+                throw URLError(.badURL)
+            }
+
+            if url.host == AuthorAvatarImageLoader.primaryURL.host {
+                throw URLError(.timedOut)
+            }
+
+            return (
+                fallbackPNG,
+                HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/octet-stream"]
+                )!
+            )
+        }
+
+        #expect(image?.width == 1)
+        #expect(requests.map { $0.url?.host } == [
+            AuthorAvatarImageLoader.primaryURL.host,
+            AuthorAvatarImageLoader.fallbackURL.host
+        ])
+        #expect(
+            requests.last?.value(forHTTPHeaderField: "Accept")
+                == "application/vnd.github.raw+json"
+        )
+    }
+
+    @Test("rejects oversized data before decoding and tries the fallback")
+    func rejectsOversizedImage() async throws {
+        let fallbackPNG = try onePixelPNG()
+        var requests = 0
+
+        let image = await AuthorAvatarImageLoader.load { request in
+            requests += 1
+            guard let url = request.url else {
+                throw URLError(.badURL)
+            }
+
+            let data = url.host == AuthorAvatarImageLoader.primaryURL.host
+                ? Data(repeating: 0, count: AuthorAvatarImageLoader.maximumImageBytes + 1)
+                : fallbackPNG
+            let contentType = url.host == AuthorAvatarImageLoader.primaryURL.host
+                ? "image/png"
+                : "application/octet-stream"
+            return (
+                data,
+                HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": contentType]
+                )!
+            )
+        }
+
+        #expect(image?.width == 1)
+        #expect(requests == 2)
+    }
+
+    @Test("cancellation stops before trying another host")
+    func cancellationStopsFallback() async {
+        var requests = 0
+        let image = await AuthorAvatarImageLoader.load { _ in
+            requests += 1
+            throw CancellationError()
+        }
+
+        #expect(image?.width == nil)
+        #expect(requests == 1)
+    }
+
+    private func onePixelPNG() throws -> Data {
+        let context = try #require(
+            CGContext(
+                data: nil,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        let image = try #require(context.makeImage())
+        let data = NSMutableData()
+        let destination = try #require(
+            CGImageDestinationCreateWithData(
+                data,
+                UTType.png.identifier as CFString,
+                1,
+                nil
+            )
+        )
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return data as Data
     }
 }

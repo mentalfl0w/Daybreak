@@ -1,11 +1,9 @@
 import SwiftUI
 
-/// Wallpaper actions sit beside photo details in wide layouts and below the
-/// image in compact layouts.
+/// Wallpaper actions in the Today drawer.
 ///
-/// Preview, share and export live in the full-screen preview; the system set
-/// flow is the Shortcuts guide owned by the intents module. Today never claims
-/// that the app itself changed the system wallpaper.
+/// Preview, sharing and export remain in the full-screen preview flow; setting
+/// wallpaper remains the existing Shortcuts hand-off.
 @MainActor
 struct TodayActionsView: View {
     let content: TodayDisplayContent
@@ -14,6 +12,7 @@ struct TodayActionsView: View {
     let onToggleFavorite: () -> Void
     let onPreview: () -> Void
     let onRequestOriginal: () -> Void
+    var onOpenTimeline: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -28,20 +27,23 @@ struct TodayActionsView: View {
                             .frame(minWidth: 120, maxWidth: .infinity)
                         previewButton
                             .frame(minWidth: 120, maxWidth: .infinity)
-                        DaybreakSetWallpaperButton(wallpaperID: content.wallpaperID, occurrenceKey: content.key)
-                            .frame(minWidth: 120, maxWidth: .infinity)
+                        DaybreakSetWallpaperButton(
+                            wallpaperID: content.wallpaperID,
+                            occurrenceKey: content.key
+                        )
+                        .frame(minWidth: 120, maxWidth: .infinity)
                     }
                     VStack(spacing: 10) {
                         favoriteButton
                         previewButton
-                        DaybreakSetWallpaperButton(wallpaperID: content.wallpaperID, occurrenceKey: content.key)
+                        DaybreakSetWallpaperButton(
+                            wallpaperID: content.wallpaperID,
+                            occurrenceKey: content.key
+                        )
                     }
                 }
-                if content.imageAvailability != .original {
-                    originalButton
-                }
+                supportingActions
             }
-
         }
     }
 
@@ -59,6 +61,36 @@ struct TodayActionsView: View {
                 originalButton
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if let onOpenTimeline {
+                timelineButton(action: onOpenTimeline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var supportingActions: some View {
+        if content.imageAvailability != .original || onOpenTimeline != nil {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    if content.imageAvailability != .original {
+                        originalButton
+                            .frame(minWidth: 120, maxWidth: .infinity)
+                    }
+                    if let onOpenTimeline {
+                        timelineButton(action: onOpenTimeline)
+                            .frame(minWidth: 120, maxWidth: .infinity)
+                    }
+                }
+                VStack(spacing: 10) {
+                    if content.imageAvailability != .original {
+                        originalButton
+                    }
+                    if let onOpenTimeline {
+                        timelineButton(action: onOpenTimeline)
+                    }
+                }
+            }
         }
     }
 
@@ -72,7 +104,7 @@ struct TodayActionsView: View {
             .frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.bordered)
-        .tint(content.isFavorite ? Color.pink : Color.daybreakActionTint)
+        .tint(.primary)
         .accessibilityLabel(content.isFavorite ? Text("取消收藏") : Text("收藏今日图片"))
     }
 
@@ -92,27 +124,42 @@ struct TodayActionsView: View {
             }
         }
         .buttonStyle(.bordered)
+        .tint(.primary)
         .disabled(isPreparingPreview || isDownloadingOriginal || content.imageAvailability == .missing)
         .accessibilityHint("打开全屏预览，可裁切、保存和分享")
     }
 
     private var originalButton: some View {
         Button(action: onRequestOriginal) {
-            if isDownloadingOriginal {
-                HStack(spacing: 6) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityHidden(true)
-                    Text("正在下载原图…")
+            Group {
+                if isDownloadingOriginal {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityHidden(true)
+                        Text("正在下载原图…")
+                    }
+                } else if content.imageAvailability == .thumbnail {
+                    Label("下载原图", systemImage: "arrow.down.circle")
+                } else {
+                    Label("刷新", systemImage: "arrow.clockwise")
                 }
-            } else if content.imageAvailability == .thumbnail {
-                Label("下载原图", systemImage: "arrow.down.circle")
-            } else {
-                Label("刷新", systemImage: "arrow.clockwise")
             }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .buttonStyle(.bordered)
-        .tint(.daybreakActionTint)
+        .tint(.primary)
         .disabled(isDownloadingOriginal)
+    }
+
+    private func timelineButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label("查看时光", systemImage: "calendar")
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .tint(.primary)
+        .accessibilityHint("切换到时光并选中这张图片的来源日期")
     }
 }

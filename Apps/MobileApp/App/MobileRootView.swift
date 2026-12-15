@@ -29,11 +29,10 @@ import UIKit
 /// screens themselves are created once per section and stay mounted after their
 /// first visit.
 ///
-/// The crop/export preview is also presented here, above both shells: a size
-/// class change replaces the whole shell, so presenting from inside a screen
-/// would tear down the cover along with its crop, loaded image and export. The
-/// preview's apply hand-off state is hoisted for the same reason, because the
-/// button can be tapped after the presenting screen was replaced.
+/// The crop/export preview is presented above both shells: a size-class change
+/// replaces the whole shell, so a screen-owned cover would close during window
+/// resizing. Its presentation identity and preview apply hand-off state stay
+/// with the window for the same reason.
 @MainActor
 struct MobileRootView: View {
     let store: MobileStore
@@ -41,6 +40,7 @@ struct MobileRootView: View {
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.locale) private var locale
 
     @State private var timelineModel: TimelineModel
     @State private var timelineWindowSize: CGSize = .zero
@@ -49,6 +49,9 @@ struct MobileRootView: View {
     @State private var settingsSelection: SettingsCategory? = .language
     @State private var shortcutHandoff = TimelineShortcutHandoff()
     @State private var previewPresentation: WallpaperPreviewPresentation?
+    @State private var isPreparingPreview = false
+    @State private var previewPreparationTask: Task<Void, Never>?
+    @State private var previewAlert: TodayPreviewAlert?
     @State private var isTimelineSearchPresented = false
 
     init(store: MobileStore, navigation: MobileNavigationState) {
@@ -57,8 +60,9 @@ struct MobileRootView: View {
         _timelineModel = State(initialValue: TimelineModel(store: store))
     }
 
-    /// iPhone retains its system-managed TabView in every window size, so
-    /// iPhone Duo can adapt its navigation to the current display.
+    /// Compact windows keep the system-managed tab bar at every size. Keep
+    /// section content inside the safe area so SwiftUI can move the bar to
+    /// the edge chosen for the current window.
     private var usesWideShell: Bool {
         UIDevice.current.userInterfaceIdiom == .pad
             && horizontalSizeClass == .regular && verticalSizeClass == .regular
@@ -77,6 +81,8 @@ struct MobileRootView: View {
                     settingsSelection: $settingsSelection,
                     shortcutHandoff: shortcutHandoff,
                     previewPresentation: $previewPresentation,
+                    isPreparingPreview: $isPreparingPreview,
+                    onPreparePreview: startPreviewPreparation,
                     isTimelineSearchPresented: $isTimelineSearchPresented
                 )
             } else {
@@ -90,6 +96,8 @@ struct MobileRootView: View {
                     settingsSelection: $settingsSelection,
                     shortcutHandoff: shortcutHandoff,
                     previewPresentation: $previewPresentation,
+                    isPreparingPreview: $isPreparingPreview,
+                    onPreparePreview: startPreviewPreparation,
                     isTimelineSearchPresented: $isTimelineSearchPresented
                 )
             }
@@ -115,6 +123,26 @@ struct MobileRootView: View {
             )
             .onDisappear {
                 presentation.onDismiss?()
+            }
+        }
+
+        .alert(item: $previewAlert) { alert in
+            switch alert {
+            case .originalUnavailable(let request):
+                return Alert(
+                    title: Text("原图未能下载"),
+                    message: Text("当前只能使用已缓存的预览图，导出的文件不会是原图。联网后可重新尝试下载原图。"),
+                    primaryButton: .cancel(Text("取消")),
+                    secondaryButton: .default(Text("仍要预览")) {
+                        presentPreview(request)
+                    }
+                )
+            case .failed(let message):
+                return Alert(
+                    title: Text("无法打开预览"),
+                    message: Text(verbatim: message),
+                    dismissButton: .default(Text("好"))
+                )
             }
         }
         .onChange(of: navigation.widgetTimelineRequest) { _, request in
@@ -145,6 +173,104 @@ struct MobileRootView: View {
         )
         isTimelineSearchPresented = false
     }
+
+
+    private func startPreviewPreparation() {
+        guard !isPreparingPreview else { return }
+        isPreparingPreview = true
+        previewPreparationTask?.cancel()
+        previewPreparationTask = Task { await preparePreview() }
+    }
+
+    private func preparePreview() async {
+        defer { isPreparingPreview = false }
+
+        guard let snapshot = store.today else {
+            previewAlert = .failed(
+                MobileLocalizedString.resolve(
+                    "今日内容尚未载入，无法打开预览。",
+                    locale: locale
+                )
+            )
+            return
+        }
+
+        let assetUseLease: MobileAssetUseLease
+        do {
+            assetUseLease = try await store.acquireAssetUse(for: snapshot.wallpaperID)
+        } catch {
+            previewAlert = .failed(
+                MobileLocalizedString.resolve(
+                    "图片正在整理，暂时无法打开预览。",
+                    locale: locale
+                )
+            )
+            return
+        }
+        guard !Task.isCancelled else {
+            await assetUseLease.release()
+            return
+        }
+
+        // Share/export must not silently substitute the thumbnail for the
+        // original. Ask the single store to fetch the original on demand; if
+        // that fails offline, the alert states that export cannot be the
+        // original before offering a limited preview.
+        var originalURL = snapshot.originalURL
+        if originalURL == nil {
+            originalURL = await store.loadTodayOriginal()
+            guard !Task.isCancelled else {
+                await assetUseLease.release()
+                return
+            }
+        }
+
+        var displayURL = originalURL ?? snapshot.thumbnailURL
+        if displayURL == nil {
+            displayURL = await store.displayImageFileURL(for: snapshot.wallpaperID)
+            guard !Task.isCancelled else {
+                await assetUseLease.release()
+                return
+            }
+        }
+        guard let displayURL else {
+            await assetUseLease.release()
+            previewAlert = .failed(
+                MobileLocalizedString.resolve(
+                    "图片尚未缓存。请刷新或下载图片后再预览。",
+                    locale: locale
+                )
+            )
+            return
+        }
+
+        let request = WallpaperPreviewRequest(
+            id: "\(snapshot.key)|\(snapshot.wallpaperID)",
+            displayImageURL: displayURL,
+            originalImageURL: originalURL,
+            wallpaperID: snapshot.wallpaperID,
+            market: snapshot.market,
+            sourceDate: snapshot.sourceDate,
+            title: snapshot.title,
+            copyright: snapshot.copyright,
+            sourcePageURL: snapshot.sourceURL,
+            assetUseLease: assetUseLease
+        )
+
+        if originalURL == nil {
+            previewAlert = .originalUnavailable(request)
+        } else {
+            presentPreview(request)
+        }
+    }
+
+    private func presentPreview(_ request: WallpaperPreviewRequest) {
+        previewPresentation = WallpaperPreviewPresentation(
+            request: request,
+            onSetWallpaperRequested: nil,
+            onDismiss: nil
+        )
+    }
 }
 
 // MARK: - Window-level preview
@@ -154,6 +280,18 @@ struct MobileRootView: View {
 /// Only presentation identity and the two screen-specific callbacks live here;
 /// the composition itself stays inside `WallpaperPreviewView`, so the exposed
 /// state survives a compact/wide shell swap unchanged.
+private enum TodayPreviewAlert: Identifiable {
+    case originalUnavailable(WallpaperPreviewRequest)
+    case failed(String)
+
+    var id: String {
+        switch self {
+        case .originalUnavailable(let request): "original-\(request.id)"
+        case .failed(let message): "failed-\(message)"
+        }
+    }
+}
+
 struct WallpaperPreviewPresentation: Identifiable {
     let request: WallpaperPreviewRequest
     /// Timeline's shortcut hand-off. Today's preview has no such action.
@@ -178,6 +316,8 @@ private struct CompactSectionShell: View {
     @Binding var settingsSelection: SettingsCategory?
     let shortcutHandoff: TimelineShortcutHandoff
     @Binding var previewPresentation: WallpaperPreviewPresentation?
+    @Binding var isPreparingPreview: Bool
+    let onPreparePreview: () -> Void
     @Binding var isTimelineSearchPresented: Bool
 
     var body: some View {
@@ -194,7 +334,8 @@ private struct CompactSectionShell: View {
                 TodayScreen(
                     store: store,
                     navigation: navigation,
-                    previewPresentation: $previewPresentation
+                    isPreparingPreview: $isPreparingPreview,
+                    onPreparePreview: onPreparePreview
                 )
             } label: {
                 Label(
@@ -236,7 +377,7 @@ private struct CompactSectionShell: View {
             }
         }
         .tabViewStyle(.tabBarOnly)
-        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabBarMinimizeBehavior(navigation.selectedSection == .today ? .never : .onScrollDown)
         // Duo's outer display can arrange the system tab bar vertically along
         // the trailing edge (27.1 SDK). That column and the home-indicator
         // strip are outside every screen's own background, so the window shows
@@ -276,6 +417,8 @@ private struct WideSectionShell: View {
     @Binding var settingsSelection: SettingsCategory?
     let shortcutHandoff: TimelineShortcutHandoff
     @Binding var previewPresentation: WallpaperPreviewPresentation?
+    @Binding var isPreparingPreview: Bool
+    let onPreparePreview: () -> Void
     @Binding var isTimelineSearchPresented: Bool
 
     /// Sections that have been opened at least once. The selected section is
@@ -363,7 +506,8 @@ private struct WideSectionShell: View {
                 TodayScreen(
                     store: store,
                     navigation: navigation,
-                    previewPresentation: $previewPresentation
+                    isPreparingPreview: $isPreparingPreview,
+                    onPreparePreview: onPreparePreview
                 )
                 .sectionVisibility(selection == .today)
             }

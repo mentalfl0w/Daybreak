@@ -3,8 +3,8 @@ import SwiftUI
 
 /// Complete fetch/cache receipt for the current photograph.
 ///
-/// The floating badge opens this receipt instead of putting diagnostics over the
-/// image. Everything shown here is observed store state; the view does not
+/// The Today status control opens this receipt instead of putting diagnostics
+/// over the image. Everything shown here is observed store state; the view does not
 /// infer a source date from the device clock or claim a story was fetched when
 /// it was not.
 @MainActor

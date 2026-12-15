@@ -14541,6 +14541,86 @@
         }
       }
     },
+    "图片信息面板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image details"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像情報"
+          }
+        }
+      }
+    },
+    "已收起": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapsed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "折りたたみ済み"
+          }
+        }
+      }
+    },
+    "已展开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expanded"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展開済み"
+          }
+        }
+      }
+    },
+    "拖动手柄调整图片信息面板；单击切换展开状态": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag the handle to resize image details. Click to expand or collapse."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ハンドルをドラッグして画像情報の高さを調整します。クリックすると展開または折りたたみます。"
+          }
+        }
+      }
+    },
+    "拖动手柄调整高度；按空格或回车切换展开或收起。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag the handle to resize. Press Space or Return to expand or collapse."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ハンドルをドラッグして高さを調整します。スペースキーまたはReturnキーで展開または折りたたみます。"
+          }
+        }
+      }
+    },
     "这些图片不会被自动清理。壁纸保护会保留较多历史图片，数量可能高于当前可见桌面的实际用量。": {
       "localizations": {
         "en": {
