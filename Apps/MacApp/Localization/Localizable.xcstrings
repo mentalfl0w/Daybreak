@@ -14541,7 +14541,7 @@
         }
       }
     },
-    "图片信息": {
+    "图片信息面板": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -14557,66 +14557,66 @@
         }
       }
     },
-    "收起图片信息": {
+    "已收起": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Collapse image details"
+            "value": "Collapsed"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "画像情報を折りたたむ"
+            "value": "折りたたみ済み"
           }
         }
       }
     },
-    "展开图片信息": {
+    "已展开": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Expand image details"
+            "value": "Expanded"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "画像情報を展開"
+            "value": "展開済み"
           }
         }
       }
     },
-    "显示或隐藏图片标题、来源日期和壁纸操作": {
+    "拖动手柄调整图片信息面板；单击切换展开状态": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show or hide the image title, source date, and wallpaper controls"
+            "value": "Drag the handle to resize image details. Click to expand or collapse."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "画像のタイトル、提供元の日付、壁紙操作を表示または非表示にします"
+            "value": "ハンドルをドラッグして画像情報の高さを調整します。クリックすると展開または折りたたみます。"
           }
         }
       }
     },
-    "今日图片": {
+    "拖动手柄调整高度；按空格或回车切换展开或收起。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Today's image"
+            "value": "Drag the handle to resize. Press Space or Return to expand or collapse."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "今日の画像"
+            "value": "ハンドルをドラッグして高さを調整します。スペースキーまたはReturnキーで展開または折りたたみます。"
           }
         }
       }
