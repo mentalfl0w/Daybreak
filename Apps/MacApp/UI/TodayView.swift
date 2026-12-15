@@ -2,26 +2,27 @@ import AppKit
 import DaybreakCore
 import SwiftUI
 
-/// Today keeps the source photograph primary. Wide windows place title,
-/// copyright, source date and wallpaper controls in one floating panel;
-/// compact windows keep information over the photo and operations below.
-/// The daily story follows in a readable editorial column. macOS 26 uses
-/// Liquid Glass; older systems use system material, and Reduce Transparency
-/// uses a solid system surface.
+/// Today keeps the source photograph primary and fills the available content
+/// viewport with a cropped panorama. Wide windows place its metadata and
+/// controls in a left-side floating panel; compact windows move that panel
+/// to the bottom. The daily story and history remain in the vertical scroll
+/// area, while the window toolbar stays fixed. macOS 26 uses Liquid Glass;
+/// older systems use system material, and accessibility settings can make the
+/// panel fully opaque or suppress its collapse animation.
 struct TodayView: View {
     let model: AppModel
     let onOpenHistory: (OccurrenceKey) -> Void
-    /// Owned by `AppShell` so the window toolbar backdrop can follow the real
-    /// scroll offset of this page. True only when content has moved past its
-    /// resting top edge; pointer hover never changes it.
-    @Binding var isTopScrollOverlap: Bool
     @State private var overwriteCandidate: WallpaperGuardInfo?
     @State private var isShowingStatusDetails = false
     @State private var historyItems: [MemoryGalleryItem] = []
     @State private var historyArtworkURLs: [WallpaperID: URL] = [:]
     @State private var historySourceKey: String?
+    @State private var isInformationPanelExpanded = true
+    @State private var informationPanelDragOffset: CGFloat = 0
     @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -134,77 +135,40 @@ struct TodayView: View {
 
     private func photoFirstContent(_ payload: TodayPayload) -> some View {
         GeometryReader { geometry in
-            let contentWidth = min(max(geometry.size.width - 48, 0), 1480)
-            let usesWideInformationPanel = contentWidth >= 900
-                && !dynamicTypeSize.isAccessibilitySize
-            let naturalPhotoHeight = contentWidth * 9.0 / 16.0
-            let minimumPhotoHeight = contentWidth < 400
-                ? 320
-                : TodayMetrics.minimumPhotoHeight
-            let heightLimit = max(
-                minimumPhotoHeight,
-                geometry.size.height - TodayMetrics.floatingNavigationClearance
+            photoStage(
+                image: model.heroImage,
+                payload: payload,
+                height: max(geometry.size.height, 1)
             )
-            let photoHeight = max(
-                minimumPhotoHeight,
-                min(naturalPhotoHeight, heightLimit)
+        }
+    }
+
+    @ViewBuilder
+    private func panelContent(for payload: TodayPayload) -> some View {
+        if let copyright = payload.copyright, !copyright.isEmpty {
+            Text(copyright)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        photoOperations(for: payload)
+        if !model.guardBlocks.isEmpty { guardBlocksCard }
+        Divider()
+        storySection(for: payload)
+        if historySourceKey == payload.key.description, !historyItems.isEmpty {
+            MemoryStackView(
+                items: historyItems,
+                title: "历史上的今天",
+                artwork: { item, maxPixelSize in
+                    AnyView(TodayMemoryStackArtwork(
+                        url: historyArtworkURLs[item.wallpaperID],
+                        maxPixelSize: maxPixelSize
+                    ))
+                },
+                onOpen: { item in
+                    if let occurrenceID = item.occurrenceID { onOpenHistory(occurrenceID) }
+                }
             )
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    heroSection(
-                        for: payload,
-                        photoHeight: photoHeight,
-                        includesOperationsInPanel: usesWideInformationPanel
-                    )
-
-                    if !model.guardBlocks.isEmpty {
-                        guardBlocksCard
-                            .frame(maxWidth: 980, alignment: .leading)
-                    }
-
-                    storySection(for: payload)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if historySourceKey == payload.key.description, !historyItems.isEmpty {
-                        MemoryStackView(
-                            items: historyItems,
-                            title: "历史上的今天",
-                            artwork: { item, maxPixelSize in
-                                AnyView(
-                                    TodayMemoryStackArtwork(
-                                        url: historyArtworkURLs[item.wallpaperID],
-                                        maxPixelSize: maxPixelSize
-                                    )
-                                )
-                            },
-                            onOpen: { item in
-                                if let occurrenceID = item.occurrenceID {
-                                    onOpenHistory(occurrenceID)
-                                }
-                            }
-                        )
-                        .id(payload.key.description)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .frame(maxWidth: 1480, alignment: .leading)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 20)
-                .frame(maxWidth: .infinity)
-                .background {
-                    if #unavailable(macOS 15.0) {
-                        GeometryReader { proxy in
-                            Color.clear.preference(
-                                key: TodayLegacyScrollOffset.self,
-                                value: proxy.frame(in: .named("today-scroll")).minY
-                            )
-                        }
-                    }
-                }
-            }
-            .coordinateSpace(name: "today-scroll")
-            .modifier(TodayScrollOverlapReporter(isOverlapping: $isTopScrollOverlap))
+            .id(payload.key.description)
         }
     }
 
@@ -294,88 +258,57 @@ struct TodayView: View {
 
     // MARK: Hero
 
-    private func heroSection(
-        for payload: TodayPayload,
-        photoHeight: CGFloat,
-        includesOperationsInPanel: Bool
-    ) -> some View {
-        photoCard(
-            image: model.heroImage,
-            payload: payload,
-            photoHeight: photoHeight,
-            includesOperationsInPanel: includesOperationsInPanel
-        )
-    }
-
-    private func photoCard(
-        image: NSImage?,
-        payload: TodayPayload,
-        photoHeight: CGFloat,
-        includesOperationsInPanel: Bool
-    ) -> some View {
-        VStack(spacing: 0) {
-            photoStage(
-                image: image,
-                payload: payload,
-                height: photoHeight,
-                includesOperationsInPanel: includesOperationsInPanel
-            )
-
-            if !includesOperationsInPanel {
-                photoOperations(for: payload)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-            }
-        }
-        .background { photoShape.fill(Color(nsColor: .controlBackgroundColor)) }
-        .clipShape(photoShape)
-        .overlay {
-            photoShape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.16), radius: 22, x: 0, y: 10)
-    }
-
-    private var photoShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: TodayMetrics.photoRadius, style: .continuous)
-    }
-
     private func photoStage(
         image: NSImage?,
         payload: TodayPayload,
-        height: CGFloat,
-        includesOperationsInPanel: Bool
+        height: CGFloat
     ) -> some View {
         GeometryReader { geometry in
-            ZStack(alignment: .bottomLeading) {
+            let usableHeight = max(0, height - 32)
+            let wide = geometry.size.width >= 800 && !dynamicTypeSize.isAccessibilitySize
+            let collapsedPanelHeight = min(usableHeight, max(94, panelSummaryHeight + 55))
+            let expandedPanelHeight = max(
+                collapsedPanelHeight,
+                wide ? usableHeight : usableHeight * 0.82
+            )
+            let settledPanelHeight = isInformationPanelExpanded
+                ? expandedPanelHeight
+                : collapsedPanelHeight
+            let panelHeight = min(
+                max(settledPanelHeight - informationPanelDragOffset, collapsedPanelHeight),
+                expandedPanelHeight
+            )
+            let panelWidth = wide
+                ? min(460, max(340, geometry.size.width * 0.40))
+                : min(max(geometry.size.width - 32, 0), 640)
+
+            ZStack(alignment: wide ? .bottomLeading : .bottom) {
                 if let image {
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geometry.size.width, height: height)
-                        .clipped()
-                        .accessibilityLabel(
-                            "今日图片，\(payload.title ?? MacLocalizedString.resolve("来源未提供标题", locale: WallpaperInterfaceLocale.current))，\(payload.copyright ?? MacLocalizedString.resolve("版权信息不可用", locale: WallpaperInterfaceLocale.current))，来源日期 \(payload.sourceDate.iso8601)，\(model.originalImage != nil ? MacLocalizedString.resolve("原图", locale: WallpaperInterfaceLocale.current) : MacLocalizedString.resolve("预览图", locale: WallpaperInterfaceLocale.current))"
-                        )
-                        .accessibilityAddTraits(.isImage)
+                    GeometryReader { imageGeometry in
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: imageGeometry.size.width, height: imageGeometry.size.height)
+                            .clipped()
+                            .accessibilityLabel("今日图片")
+                            .accessibilityAddTraits(.isImage)
+                    }
+                    .ignoresSafeArea(.container, edges: .top)
                 } else {
                     placeholderStage(for: payload, height: height)
                 }
 
                 photoInformationPanel(
                     for: payload,
-                    includesOperations: includesOperationsInPanel,
-                    maximumWidth: max(
-                        0,
-                        min(
-                            geometry.size.width - 28,
-                            includesOperationsInPanel ? 1_320 : 760
-                        )
-                    )
+                    height: panelHeight,
+                    collapsedHeight: collapsedPanelHeight,
+                    expandedHeight: expandedPanelHeight
                 )
-                .padding(14)
+                .frame(width: panelWidth)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
             }
             .frame(width: geometry.size.width, height: height)
-            .clipped()
             .overlay(alignment: .topTrailing) {
                 statusBadge(for: payload)
                     .padding(14)
@@ -387,30 +320,79 @@ struct TodayView: View {
 
     private func photoInformationPanel(
         for payload: TodayPayload,
-        includesOperations: Bool,
-        maximumWidth: CGFloat
+        height: CGFloat,
+        collapsedHeight: CGFloat,
+        expandedHeight: CGFloat
     ) -> some View {
         photoInformationSurface {
-            Group {
-                if includesOperations {
-                    HStack(alignment: .center, spacing: 24) {
-                        photoMetadata(for: payload)
-                            .frame(minWidth: 240, maxWidth: .infinity, alignment: .leading)
-                        photoOperations(for: payload, alignsTowardTrailingEdge: true)
-                            .frame(minWidth: 340, maxWidth: 520, alignment: .trailing)
+            VStack(alignment: .leading, spacing: 10) {
+                Button(action: toggleInformationPanel) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.28))
+                        .frame(width: 36, height: 5)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("拖动手柄调整图片信息面板；单击切换展开状态")
+                .accessibilityLabel("图片信息面板")
+                .accessibilityValue(Text(isInformationPanelExpanded ? "已展开" : "已收起"))
+                .accessibilityHint(Text("拖动手柄调整高度；按空格或回车切换展开或收起。"))
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment:
+                        setInformationPanelExpanded(true)
+                    case .decrement:
+                        setInformationPanelExpanded(false)
+                    default:
+                        break
                     }
-                } else {
-                    photoMetadata(for: payload)
+                }
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                        .onChanged { value in
+                            informationPanelDragOffset = value.translation.height
+                        }
+                        .onEnded { value in
+                            let settledHeight = isInformationPanelExpanded
+                                ? expandedHeight
+                                : collapsedHeight
+                            let projectedHeight = min(
+                                max(settledHeight - value.predictedEndTranslation.height, collapsedHeight),
+                                expandedHeight
+                            )
+                            let expands = projectedHeight >= (collapsedHeight + expandedHeight) / 2
+                            settleInformationPanel(to: expands)
+                        }
+                )
+
+                photoMetadata(for: payload)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { panelSummaryHeight = $0 }
+
+                if isInformationPanelExpanded || informationPanelDragOffset < -4 {
+                    Divider()
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: 16) {
+                            panelContent(for: payload)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, 12)
+                    }
+                    .frame(maxHeight: .infinity)
+                    .transition(reduceMotion ? .identity : .opacity)
                 }
             }
-            .foregroundStyle(.primary)
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(height: height, alignment: .top)
         }
-        .frame(maxWidth: maximumWidth, alignment: .leading)
-        .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 6)
+        .shadow(color: .black.opacity(0.20), radius: 18, x: 0, y: 8)
     }
+
+    @State private var panelSummaryHeight: CGFloat = 0
 
     private func photoMetadata(for payload: TodayPayload) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -418,13 +400,7 @@ struct TodayView: View {
                 .font(.title2.weight(.semibold))
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
-            if let copyright = payload.copyright, !copyright.isEmpty {
-                Text(copyright)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+                .accessibilityAddTraits(.isHeader)
             sourceDateLabel(for: payload)
         }
     }
@@ -433,22 +409,45 @@ struct TodayView: View {
     private func photoInformationSurface<Content: View>(
         @ViewBuilder content: () -> Content
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        if #available(macOS 26.0, *), !reduceTransparency {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        if #available(macOS 26.0, *), !reduceTransparency, colorSchemeContrast != .increased {
             content()
                 .glassEffect(.regular, in: shape)
-        } else if reduceTransparency {
+                .overlay {
+                    shape.strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                }
+        } else if reduceTransparency || colorSchemeContrast == .increased {
             content()
                 .background(Color(nsColor: .controlBackgroundColor), in: shape)
                 .overlay {
-                    shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                    shape.strokeBorder(Color.primary.opacity(0.24), lineWidth: 1)
                 }
         } else {
             content()
                 .background(.regularMaterial, in: shape)
                 .overlay {
-                    shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                    shape.strokeBorder(Color.primary.opacity(0.16), lineWidth: 1)
                 }
+        }
+    }
+
+    private func toggleInformationPanel() {
+        settleInformationPanel(to: !isInformationPanelExpanded)
+    }
+
+    private func setInformationPanelExpanded(_ expanded: Bool) {
+        settleInformationPanel(to: expanded)
+    }
+
+    private func settleInformationPanel(to expanded: Bool) {
+        if reduceMotion {
+            isInformationPanelExpanded = expanded
+            informationPanelDragOffset = 0
+        } else {
+            withAnimation(.interactiveSpring(response: 0.38, dampingFraction: 0.88, blendDuration: 0.12)) {
+                isInformationPanelExpanded = expanded
+                informationPanelDragOffset = 0
+            }
         }
     }
 
@@ -490,14 +489,9 @@ struct TodayView: View {
         }
     }
 
-
-    private func photoOperations(
-        for payload: TodayPayload,
-        alignsTowardTrailingEdge: Bool = false
-    ) -> some View {
-        VStack(alignment: alignsTowardTrailingEdge ? .trailing : .leading, spacing: 8) {
+    private func photoOperations(for payload: TodayPayload) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             downloadControl(for: payload)
-
             wallpaperControls
         }
     }
@@ -1168,49 +1162,8 @@ private struct TodayMemoryStackArtwork: View {
 
 // MARK: - Visual system
 
-/// Publishes the page's real scroll overlap to the window chrome.
-///
-/// On macOS 15 and later, use the public scroll geometry event. On macOS 14,
-/// observe the content origin in the scroll view's coordinate space instead.
-private struct TodayScrollOverlapReporter: ViewModifier {
-    @Binding var isOverlapping: Bool
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(macOS 15.0, *) {
-            content.onScrollGeometryChange(for: Bool.self) { geometry in
-                // At the resting top edge the offset cancels the top inset,
-                // so the sum is zero. Any real downward scroll makes it
-                // positive; rubber-band overscroll above the top stays
-                // negative and must not reveal the backdrop.
-                geometry.contentOffset.y + geometry.contentInsets.top > 0.5
-            } action: { _, newValue in
-                guard isOverlapping != newValue else { return }
-                isOverlapping = newValue
-            }
-        } else {
-            content.onPreferenceChange(TodayLegacyScrollOffset.self) { offset in
-                isOverlapping = offset < -0.5
-            }
-        }
-    }
-}
-
-private struct TodayLegacyScrollOffset: SwiftUI.PreferenceKey {
-    static var defaultValue: CGFloat { 0 }
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
 private enum TodayMetrics {
     static let cardRadius: CGFloat = 18
-    static let photoRadius: CGFloat = 22
-    /// Reserved space so the first-screen wallpaper action row clears the
-    /// floating bottom navigation that AppShell overlays above the content.
-    static let floatingNavigationClearance: CGFloat = 240
-    static let minimumPhotoHeight: CGFloat = 240
 }
 
 private struct TodayWarningCardStyle: ViewModifier {

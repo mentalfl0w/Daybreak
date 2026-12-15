@@ -82,7 +82,7 @@ struct SettingsScreen: View {
         NavigationStack(path: $path) {
             rootList
                 .navigationTitle("设置", locale: locale)
-                .navigationBarTitleDisplayMode(.large)
+                .toolbarTitleDisplayMode(.inlineLarge)
                 .navigationDestination(for: SettingsCategory.self) { category in
                     destination(for: category)
                 }
@@ -96,7 +96,7 @@ struct SettingsScreen: View {
                     .tag(category)
             }
             .navigationTitle("设置", locale: locale)
-            .navigationBarTitleDisplayMode(.large)
+            .toolbarTitleDisplayMode(.inlineLarge)
             .listStyle(.sidebar)
             .wideShellTabBarInset()
         } detail: {

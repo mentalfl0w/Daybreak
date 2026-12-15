@@ -14541,6 +14541,86 @@
         }
       }
     },
+    "图片信息": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image details"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像情報"
+          }
+        }
+      }
+    },
+    "收起图片信息": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse image details"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像情報を折りたたむ"
+          }
+        }
+      }
+    },
+    "展开图片信息": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand image details"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像情報を展開"
+          }
+        }
+      }
+    },
+    "显示或隐藏图片标题、来源日期和壁纸操作": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show or hide the image title, source date, and wallpaper controls"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像のタイトル、提供元の日付、壁紙操作を表示または非表示にします"
+          }
+        }
+      }
+    },
+    "今日图片": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today's image"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日の画像"
+          }
+        }
+      }
+    },
     "这些图片不会被自动清理。壁纸保护会保留较多历史图片，数量可能高于当前可见桌面的实际用量。": {
       "localizations": {
         "en": {
