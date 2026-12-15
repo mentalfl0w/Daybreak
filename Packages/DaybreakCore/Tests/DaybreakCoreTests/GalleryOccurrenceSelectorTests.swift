@@ -2,6 +2,26 @@ import Testing
 import DaybreakCore
 
 struct GalleryOccurrenceSelectorTests {
+    @Test func historyUsesSourceAnniversaryAcrossMarketsBeforeChoosingRepresentatives() {
+        let preferred = Fixture.occurrence("2024-02-29", market: .jaJP, imageID: "shared")
+        let earlier = Fixture.occurrence("2020-02-29", market: .enUS, imageID: "earlier")
+        let selected = GalleryOccurrenceSelector.onThisDay(
+            [
+                Fixture.occurrence("2028-02-29", market: .jaJP, imageID: "shared"),
+                Fixture.occurrence("2024-02-29", market: .enUS, imageID: "shared"),
+                Fixture.occurrence("2020-02-29", market: .zhCN, imageID: "shared"),
+                Fixture.occurrence("2027-02-28", market: .jaJP, imageID: "not-a-leap-day"),
+                Fixture.occurrence("2024-03-29", market: .jaJP, imageID: "other-month"),
+                Fixture.occurrence("2032-02-29", market: .jaJP, imageID: "future"),
+                earlier, preferred
+            ],
+            sourceDate: Fixture.date("2028-02-29"),
+            preferredMarket: .jaJP
+        )
+
+        #expect(selected.map(\.id) == [preferred.id, earlier.id])
+    }
+
     @Test func sortsNewestFirstAndRetainsThePreferredMarketRepresentative() {
         let selected = GalleryOccurrenceSelector.uniqueSorted(
             [
