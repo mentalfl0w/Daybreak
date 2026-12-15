@@ -1833,6 +1833,8 @@ private struct StorageSettingsTab: View {
 // MARK: - About
 
 private struct AboutSettingsPane: View {
+    private static let authorGitHubURL = URL(string: "https://github.com/mentalfl0w")!
+    private static let authorEmailURL = URL(string: "mailto:mentalflow@ourdocs.cn")!
     let model: AppModel
     @State private var loginItem = LoginItemController()
 
@@ -2046,7 +2048,7 @@ private struct AboutSettingsPane: View {
     /// usable without fetching it.
     private var authorCard: some View {
         HStack(alignment: .center, spacing: 14) {
-            authorAvatar
+            AuthorAvatarView()
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Dylan Liu")
@@ -2066,6 +2068,8 @@ private struct AboutSettingsPane: View {
                 .font(.caption)
                 .labelStyle(.titleAndIcon)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(1)
 
             Spacer(minLength: 8)
         }
@@ -2073,41 +2077,7 @@ private struct AboutSettingsPane: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var authorAvatar: some View {
-        AsyncImage(url: Self.authorAvatarURL) { phase in
-            switch phase {
-            case .success(let image):
-                image
-                    .resizable()
-                    .scaledToFill()
-            default:
-                ZStack {
-                    LinearGradient(
-                        colors: [
-                            Color.accentColor.opacity(0.22),
-                            Color.accentColor.opacity(0.08)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    Text("DL")
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .frame(width: 58, height: 58)
-        .clipShape(Circle())
-        .overlay {
-            Circle()
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 1)
-        }
-        .accessibilityHidden(true)
-    }
 
-    private static let authorGitHubURL = URL(string: "https://github.com/mentalfl0w")!
-    private static let authorEmailURL = URL(string: "mailto:mentalflow@ourdocs.cn")!
-    private static let authorAvatarURL = URL(string: "https://avatars.githubusercontent.com/u/30333935?v=4")!
 
     @ViewBuilder
     private var appIcon: some View {

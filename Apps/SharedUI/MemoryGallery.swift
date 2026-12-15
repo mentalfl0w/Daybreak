@@ -4,6 +4,8 @@ import AppKit
 import UIKit
 #endif
 import DaybreakCore
+import Foundation
+import ImageIO
 import SwiftUI
 
 /// A stored observation available from a gallery card.
@@ -955,4 +957,184 @@ private struct MemoryStackPreviewMatrix: View {
 
 #Preview("Memory stack matrix · dark") {
     MemoryStackPreviewMatrix().preferredColorScheme(.dark)
+}
+
+// MARK: - About portrait
+
+/// Decorative GitHub profile portrait shared by the macOS and iOS About pages.
+/// Its fixed frame keeps the initials fallback and the downloaded image aligned.
+struct AuthorAvatarView: View {
+    private static let diameter: CGFloat = 58
+    @State private var image: CGImage?
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color.accentColor.opacity(0.22),
+                    Color.accentColor.opacity(0.08)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: Self.diameter, height: Self.diameter)
+                    .clipped()
+            } else {
+                Text("DL")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: Self.diameter, height: Self.diameter)
+        .clipShape(Circle())
+        .overlay {
+            Circle()
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+        }
+        .accessibilityHidden(true)
+        .task {
+            guard image == nil else { return }
+            let loadedImage = await AuthorAvatarImageLoader.load()
+            guard !Task.isCancelled else { return }
+            image = loadedImage
+        }
+    }
+}
+
+/// Loads only the author's small public GitHub avatar. The CDN is primary;
+/// the repository's official portrait is a host-independent fallback. URLCache
+/// can satisfy later appearances without requiring another network request.
+@MainActor
+enum AuthorAvatarImageLoader {
+    typealias Fetch = @MainActor (URLRequest) async throws -> (Data, URLResponse)
+
+    nonisolated static let maximumImageBytes = 64 * 1024
+    private static let maximumPixelDimension = 512
+
+    static let primaryURL = URL(
+        string: "https://avatars.githubusercontent.com/u/30333935?v=4&s=116"
+    )!
+    static let fallbackURL = URL(
+        string: "https://api.github.com/repos/mentalfl0w/Daybreak/git/blobs/106f12ad5ef0f7fe11c5be97f7d27bb458139787"
+    )!
+
+    private struct Endpoint {
+        let url: URL
+        let accept: String
+        let contentTypes: Set<String>
+    }
+
+    private static let endpoints = [
+        Endpoint(
+            url: primaryURL,
+            accept: "image/png,image/jpeg",
+            contentTypes: ["image/png", "image/jpeg"]
+        ),
+        Endpoint(
+            url: fallbackURL,
+            accept: "application/vnd.github.raw+json",
+            contentTypes: ["application/octet-stream", "image/png"]
+        )
+    ]
+
+    static func load() async -> CGImage? {
+        await load { request in
+            try await download(request)
+        }
+    }
+
+    static func load(fetch: Fetch) async -> CGImage? {
+        for endpoint in endpoints {
+            do {
+                try Task.checkCancellation()
+
+                var request = URLRequest(url: endpoint.url, timeoutInterval: 8)
+                request.cachePolicy = .returnCacheDataElseLoad
+                request.setValue(endpoint.accept, forHTTPHeaderField: "Accept")
+
+                let (data, response) = try await fetch(request)
+                try Task.checkCancellation()
+
+                guard
+                    let response = response as? HTTPURLResponse,
+                    response.statusCode == 200,
+                    response.url?.scheme == "https",
+                    response.url?.host == endpoint.url.host,
+                    data.count <= maximumImageBytes,
+                    let contentType = normalizedContentType(response),
+                    endpoint.contentTypes.contains(contentType),
+                    let image = decodeImage(data)
+                else {
+                    continue
+                }
+
+                return image
+            } catch is CancellationError {
+                return nil
+            } catch {
+                // URLSession can surface task cancellation as URLError.cancelled.
+                if Task.isCancelled { return nil }
+            }
+        }
+
+        return nil
+    }
+
+    nonisolated private static func download(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let expectedLength = response.expectedContentLength
+        guard expectedLength < 0 || expectedLength <= Int64(maximumImageBytes) else {
+            throw URLError(.dataLengthExceedsMaximum)
+        }
+
+        var data = Data()
+        data.reserveCapacity(expectedLength > 0 ? Int(expectedLength) : 16 * 1024)
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            guard data.count < maximumImageBytes else {
+                throw URLError(.dataLengthExceedsMaximum)
+            }
+            data.append(byte)
+        }
+
+        return (data, response)
+    }
+
+    private static func normalizedContentType(_ response: HTTPURLResponse) -> String? {
+        response.value(forHTTPHeaderField: "Content-Type")?
+            .split(separator: ";", maxSplits: 1)
+            .first
+            .map {
+                String($0)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased()
+            }
+    }
+
+    private static func decodeImage(_ data: Data) -> CGImage? {
+        guard
+            let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let width = properties[kCGImagePropertyPixelWidth] as? Int,
+            let height = properties[kCGImagePropertyPixelHeight] as? Int,
+            width > 0,
+            height > 0,
+            width <= maximumPixelDimension,
+            height <= maximumPixelDimension
+        else {
+            return nil
+        }
+
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maximumPixelDimension,
+            kCGImageSourceCreateThumbnailWithTransform: true
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
 }
