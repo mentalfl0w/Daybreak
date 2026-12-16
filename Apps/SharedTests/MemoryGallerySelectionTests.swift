@@ -63,13 +63,13 @@ struct MemoryGallerySelectionTests {
             WallpaperOccurrence(
                 source: .bing,
                 market: .zhCN,
-                localDate: firstDate,
+                localDate: LocalDate(year: 2026, month: 11, day: 29)!,
                 wallpaperID: extraID1
             ),
             WallpaperOccurrence(
                 source: .bing,
                 market: .enUS,
-                localDate: lastDate,
+                localDate: LocalDate(year: 2026, month: 11, day: 30)!,
                 wallpaperID: extraID2
             )
         ]
@@ -102,7 +102,8 @@ struct MemoryGallerySelectionTests {
         #expect(Set(items.map(\.wallpaperID)) == Set([datedID, undatedID, extraID1, extraID2]))
         #expect(datedItem.id == datedID.description)
         #expect(datedItem.occurrenceID == datedItem.occurrences.last?.id)
-        #expect(Set(datedItem.occurrences.map(\.id)) == Set(observations.map(\.id)))
+        let expectedOccurrences = observations.filter { $0.wallpaperID == datedID }
+        #expect(Set(datedItem.occurrences.map(\.id)) == Set(expectedOccurrences.map(\.id)))
         #expect(undatedItem.id == undatedID.description)
         #expect(undatedItem.dateText == "无日期记录")
         #expect(undatedItem.occurrenceID == nil)
