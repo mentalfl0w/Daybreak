@@ -119,7 +119,9 @@ struct CacheSettingsView: View {
 
             overviewSection
             capacitySection
-            protectionSection
+            if report != nil {
+                protectionSection
+            }
             cleanupSection
             recoverySection
         }
@@ -146,17 +148,20 @@ struct CacheSettingsView: View {
     private var overviewSection: some View {
         Section {
             if let loadError {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     Label("无法读取缓存状态", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
-                    Text(verbatim: loadError)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                     Button("重试") {
                         Task { await onRefresh() }
                     }
                     .disabled(isBusy)
+                    DisclosureGroup("错误详情") {
+                        Text(verbatim: loadError)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
                 }
             }
 
@@ -194,18 +199,20 @@ struct CacheSettingsView: View {
 
     private func usageBody(_ usage: StorageUsage) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .lastTextBaseline, spacing: 8) {
-                Text(SettingsByteText.string(usage.totalAssetBytes))
-                    .font(.system(.title, design: .rounded, weight: .semibold))
-                    .monospacedDigit()
-                Text("图片缓存")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                Text("\(usage.assetCount) 个文件")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+            ViewThatFits(in: .horizontal) {
+                usageSummary(usage)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(SettingsByteText.string(usage.totalAssetBytes))
+                        .font(.system(.title, design: .rounded, weight: .semibold))
+                        .monospacedDigit()
+                    Text("图片缓存")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Text("\(usage.assetCount) 个文件")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
             }
 
             capacityMeter(
@@ -238,6 +245,22 @@ struct CacheSettingsView: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    private func usageSummary(_ usage: StorageUsage) -> some View {
+        HStack(alignment: .lastTextBaseline, spacing: 8) {
+            Text(SettingsByteText.string(usage.totalAssetBytes))
+                .font(.system(.title, design: .rounded, weight: .semibold))
+                .monospacedDigit()
+            Text("图片缓存")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Text("\(usage.assetCount) 个文件")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
     }
 
     private func capacityMeter(

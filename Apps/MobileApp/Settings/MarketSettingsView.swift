@@ -48,8 +48,14 @@ struct MarketSettingsView: View {
             }
 
             Section {
-                ForEach(filteredProfiles, id: \.market) { profile in
-                    marketRow(profile)
+                if filteredProfiles.isEmpty && !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("没有找到匹配的地区。请尝试其他名称或代码。")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(filteredProfiles, id: \.market) { profile in
+                        marketRow(profile)
+                    }
                 }
             } header: {
                 Text("全部地区")

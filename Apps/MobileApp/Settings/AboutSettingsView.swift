@@ -48,7 +48,7 @@ struct AboutSettingsView: View {
             }
 
             Section {
-                Text("图片、缓存与介绍只保存在这台设备上。Daybreak 没有账号系统、遥测、广告或后端服务，也不会上传浏览记录。")
+                Text("图片、缓存与介绍默认保存在这台设备上。开启同步后，所选内容会写入你选择的文件夹。Daybreak 没有账号系统、遥测、广告或后端服务，也不会上传浏览记录。")
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
 

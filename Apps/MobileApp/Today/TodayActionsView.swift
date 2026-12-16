@@ -16,36 +16,53 @@ struct TodayActionsView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
+            setWallpaperButton
             if dynamicTypeSize.isAccessibilitySize {
-                setWallpaperButton
-                favoriteButton
-                previewButton
+                secondaryActions
             } else {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         favoriteButton
                         previewButton
-                        setWallpaperButton
+                        originalMenu
                     }
-                    VStack(spacing: 10) {
-                        setWallpaperButton
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 10) {
-                                favoriteButton
-                                previewButton
-                            }
-                            VStack(spacing: 10) {
-                                favoriteButton
-                                previewButton
-                            }
-                        }
-                    }
+                    secondaryActions
                 }
             }
-            if content.imageAvailability != .original {
+            if isDownloadingOriginal {
                 originalButton
             }
+        }
+    }
+
+    private var secondaryActions: some View {
+        VStack(spacing: 8) {
+            favoriteButton
+            previewButton
+            originalMenu
+        }
+    }
+
+    @ViewBuilder
+    private var originalMenu: some View {
+        if content.imageAvailability != .original && !isDownloadingOriginal {
+            Menu {
+                Button(action: onRequestOriginal) {
+                    if content.imageAvailability == .thumbnail {
+                        Label("下载原图", systemImage: "arrow.down.circle")
+                    } else {
+                        Label("刷新", systemImage: "arrow.clockwise")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.bordered)
+            .tint(.primary)
+            .accessibilityLabel(content.imageAvailability == .thumbnail ? Text("下载原图") : Text("刷新"))
         }
     }
 

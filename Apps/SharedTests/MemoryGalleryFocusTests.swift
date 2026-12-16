@@ -273,6 +273,36 @@ struct MemoryGalleryFocusTests {
         }
     }
 
+    @Test func compactMobileCardsGrowButKeepNeighborPeeks() {
+        for viewport in [CGFloat(240), 320, 382, 559] {
+            let width = MemoryGalleryLayout.cardWidth(viewportWidth: viewport, compactMobile: true)
+            let normalWidth = MemoryGalleryLayout.cardWidth(viewportWidth: viewport)
+            let peek = MemoryGalleryLayout.visibleNeighborPeek(viewportWidth: viewport, cardWidth: width)
+            #expect(width > normalWidth)
+            #expect(peek > 0)
+            #expect(MemoryGalleryLayout.isCompact(viewportWidth: viewport))
+        }
+
+        let wide: CGFloat = 560
+        #expect(!MemoryGalleryLayout.isCompact(viewportWidth: wide))
+        #expect(MemoryGalleryLayout.cardWidth(viewportWidth: wide, compactMobile: true)
+            == MemoryGalleryLayout.cardWidth(viewportWidth: wide))
+    }
+
+    @Test func compactMobileCardsRespectShortViewportAndRemainCentered() {
+        let viewport: CGFloat = 382
+        for height in [CGFloat(80), 160, 300] {
+            let width = MemoryGalleryLayout.cardWidth(
+                viewportWidth: viewport, viewportHeight: height, compactMobile: true
+            )
+            #expect(width * 9 / 16 + 2 * MemoryGalleryLayout.verticalInset <= height + 0.001)
+            let stride = width + MemoryGalleryLayout.cardSpacing(cardWidth: width)
+            let track = MemoryGalleryFocus.windowTrack(viewportWidth: viewport, stride: stride, centerShift: 0)
+            #expect(abs(track.leadingMargin + stride / 2 - viewport / 2) < 0.001)
+            #expect(track.leadingMargin == track.trailingMargin)
+        }
+    }
+
     @Test func shortViewportsConstrain16By9CardsWithoutClipping() {
         let layouts: [(viewport: CGFloat, height: CGFloat)] = [
             (320, 140),

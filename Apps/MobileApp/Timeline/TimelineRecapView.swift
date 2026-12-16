@@ -111,11 +111,8 @@ struct TimelineRecapView: View {
                     .padding(.horizontal, contentMargin)
             }
 
-            VStack(alignment: .leading, spacing: 16) {
-                TimelineRecapStatsGrid(summary: data.recap.summary)
-                TimelineCoverageNote(summary: data.recap.summary)
-            }
-            .padding(.horizontal, contentMargin)
+            TimelineRecordSummary(summary: data.recap.summary)
+                .padding(.horizontal, contentMargin)
         } else {
             ProgressView("正在读取本月记录")
                 .frame(maxWidth: .infinity)
@@ -193,8 +190,7 @@ struct TimelineRecapView: View {
                 annualBentoGallery(data)
             }
 
-            TimelineRecapStatsGrid(summary: data.recap.summary, isSubdued: true)
-            TimelineCoverageNote(summary: data.recap.summary, isSubdued: true)
+            TimelineRecordSummary(summary: data.recap.summary)
         } else {
             ProgressView("正在读取本地时光")
                 .frame(maxWidth: .infinity)
@@ -462,130 +458,80 @@ struct TimelineRecapView: View {
 
 }
 
-// MARK: - Stats
+// MARK: - Local coverage
 
-struct TimelineRecapStatTile: Identifiable {
-    let title: LocalizedStringKey
-    let value: String
-    var caption: LocalizedStringKey? = nil
-    var systemImage: String? = nil
-
-    var id: String { "\(title)-\(value)-\(caption.map(String.init(describing:)) ?? "")" }
-}
-
-struct TimelineRecapStatsGrid: View {
-    let tiles: [TimelineRecapStatTile]
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    private var isSubdued = false
-    init(summary: RecapSummary, isSubdued: Bool = false) {
-        self.isSubdued = isSubdued
-        self.tiles = [
-            .init(
-                title: "有记录的日期",
-                value: summary.eligibleDays.map { "\(summary.observedDays)/\($0) 天" }
-                    ?? "\(summary.observedDays) 天",
-                caption: "观察窗口内",
-                systemImage: "calendar"
-            ),
-            .init(
-                title: "覆盖率",
-                value: summary.coverage.map { "\(Int(($0 * 100).rounded()))%" } ?? "",
-                caption: Self.coverageCaption(summary.coverageState),
-                systemImage: "chart.pie"
-            )
-        ]
-    }
-
-    init(tiles: [TimelineRecapStatTile]) {
-        self.tiles = tiles
-    }
-
-    var body: some View {
-        LazyVGrid(
-            columns: Array(
-                repeating: GridItem(.flexible(), spacing: 10),
-                count: dynamicTypeSize.isAccessibilitySize ? 1 : 2
-            ),
-            spacing: 10
-        ) {
-            ForEach(tiles) { tile in
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 4) {
-                        if let systemImage = tile.systemImage {
-                            Image(systemName: systemImage)
-                                .font(.caption2)
-                        }
-                        Text(tile.title)
-                            .font(.caption)
-                    }
-                    .foregroundStyle(.secondary)
-                    if !tile.value.isEmpty {
-                        Text(verbatim: tile.value)
-                            .font(isSubdued ? .subheadline.weight(.semibold) : .title3.weight(.semibold))
-                            .monospacedDigit()
-                    }
-                    if let caption = tile.caption {
-                        Text(caption)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .padding(.vertical, isSubdued ? 6 : 10)
-        .overlay(alignment: .top) {
-            Divider().opacity(0.5)
-        }
-        .opacity(isSubdued ? 0.82 : 1)
-    }
-
-    private static func coverageCaption(_ state: CoverageState) -> LocalizedStringKey? {
-        switch state {
-        case .firstObservedDateUnknown: return "缺少观察起点"
-        case .noObservation: return "窗口内无记录"
-        case .partial: return "部分日期有记录"
-        case .complete: return "窗口内完整"
-        }
-    }
-}
-
-struct TimelineCoverageNote: View {
+private struct TimelineRecordSummary: View {
     let summary: RecapSummary
-    private var isSubdued: Bool
 
     @Environment(TimelineModel.self) private var model
     @Environment(\.locale) private var locale
 
-    init(summary: RecapSummary, isSubdued: Bool = false) {
-        self.summary = summary
-        self.isSubdued = isSubdued
-    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if summary.firstObservedDate != nil {
-                Text("首次观察日前的补录不计入。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 8) {
+                if let range = summary.effectiveRange {
+                    Text("记录范围：\(rangeText(range))")
+                }
+                if summary.firstObservedDate != nil {
+                    Text("统计从首次记录当天开始，更早的补录不计入。")
+                }
+                if model.recapMarketScope == .allMarkets {
+                    Text("同一天在多个地区有记录，只计一天。日历显示当前地区的记录。")
+                }
+                Text("覆盖率仅反映本机记录，不代表 Bing 的发布数量。")
             }
-            if model.recapMarketScope == .allMarkets {
-                Text("统计涵盖本机有记录的所有地区；同一天只计一次，日期格仍显示当前地区。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Group {
+                    if let total = summary.eligibleDays {
+                        Text("记录 \(summary.observedDays)/\(total) 天")
+                    } else {
+                        Text("\(summary.observedDays) 天记录")
+                    }
+                }
+                .font(.headline)
+                .monospacedDigit()
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        region
+                        coverage
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        region
+                        coverage
+                    }
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             }
-            if let range = summary.effectiveRange {
-                Text("观察窗口：\(rangeText(range))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            .frame(minHeight: 44, alignment: .leading)
+            .accessibilityElement(children: .combine)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, isSubdued ? 2 : 4)
-        .opacity(isSubdued ? 0.76 : 1)
+        .tint(.secondary)
+        .padding(.vertical, 12)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private var region: Text {
+        model.recapMarketScope == .allMarkets
+            ? Text("所有地区")
+            : Text(verbatim: TimelinePresentation.marketShortName(for: model.market, in: locale))
+    }
+
+    @ViewBuilder
+    private var coverage: some View {
+        if let fraction = summary.coverage {
+            Text("覆盖率 \(fraction, format: .percent.precision(.fractionLength(0)))")
+        } else if summary.coverageState == .firstObservedDateUnknown {
+            Text("首次记录日期未知，无法计算覆盖率")
+        } else {
+            Text("暂无可统计的日期")
+        }
     }
 
     private func rangeText(_ range: LocalDateRange) -> String {
@@ -596,6 +542,5 @@ struct TimelineCoverageNote: View {
 }
 
 
-// MARK: - Favorites
 
 

@@ -1,6 +1,90 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "已记录 %lld 天 · 收藏 %lld 天": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Days recorded: %1$lld · With favorites: %2$lld" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "記録 %1$lld日 · お気に入り %2$lld日" } }
+      }
+    },
+    "%@ · %lld 条记录": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "%1$@ · Records: %2$lld" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "%1$@ · 記録 %2$lld件" } }
+      }
+    },
+    "暂时无法读取本地记录。已保存的照片仍在，请稍后重试。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Your saved photos are safe. Try loading your local records again later." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "保存済みの写真は残っています。しばらくしてから記録を再読み込みしてください。" } }
+      }
+    },
+    "换个关键词，或调整地区和收藏筛选。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Try another search term or change the region or favorites filter." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "キーワードを変えるか、地域やお気に入りの条件を変更してください。" } }
+      }
+    },
+    "本机没有保存该地区当天的记录。你可以查看其他日期或地区。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "This device has no record for that region on this day. Try another date or region." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "このデバイスには、その日のこの地域の記録がありません。別の日付や地域をご覧ください。" } }
+      }
+    },
+    "记录范围：%@": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Date range: %@" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "記録期間：%@" } }
+      }
+    },
+    "统计从首次记录当天开始，更早的补录不计入。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Coverage starts on the first day recorded. Earlier dates added later don’t count." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "集計は記録を始めた日からです。後から追加したそれ以前の日付は含みません。" } }
+      }
+    },
+    "同一天在多个地区有记录，只计一天。日历显示当前地区的记录。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Each day counts once across regions. The calendar shows the current region." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "同じ日の記録は複数の地域にあっても1日と数えます。カレンダーには現在の地域の記録が表示されます。" } }
+      }
+    },
+    "覆盖率仅反映本机记录，不代表 Bing 的发布数量。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Coverage reflects this device’s records, not how many photos Bing published." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "記録率はこのデバイスの記録に基づき、Bing の公開数を示すものではありません。" } }
+      }
+    },
+    "覆盖率 %@": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Coverage: %@" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "記録率 %@" } }
+      }
+    },
+    "首次记录日期未知，无法计算覆盖率": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Coverage unavailable: first record date unknown" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "記録開始日が不明のため記録率を計算できません" } }
+      }
+    },
+    "暂无可统计的日期": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "No eligible days yet" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "集計対象の日付はまだありません" } }
+      }
+    },
+    "没有找到匹配的地区。请尝试其他名称或代码。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "No matching region found. Try another name or code." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "一致する地域が見つかりません。別の名前またはコードをお試しください。" } }
+      }
+    },
+    "图片、缓存与介绍默认保存在这台设备上。开启同步后，所选内容会写入你选择的文件夹。Daybreak 没有账号系统、遥测、广告或后端服务，也不会上传浏览记录。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Photos, cached files, and stories are stored on this device by default. When sync is enabled, selected content is written to the folder you choose. Daybreak has no accounts, telemetry, ads, or backend service, and does not upload your browsing history." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "写真、キャッシュ、紹介文は、初期設定ではこのデバイスに保存されます。同期を有効にすると、選択した内容が指定したフォルダに書き込まれます。Daybreak にはアカウント、テレメトリ、広告、バックエンドサービスはなく、閲覧履歴をアップロードすることもありません。" } }
+      }
+    },
     "重新加载作者头像": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Reload author photo" } },

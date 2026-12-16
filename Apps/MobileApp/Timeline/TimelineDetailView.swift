@@ -52,7 +52,7 @@ struct TimelineDetailView: View {
                 marketMismatchBanner(detail)
             }
 
-            if !isWide {
+            if detail.occurrence != nil {
                 TimelineHeroImage(
                     wallpaperID: detail.wallpaperID,
                     hasCachedAsset: detail.hasThumbnail || detail.hasOriginal,
@@ -84,36 +84,16 @@ struct TimelineDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                HStack(spacing: 6) {
-                    TimelineBadge(
-                        Text(verbatim: TimelinePresentation.marketShortName(
-                            for: detail.market,
-                            in: locale
-                        )),
-                        systemImage: "globe"
-                    )
-                    if detail.isRecorded {
-                        TimelineBadge(
-                            Text(assetLabel(detail)),
-                            systemImage: detail.hasOriginal ? "square.stack.3d.up" : "photo"
-                        )
-                    }
-                    if model.isFavorite(detail.wallpaperID) {
-                        TimelineBadge(Text("已收藏"), systemImage: "heart.fill", tint: .pink)
-                    }
+                if detail.isRecorded {
+                    Text(verbatim: TimelinePresentation.marketShortName(for: detail.market, in: locale))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .accessibilityValue(Text(assetLabel(detail)))
                 }
             }
 
             if detail.occurrence != nil {
                 actionRow(detail)
-            }
-
-            if isWide {
-                TimelineHeroImage(
-                    wallpaperID: detail.wallpaperID,
-                    hasCachedAsset: detail.hasThumbnail || detail.hasOriginal,
-                    isWide: isWide
-                )
             }
 
             if detail.day.state != .observed {
@@ -228,31 +208,37 @@ struct TimelineDetailView: View {
     // MARK: Actions
 
     private func actionRow(_ detail: TimelineDayDetail) -> some View {
-        LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: dynamicTypeSize.isAccessibilitySize ? 1 : 2),
-            alignment: .leading,
-            spacing: 8
-        ) {
-            favoriteButton(detail)
-            previewButton(detail)
+        VStack(spacing: 8) {
             if let wallpaperID = detail.wallpaperID {
-                DaybreakSetWallpaperButton(
-                    wallpaperID: wallpaperID,
-                    occurrenceKey: detail.key
-                )
+                DaybreakSetWallpaperButton(wallpaperID: wallpaperID, occurrenceKey: detail.key)
             }
-            if let sourceURL = detail.metadata?.sourceURL ?? detail.wallpaper?.sourceURL {
-                ShareLink(item: sourceURL) {
-                    Label("分享来源", systemImage: "square.and.arrow.up")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.bordered)
-                .tint(.daybreakActionTint)
-                .accessibilityHint(Text("分享 Bing 来源网页，不会分享受版权保护的图片文件"))
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: dynamicTypeSize.isAccessibilitySize ? 1 : 2),
+                spacing: 8
+            ) {
+                favoriteButton(detail)
+                previewButton(detail)
             }
-            if !detail.hasOriginal {
-                downloadButton(detail)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { secondaryActions(detail) }
+                VStack(spacing: 4) { secondaryActions(detail) }
             }
+            .font(.subheadline)
+        }
+    }
+
+    @ViewBuilder
+    private func secondaryActions(_ detail: TimelineDayDetail) -> some View {
+        if let sourceURL = detail.metadata?.sourceURL ?? detail.wallpaper?.sourceURL {
+            ShareLink(item: sourceURL) {
+                Label("分享来源", systemImage: "square.and.arrow.up")
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityHint(Text("分享 Bing 来源网页，不会分享受版权保护的图片文件"))
+        }
+        if !detail.hasOriginal {
+            downloadButton(detail)
         }
     }
 
@@ -324,10 +310,10 @@ struct TimelineDetailView: View {
                 .frame(maxWidth: .infinity)
             } else {
                 Label("下载原图", systemImage: "arrow.down.circle")
-                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 44)
             }
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.borderless)
         .tint(.daybreakActionTint)
         .disabled(detail.occurrence == nil || isRequesting || model.isPreparingPreview)
     }
@@ -341,7 +327,7 @@ struct TimelineDetailView: View {
                 TimelineStateCard(
                     systemImage: "calendar.badge.exclamationmark",
                     title: Text("本机未记录这一天"),
-                    message: Text("Daybreak 没有在这一天为该地区保存记录。可能是应用未运行、该地区未启用或内容获取失败；这不代表 Bing 当天没有发布壁纸。")
+                    message: Text("本机没有保存该地区当天的记录。你可以查看其他日期或地区。")
                 )
             case .beforeObservationStart:
                 TimelineStateCard(
@@ -380,10 +366,6 @@ struct TimelineDetailView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("同一天的其他地区")
                     .font(.headline)
-                Text("仅来自本机缓存。不同地区的标题和介绍彼此独立，不会合并或互相替换。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
 
                 VStack(spacing: 0) {
                     ForEach(detail.otherMarkets) { occurrence in
@@ -413,6 +395,9 @@ struct TimelineDetailView: View {
         DisclosureGroup {
             VStack(alignment: .leading, spacing: 6) {
                 provenanceRow("内容地区", TimelinePresentation.marketTag(for: detail.market, in: locale))
+                if detail.isRecorded {
+                    LabeledContent("图片缓存") { Text(assetLabel(detail)) }
+                }
                 if let wallpaperID = detail.wallpaperID {
                     provenanceRow("图片标识", wallpaperID.description)
                 }

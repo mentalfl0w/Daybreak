@@ -164,6 +164,7 @@ struct MemoryGalleryView: View {
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .headline) private var captionHeight: CGFloat = 84
 
     private var safeContentWidth: CGFloat {
         safeContentWidth(for: viewportGeometry)
@@ -178,11 +179,24 @@ struct MemoryGalleryView: View {
     private var cardWidth: CGFloat {
         cardWidth(for: viewportGeometry)
     }
+    private var compactMobile: Bool {
+        #if os(iOS)
+        MemoryGalleryLayout.isCompact(viewportWidth: safeContentWidth)
+        #else
+        false
+        #endif
+    }
     private func cardWidth(for geometry: MemoryGalleryViewportGeometry) -> CGFloat {
-        let height = viewportHeight.map { max($0 * 0.64, 128) }
+        #if os(iOS)
+        let compact = MemoryGalleryLayout.isCompact(viewportWidth: safeContentWidth(for: geometry))
+        #else
+        let compact = false
+        #endif
+        let height = viewportHeight.map { max($0 * (compact ? 0.85 : 0.64), 128) }
         return MemoryGalleryLayout.cardWidth(
             viewportWidth: safeContentWidth(for: geometry),
-            viewportHeight: height
+            viewportHeight: height,
+            compactMobile: compact
         )
     }
     private var centeringMargin: CGFloat {
@@ -253,14 +267,25 @@ struct MemoryGalleryView: View {
                     scrollRequest += 1
                 }
 
-                if dynamicTypeSize.isAccessibilitySize {
+                if compactMobile || dynamicTypeSize.isAccessibilitySize {
                     let focusedItem = items[focusedIndex]
+                    let reserveLines = compactMobile && !dynamicTypeSize.isAccessibilitySize
                     VStack(alignment: .leading, spacing: 4) {
-                        focusedItem.displayTitle.font(.headline)
-                        focusedItem.dateAndSource.foregroundStyle(.secondary)
+                        focusedItem.displayTitle
+                            .font(.headline)
+                            .lineLimit(reserveLines ? 2 : nil)
+                        focusedItem.dateAndSource
+                            .font(compactMobile ? .subheadline : .body)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(reserveLines ? 2 : nil)
                     }
+                    .frame(minHeight: reserveLines ? captionHeight : nil, alignment: .topLeading)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, contentMargin)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, contentMargin + (compactMobile ? viewportGeometry.leadingInset : 0))
+                    .padding(.trailing, contentMargin + (compactMobile ? viewportGeometry.trailingInset : 0))
+                    .padding(.top, compactMobile ? -MemoryGalleryLayout.verticalInset : 0)
+                    .accessibilityHidden(compactMobile)
                 }
             }
             .onAppear {
@@ -386,6 +411,7 @@ struct MemoryGalleryView: View {
                         imageHeight: imageHeight,
                         artwork: artwork,
                         focus: focus,
+                        showsOverlay: !compactMobile,
                         position: index + 1,
                         count: items.count,
                         onOpen: item.occurrenceID.map { _ in { onOpen(item) } },
@@ -480,6 +506,7 @@ private struct MemoryGalleryCard: View {
     let imageHeight: CGFloat
     let artwork: (MemoryGalleryItem, CGFloat) -> AnyView
     let focus: CGFloat
+    let showsOverlay: Bool
     let position: Int
     let count: Int
     let onOpen: (() -> Void)?
@@ -525,9 +552,10 @@ private struct MemoryGalleryCard: View {
                             .foregroundStyle(item.isFavorite ? .pink : .secondary)
                             .padding(9)
                             .background(.regularMaterial, in: Circle())
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .contentShape(Rectangle())
                     .help(item.isFavorite ? "取消收藏" : "收藏")
                     .accessibilityLabel(
                         item.isFavorite
@@ -555,7 +583,7 @@ private struct MemoryGalleryCard: View {
                 .frame(width: width, height: imageHeight)
                 .clipped()
 
-            if !dynamicTypeSize.isAccessibilitySize {
+            if showsOverlay && !dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) {
                     item.displayTitle.font(.headline).lineLimit(2)
                     item.dateAndSource.font(.caption).foregroundStyle(.secondary).lineLimit(1)

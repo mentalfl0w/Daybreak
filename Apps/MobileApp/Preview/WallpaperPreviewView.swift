@@ -27,6 +27,7 @@ public struct WallpaperPreviewView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var loader = WallpaperPreviewImageLoader()
     @State private var loadedImage: WallpaperPreviewImage?
@@ -119,6 +120,7 @@ public struct WallpaperPreviewView: View {
                     .font(.system(size: 14, weight: .semibold))
                     .frame(width: 36, height: 36)
                     .background(.ultraThinMaterial, in: Circle())
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("关闭预览")
@@ -144,6 +146,7 @@ public struct WallpaperPreviewView: View {
                     .font(.system(size: 14, weight: .semibold))
                     .frame(width: 36, height: 36)
                     .background(Color.white.opacity(0.08), in: Circle())
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
             .disabled(loadedImage == nil || isLoadingImage)
@@ -365,48 +368,74 @@ public struct WallpaperPreviewView: View {
     }
 
     private var actionRow: some View {
-        HStack(spacing: 8) {
-            Button {
-                startExport(.photos)
-            } label: {
-                Label("保存到照片", systemImage: "square.and.arrow.down")
-                    .font(.callout)
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .disabled(!canExport)
-
-            Button {
-                startExport(.share)
-            } label: {
-                Label("分享", systemImage: "square.and.arrow.up")
-                    .font(.callout)
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .disabled(!canExport)
-
-            Menu {
-                ForEach(WallpaperExportFormat.allCases) { option in
-                    Button {
-                        exportFormat = option
-                    } label: {
-                        if exportFormat == option {
-                            Label(option.localizedNameKey, systemImage: "checkmark")
-                        } else {
-                            Text(option.localizedNameKey)
-                        }
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                stackedActions
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        saveButton
+                        shareButton
+                        formatMenu
                     }
+                    stackedActions
                 }
-            } label: {
-                Label(exportFormat.localizedNameKey, systemImage: "doc.badge.gearshape")
-                    .font(.callout)
-                    .labelStyle(.titleAndIcon)
             }
-            .accessibilityLabel("导出格式")
-            .disabled(!canExport)
         }
         .tint(.white)
+    }
+
+    private var stackedActions: some View {
+        VStack(spacing: 8) {
+            saveButton
+            shareButton
+            formatMenu
+        }
+    }
+
+    private var saveButton: some View {
+        Button {
+            startExport(.photos)
+        } label: {
+            Label("保存到照片", systemImage: "square.and.arrow.down")
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(!canExport)
+    }
+
+    private var shareButton: some View {
+        Button {
+            startExport(.share)
+        } label: {
+            Label("分享", systemImage: "square.and.arrow.up")
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .disabled(!canExport)
+    }
+
+    private var formatMenu: some View {
+        Menu {
+            ForEach(WallpaperExportFormat.allCases) { option in
+                Button {
+                    exportFormat = option
+                } label: {
+                    if exportFormat == option {
+                        Label(option.localizedNameKey, systemImage: "checkmark")
+                    } else {
+                        Text(option.localizedNameKey)
+                    }
+                }
+            }
+        } label: {
+            Label(exportFormat.localizedNameKey, systemImage: "doc.badge.gearshape")
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityLabel("导出格式")
+        .accessibilityValue(Text(exportFormat.localizedNameKey))
+        .disabled(!canExport)
     }
 
     @ViewBuilder
@@ -432,11 +461,6 @@ public struct WallpaperPreviewView: View {
                             .foregroundStyle(.orange)
                     }
                     Spacer(minLength: 0)
-                    Text(verbatim: exportFormat == .automatic
-                        ? MobileLocalizedString.resolve("自动格式", locale: locale)
-                        : exportFormat.fileExtension.uppercased())
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
 

@@ -7,6 +7,7 @@ struct TimelineGalleryView: View {
 
     @Environment(TimelineModel.self) private var model
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         ScrollView {
@@ -69,26 +70,35 @@ struct TimelineGalleryView: View {
     private var countText: LocalizedStringKey {
         switch model.galleryScope {
         case .all:
-            return "当前地区 · 所有年份 · \(model.galleryItems.count) 次出现"
+            let region = TimelinePresentation.marketShortName(for: model.market, in: locale)
+            return "\(region) · \(model.galleryItems.count) 条记录"
         case .favorites:
             return "\(model.galleryItems.count) 张收藏图片"
         }
     }
 
     private var grid: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: isWide ? 116 : 104, maximum: 220), spacing: 10)],
-            alignment: .leading,
-            spacing: 10
-        ) {
-            ForEach(model.galleryItems) { item in
-                TimelineGalleryCell(
-                    item: item,
-                    showsMarket: model.galleryScope == .favorites,
-                    onOpen: {
-                        onOpenItem(item)
+        let date = TimelineDateText(locale: locale, timeZone: model.timeZone)
+        let columns = dynamicTypeSize.isAccessibilitySize
+            ? [GridItem(.flexible())]
+            : [GridItem(.adaptive(minimum: isWide ? 148 : 132), spacing: 8)]
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+            ForEach(model.galleryMonths) { month in
+                Section {
+                    ForEach(month.items) { item in
+                        TimelineGalleryCell(
+                            item: item,
+                            showsMarket: model.galleryScope == .favorites,
+                            onOpen: { onOpenItem(item) }
+                        )
                     }
-                )
+                } header: {
+                    date.month(month.id)
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 8)
+                        .accessibilityAddTraits(.isHeader)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -139,17 +149,20 @@ struct TimelineGalleryCell: View {
             VStack(alignment: .leading, spacing: 6) {
                 artwork
 
-                TimelineDateText(locale: locale, timeZone: model.timeZone)
-                    .short(item.date)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-
-                Text(item.title ?? MobileLocalizedString.resolve("未保存标题", locale: locale))
-                    .font(.caption)
-                    .lineLimit(2)
-                    .foregroundStyle(item.title == nil ? .secondary : .primary)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(item.date.day, format: .number)
+                        .monospacedDigit()
+                    if showsMarket {
+                        Text(verbatim: TimelinePresentation.marketShortName(for: item.market, in: locale))
+                    }
+                    if !item.hasThumbnail && !item.hasOriginal, let title = item.title {
+                        Text(verbatim: title)
+                            .lineLimit(2)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -192,40 +205,13 @@ struct TimelineGalleryCell: View {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if model.isFavorite(item.wallpaperID) {
+                if !showsMarket && model.isFavorite(item.wallpaperID) {
                     Image(systemName: "heart.fill")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.pink)
                         .padding(5)
-                        .background(Circle().fill(.pink))
-                        .padding(5)
-                        .accessibilityHidden(true)
-                }
-            }
-            .overlay(alignment: .bottomLeading) {
-                if showsMarket {
-                    Text(verbatim: TimelinePresentation.marketShortName(
-                        for: item.market,
-                        in: locale
-                    ))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Capsule(style: .continuous).fill(.black.opacity(0.55)))
-                    .padding(5)
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if item.hasOriginal {
-                    Image(systemName: "square.stack.3d.up.fill")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(4)
-                        .background(Circle().fill(.black.opacity(0.5)))
-                        .padding(5)
+                        .background(.regularMaterial, in: Circle())
+                        .padding(6)
                         .accessibilityHidden(true)
                 }
             }

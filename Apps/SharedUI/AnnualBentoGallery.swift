@@ -171,7 +171,7 @@ struct AnnualBentoGalleryView: View {
         // The smaller column has a second caption and one more gap. Reserve
         // that space when balancing the 16:9 photos, not below the large card.
         let usableWidth = width - spacing
-        let supportWidth = (usableWidth + 2 * photoInset - (captionHeight + spacing) * 16 / 9) / 3
+        let supportWidth = (usableWidth - (captionHeight + spacing) * 16 / 9) / 3
         let prominentWidth = usableWidth - supportWidth
         let firstSupport = prominentOnLeading ? indices.lowerBound + 1 : indices.lowerBound
         let secondSupport = prominentOnLeading ? indices.lowerBound + 2 : indices.lowerBound + 1
@@ -209,7 +209,6 @@ struct AnnualBentoGalleryView: View {
                     .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityHidden(true)
-                    .padding(photoInset)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(monthTitle(for: item))
                         .font(.subheadline.weight(.semibold))
@@ -224,12 +223,10 @@ struct AnnualBentoGalleryView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 2)
-                .padding(.bottom, 12)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 8)
             }
             .frame(width: width, alignment: .topLeading)
-            .background(.quaternary.opacity(0.4), in: cardShape)
             .overlay {
                 if contrast == .increased {
                     cardShape.strokeBorder(.secondary, lineWidth: 1)
@@ -243,7 +240,6 @@ struct AnnualBentoGalleryView: View {
         .frame(width: width, alignment: .leading)
     }
 
-    private let photoInset: CGFloat = 8
     @ScaledMetric(relativeTo: .body) private var captionHeight: CGFloat = 100
 
     private func galleryCard(
@@ -252,7 +248,7 @@ struct AnnualBentoGalleryView: View {
         isProminent: Bool
     ) -> some View {
         let cardShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let imageHeight = (width - 2 * photoInset) * 9 / 16
+        let imageHeight = width * 9 / 16
         let height = imageHeight + captionHeight
         return Button {
             if let occurrenceID = item.occurrenceID {
@@ -265,7 +261,6 @@ struct AnnualBentoGalleryView: View {
                     .frame(height: imageHeight)
                     .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .padding(photoInset)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(monthTitle(for: item))
@@ -281,12 +276,10 @@ struct AnnualBentoGalleryView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 2)
-                .padding(.bottom, 12)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 8)
             }
             .frame(width: width, height: height, alignment: .topLeading)
-            .background(.quaternary.opacity(0.4), in: cardShape)
             .overlay {
                 if contrast == .increased {
                     cardShape.strokeBorder(.secondary, lineWidth: 1)

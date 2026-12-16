@@ -53,6 +53,7 @@ final class TimelineModel {
     private(set) var month: TimelineMonth?
     private(set) var yearMonths: [TimelineYearMonthSummary] = []
     private(set) var galleryItems: [TimelineGalleryItem] = []
+    private(set) var galleryMonths: [TimelineGalleryMonth] = []
     private(set) var undatedFavoriteCount = 0
     private(set) var marketRecordedDayCounts: [Market: Int] = [:]
     private(set) var availableMarkets: [Market] = []
@@ -386,6 +387,7 @@ final class TimelineModel {
     private func rebuildGallery() {
         guard let fresh = snapshot else {
             galleryItems = []
+            galleryMonths = []
             undatedFavoriteCount = 0
             return
         }
@@ -395,6 +397,7 @@ final class TimelineModel {
             asOf: asOf,
             scope: galleryScope
         )
+        galleryMonths = TimelineGalleryBuilder.months(in: galleryItems)
         undatedFavoriteCount = TimelineGalleryBuilder.undatedFavoriteCount(
             snapshot: fresh,
             asOf: asOf

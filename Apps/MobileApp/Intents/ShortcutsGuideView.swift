@@ -44,7 +44,6 @@ struct ShortcutsGuideView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             header
-            notificationCard
             if let urlError {
                 Text(urlError)
                     .font(.footnote)
@@ -53,6 +52,7 @@ struct ShortcutsGuideView: View {
             }
             applyCard
             dailyCard
+            notificationCard
         }
         .frame(maxWidth: 640, alignment: .leading)
         .accessibilityElement(children: .contain)
@@ -110,7 +110,7 @@ struct ShortcutsGuideView: View {
                             Label("允许通知", systemImage: "bell.badge")
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
                     .disabled(isRequestingNotificationAuthorization)
                 @unknown default:
                     Text("无法读取通知权限。请在系统设置中查看 Daybreak 的通知选项。")
@@ -389,9 +389,11 @@ struct ShortcutsGuideView: View {
                     Text("快捷指令：\(lastHandoffShortcut)")
                 }
                 if !lastHandoffWallpaperID.isEmpty {
-                    Text("快捷指令输入：\(lastHandoffWallpaperID)")
-                        .font(.footnote.monospaced())
-                        .textSelection(.enabled)
+                    DisclosureGroup("技术详情") {
+                        Text("快捷指令输入：\(lastHandoffWallpaperID)")
+                            .font(.footnote.monospaced())
+                            .textSelection(.enabled)
+                    }
                 }
             }
             .font(.footnote)
@@ -452,7 +454,7 @@ struct ShortcutsGuideView: View {
             Label(title, systemImage: "square.and.arrow.down")
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.bordered)
     }
 
     private var installNote: some View {
