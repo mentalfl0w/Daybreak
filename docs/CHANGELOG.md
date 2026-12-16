@@ -4,6 +4,11 @@
 
 This changelog consolidates development records. Test and build entries reflect evidence recorded on the dates shown; they do not establish that later edits or every device scenario were verified.
 
+## Unreleased
+
+- Mobile Calendar separates favorite marks from dates. Tap the month summary to open Recap. Gallery groups photos by source month. In narrow windows, captions sit below the photo and images can extend behind the side toolbar.
+- Monthly and yearly recaps keep coverage visible and let you expand the details. Updated the layouts for Today, wallpaper preview, the Mac menu bar and widgets. Simplified settings explanations.
+
 ## 1.9.0 — 2026-12-15
 
 - Refined Today, Timeline and Recap layouts across Mac, iPhone and iPad. New windows start with the Today drawer closed and show a matching source Quick Fact when available. On mobile, long Quick Facts fit or scroll.

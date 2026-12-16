@@ -102,7 +102,7 @@ struct TimelineDayCell: View {
                         )
                         .overlay {
                             LinearGradient(
-                                colors: [.black.opacity(0.42), .clear, .black.opacity(0.18)],
+                                colors: [.clear, .black.opacity(0.48), .black.opacity(0.26)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
@@ -115,31 +115,13 @@ struct TimelineDayCell: View {
                 // thumbnail can never widen the grid slot or push the date
                 // number outside the cell (the Duo split overflow).
                 .overlay {
-                    VStack(alignment: .leading, spacing: 0) {
-                        HStack(alignment: .top, spacing: 2) {
-                            Text(day.date.day, format: .number)
-                                .font(.callout.weight(isToday ? .bold : .semibold))
-                                .foregroundStyle(numberColor)
-                                .padding(.horizontal, hasImage ? 3 : 0)
-                                .background(hasImage ? Color.black.opacity(0.62) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
-                            Spacer(minLength: 0)
-                            if model.isFavorite(day.content?.wallpaperID) {
-                                Image(systemName: "heart.fill")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(.pink)
-                                    .shadow(color: .black.opacity(0.4), radius: 1)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                        if isToday {
-                            Circle()
-                                .fill(hasImage ? Color.white : Color.accentColor)
-                                .frame(width: 6, height: 6)
-                                .shadow(color: hasImage ? .black.opacity(0.8) : .clear, radius: 2)
-                        }
-                    }
-                    .padding(5)
+                    TimelineDayLabel(
+                        number: day.date.day,
+                        hasImage: hasImage,
+                        isFuture: day.state == .future,
+                        isToday: isToday,
+                        isFavorite: model.isFavorite(day.content?.wallpaperID)
+                    )
                 }
                 .overlay {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -159,10 +141,6 @@ struct TimelineDayCell: View {
         day.content?.thumbnailCached == true || day.content?.originalCached == true
     }
 
-    private var numberColor: Color {
-        hasImage ? .white : .primary
-    }
-
     private var background: Color {
         switch day.state {
         case .observed:
@@ -177,14 +155,12 @@ struct TimelineDayCell: View {
     }
 
     private var borderColor: Color {
-        if isSelected {
-            return .accentColor
-        }
-        return .clear
+        isSelected ? .accentColor : Color(uiColor: .separator)
     }
 
     private var borderWidth: CGFloat {
-        isSelected ? 2.5 : 0
+        if isSelected { return 2.5 }
+        return day.state == .notRecorded ? 0.75 : 0
     }
 
 
@@ -236,6 +212,47 @@ struct TimelineDayCell: View {
     }
 }
 
+// Keep both status marks out of the number's width proposal, even in a split view.
+struct TimelineDayLabel: View {
+    let number: Int
+    let hasImage: Bool
+    let isFuture: Bool
+    let isToday: Bool
+    let isFavorite: Bool
+
+    var body: some View {
+        Text(number, format: .number)
+            .font(.callout.weight(isToday ? .bold : .semibold))
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.4)
+            .foregroundStyle(hasImage ? Color.white : isFuture ? .secondary : .primary)
+            .shadow(color: hasImage ? .black.opacity(0.85) : .clear, radius: 2, y: 1)
+            .padding(.horizontal, 3)
+            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottomLeading) {
+                if isToday {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 7, height: 7)
+                        .background(.white, in: Circle().inset(by: -1))
+                        .padding(5)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if isFavorite {
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.pink)
+                        .shadow(color: .black.opacity(0.5), radius: 1)
+                        .padding(4)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
 // MARK: - Calendar content
 
 struct TimelineCalendarView: View {
@@ -273,57 +290,13 @@ struct TimelineCalendarView: View {
     }
 
     private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            fullHeader
-            compactHeader
-            stackedHeader
-        }
-    }
-
-    private var fullHeader: some View {
-        HStack(spacing: 10) {
-            previousPeriodButton
+        HStack(spacing: 0) {
             periodPickerButton
-            nextPeriodButton
             Spacer(minLength: 8)
-            marketMenu
-            displayToggleButton
+            previousPeriodButton
+            nextPeriodButton
         }
-    }
-
-    private var compactHeader: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                previousPeriodButton
-                Spacer(minLength: 0)
-                periodPickerButton
-                Spacer(minLength: 0)
-                nextPeriodButton
-            }
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
-                marketMenu
-                displayToggleButton
-            }
-        }
-    }
-
-    private var stackedHeader: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Spacer(minLength: 0)
-                periodPickerButton
-                Spacer(minLength: 0)
-            }
-            HStack(spacing: 8) {
-                previousPeriodButton
-                Spacer(minLength: 0)
-                marketMenu
-                displayToggleButton
-                Spacer(minLength: 0)
-                nextPeriodButton
-            }
-        }
+        .tint(.primary)
     }
 
     private var previousPeriodButton: some View {
@@ -334,12 +307,12 @@ struct TimelineCalendarView: View {
                 model.goToPreviousYear()
             }
         } label: {
-            Image(systemName: "chevron.left")
+            Image(systemName: "chevron.backward")
                 .font(.body.weight(.semibold))
                 .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.circle)
+        .buttonStyle(.plain)
         .disabled(model.display == .month ? !model.canGoToPreviousMonth : !model.canGoToPreviousYear)
         .accessibilityLabel(model.display == .month ? Text("上个月") : Text("上一年"))
     }
@@ -360,8 +333,7 @@ struct TimelineCalendarView: View {
                 }
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(.primary)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+                .fixedSize(horizontal: false, vertical: true)
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -380,29 +352,23 @@ struct TimelineCalendarView: View {
                 model.goToNextYear()
             }
         } label: {
-            Image(systemName: "chevron.right")
+            Image(systemName: "chevron.forward")
                 .font(.body.weight(.semibold))
                 .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.circle)
+        .buttonStyle(.plain)
         .disabled(model.display == .month ? !model.canGoToNextMonth : !model.canGoToNextYear)
         .accessibilityLabel(model.display == .month ? Text("下个月") : Text("下一年"))
     }
 
-    private var displayToggleButton: some View {
-        Button {
-            model.setDisplay(model.display == .month ? .year : .month)
-        } label: {
-            Image(systemName: model.display == .month ? "square.grid.3x3" : "calendar")
-                .frame(width: 44, height: 44)
-        }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.circle)
-        .accessibilityLabel(model.display == .month ? Text("切换到年视图") : Text("切换到月视图"))
-    }
+}
 
-    private var marketMenu: some View {
+struct TimelineMarketMenu: View {
+    @Environment(TimelineModel.self) private var model
+    @Environment(\.locale) private var locale
+
+    var body: some View {
         Menu {
             if model.availableMarkets.isEmpty {
                 Text("没有已缓存图片的地区")
@@ -424,12 +390,8 @@ struct TimelineCalendarView: View {
                 }
             }
         } label: {
-            Image(systemName: "globe")
-                .font(.body.weight(.semibold))
-                .frame(width: 44, height: 44)
+            Label("地区", systemImage: "globe")
         }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.circle)
         .accessibilityLabel(Text("地区"))
         .accessibilityValue(
             Text(verbatim: TimelinePresentation.marketName(for: model.market, in: locale))
@@ -437,6 +399,9 @@ struct TimelineCalendarView: View {
     }
 
 
+}
+
+extension TimelineCalendarView {
     @ViewBuilder
     private var monthContent: some View {
         if let month = model.month {
@@ -445,17 +410,29 @@ struct TimelineCalendarView: View {
                 isWide: isWide,
                 onSelect: onOpenDay
             )
-            TimelineMonthLegend(month: month)
-            TimelineMonthSummaryStrip(month: month)
             Button {
                 model.setRecapScope(.month)
                 model.setSection(.recap)
             } label: {
-                Label("查看本月回顾", systemImage: "chart.bar.xaxis")
+                HStack(spacing: 12) {
+                    Text("已记录 \(month.observedDayCount) 天 · 收藏 \(month.favoriteDayCount) 天")
+                        .font(.subheadline.weight(.medium))
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 44)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 4)
+                .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 16))
             }
-            .buttonStyle(.bordered)
-            .tint(.daybreakActionTint)
+            .buttonStyle(.plain)
             .accessibilityHint(Text("打开本月的本地统计与收藏"))
+            if month.days.contains(where: { $0.state == .notRecorded }) {
+                TimelineMonthLegend()
+            }
         } else if model.loadState == .loading {
             ProgressView("正在读取本月记录")
                 .frame(maxWidth: .infinity)
@@ -493,11 +470,11 @@ struct TimelineCalendarView: View {
 }
 
 struct TimelineMonthLegend: View {
-    let month: TimelineMonth
+    @ScaledMetric(relativeTo: .caption) private var minimumWidth: CGFloat = 68
 
     var body: some View {
         LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 68), alignment: .leading)],
+            columns: [GridItem(.adaptive(minimum: minimumWidth), alignment: .center)],
             alignment: .leading,
             spacing: 8
         ) {
@@ -533,48 +510,6 @@ struct TimelineMonthLegend: View {
                 .frame(width: 7, height: 7)
             text
         }
-    }
-}
-
-struct TimelineMonthSummaryStrip: View {
-    let month: TimelineMonth
-
-    var body: some View {
-        HStack(spacing: 0) {
-            stat(
-                value: month.observedDayCount,
-                total: eligibleDayCount(month),
-                title: Text("已记录")
-            )
-            Divider().frame(height: 32)
-            stat(
-                value: month.favoriteDayCount,
-                total: month.observedDayCount,
-                title: Text("收藏")
-            )
-        }
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(uiColor: .secondarySystemBackground))
-        )
-        .accessibilityElement(children: .combine)
-    }
-
-    private func eligibleDayCount(_ month: TimelineMonth) -> Int {
-        month.days.lazy.filter { $0.state == .observed || $0.state == .notRecorded }.count
-    }
-
-    private func stat(value: Int, total: Int, title: Text) -> some View {
-        VStack(spacing: 2) {
-            title
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Text(verbatim: "\(value)/\(max(total, 0))")
-                .font(.callout.weight(.semibold))
-                .monospacedDigit()
-        }
-        .frame(maxWidth: .infinity)
     }
 }
 

@@ -125,14 +125,19 @@ enum MemoryGalleryLayout {
     private static let wideCardFraction: CGFloat = 0.6
     private static let maximumCardWidth: CGFloat = 760
 
+    static func isCompact(viewportWidth: CGFloat) -> Bool {
+        viewportWidth < wideViewportThreshold
+    }
+
     static func cardWidth(
         viewportWidth: CGFloat,
-        viewportHeight: CGFloat? = nil
+        viewportHeight: CGFloat? = nil,
+        compactMobile: Bool = false
     ) -> CGFloat {
         guard viewportWidth.isFinite, viewportWidth > 0 else { return 0 }
         let fraction = viewportWidth >= wideViewportThreshold
             ? wideCardFraction
-            : compactCardFraction
+            : (compactMobile ? 0.82 : compactCardFraction)
         let width = min(viewportWidth * fraction, maximumCardWidth)
         guard let viewportHeight, viewportHeight.isFinite, viewportHeight > 0 else {
             return width

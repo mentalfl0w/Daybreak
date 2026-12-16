@@ -643,14 +643,21 @@ private struct OnThisDayEditorialRow: View {
                 .font(.caption2)
                 .foregroundStyle(WidgetTheme.text.opacity(0.78))
                 .lineLimit(1)
-                .minimumScaleFactor(0.55)
+                .minimumScaleFactor(0.8)
+                if !isCompact,
+                   let credit = image.credit,
+                   !credit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(credit)
+                        .font(.caption2)
+                        .foregroundStyle(WidgetTheme.text.opacity(0.78))
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, isCompact ? 3 : 5)
         .padding(.vertical, isCompact ? 1 : 3)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

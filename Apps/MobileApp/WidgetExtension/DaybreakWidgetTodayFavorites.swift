@@ -30,63 +30,34 @@ struct TodayWidgetView: View {
                 )
                 if let image = entry.snapshot?.today {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Today's wallpaper")
-                            .font(layout.isCompact ? .caption2.weight(.semibold) : .caption.weight(.semibold))
-                            .foregroundStyle(WidgetTheme.text.opacity(0.88))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
+                        if !layout.isCompact {
+                            Text("Today's wallpaper")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(WidgetTheme.text.opacity(0.88))
+                                .lineLimit(1)
+                        }
                         widgetTitle(image.title)
                             .font(layout.isCompact ? .headline.weight(.semibold) : .title2.weight(.semibold))
                             .lineLimit(layout.isCompact ? 2 : 3)
-                            .minimumScaleFactor(0.6)
+                            .minimumScaleFactor(0.8)
                             .fixedSize(horizontal: false, vertical: true)
                             .foregroundStyle(WidgetTheme.text)
-                        if let occurrence = image.occurrence {
-                            Text(DaybreakWidgetPresentation.occurrence(
-                                occurrence,
-                                locale: entry.locale,
-                                dateStyle: layout.isCompact ? .short : .medium
-                            ))
-                            .font(.caption2)
-                            .lineLimit(layout.isCompact ? 2 : 1)
-                            .minimumScaleFactor(0.65)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .foregroundStyle(WidgetTheme.text.opacity(0.9))
-                        } else {
-                            Text("No date recorded")
-                                .font(.caption2)
+                            .accessibilityValue(sourceCaption(image.occurrence))
+                        if !layout.isCompact {
+                            sourceCaption(image.occurrence)
+                                .font(.caption)
                                 .lineLimit(2)
-                                .minimumScaleFactor(0.65)
                                 .foregroundStyle(WidgetTheme.text.opacity(0.9))
+                                .accessibilityHidden(true)
                         }
-                        if family.hasLargeCanvas {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Quick fact")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(WidgetTheme.text.opacity(0.88))
-                                if let quickFact = image.quickFact,
-                                   !quickFact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    Text(quickFact)
-                                        .font(.caption)
-                                        .lineLimit(4)
-                                        .minimumScaleFactor(0.75)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .foregroundStyle(WidgetTheme.text)
-                                } else {
-                                    Text("No source quick fact available")
-                                        .font(.caption)
-                                        .lineLimit(2)
-                                        .minimumScaleFactor(0.75)
-                                        .foregroundStyle(WidgetTheme.text.opacity(0.86))
-                                }
-                            }
-                            .padding(9)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                Color.black.opacity(0.38),
-                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            )
-                            .accessibilityElement(children: .combine)
+                        if family.hasLargeCanvas,
+                           let quickFact = image.quickFact,
+                           !quickFact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(quickFact)
+                                .font(.caption)
+                                .lineLimit(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .foregroundStyle(WidgetTheme.text)
                         }
                         if family != .systemSmall,
                            let credit = image.credit,
@@ -118,6 +89,13 @@ struct TodayWidgetView: View {
         .widgetURL(DaybreakWidgetLink.today)
         .environment(\.locale, entry.locale)
         .accessibilityElement(children: .combine)
+    }
+
+    private func sourceCaption(_ occurrence: WallpaperOccurrence?) -> Text {
+        guard let occurrence else { return Text("No date recorded") }
+        return Text(verbatim: DaybreakWidgetPresentation.occurrence(
+            occurrence, locale: entry.locale, dateStyle: .medium
+        ))
     }
 }
 
@@ -275,9 +253,9 @@ struct FavoritesWidgetView: View {
                                 widgetTitle(image.title)
                                     .font(index == 0 ? .caption.weight(.semibold) : .caption2.weight(.medium))
                                     .lineLimit(index == 0 ? 2 : 1)
-                                    .minimumScaleFactor(0.65)
+                                    .minimumScaleFactor(0.8)
                                     .fixedSize(horizontal: false, vertical: true)
-                                if let occurrence = image.occurrence {
+                                if !compactMetadata, let occurrence = image.occurrence {
                                     Text(DaybreakWidgetPresentation.occurrence(
                                         occurrence,
                                         locale: locale,
@@ -287,12 +265,6 @@ struct FavoritesWidgetView: View {
                                     .lineLimit(compactMetadata ? 2 : 1)
                                     .minimumScaleFactor(0.65)
                                     .fixedSize(horizontal: false, vertical: true)
-                                } else {
-                                    Text("No date recorded")
-                                        .font(.caption2)
-                                        .lineLimit(2)
-                                        .minimumScaleFactor(0.65)
-                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
                             .foregroundStyle(WidgetTheme.text)
@@ -344,6 +316,14 @@ struct FavoritesWidgetView: View {
                     .foregroundStyle(WidgetTheme.text.opacity(0.78))
                     .lineLimit(2)
                     .minimumScaleFactor(0.7)
+            }
+            if family.hasLargeCanvas,
+               let credit = image.credit,
+               !credit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(credit)
+                    .font(.caption2)
+                    .foregroundStyle(WidgetTheme.text.opacity(0.78))
+                    .lineLimit(2)
             }
             Spacer(minLength: 0)
         }

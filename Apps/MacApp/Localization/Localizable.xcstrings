@@ -1,6 +1,18 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "统计详情": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Statistics details" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "統計の詳細" } }
+      }
+    },
+    "设置壁纸前，请确认目标显示器和图片。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Confirm the display and image before setting the wallpaper." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "壁紙を設定する前に、対象のディスプレイと画像を確認してください。" } }
+      }
+    },
     "年度留影": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Year in Photos" } },

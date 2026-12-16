@@ -24,6 +24,11 @@ struct TimelineGalleryItem: Identifiable, Sendable {
     var market: Market { key.market }
 }
 
+struct TimelineGalleryMonth: Identifiable, Sendable {
+    let id: TimelineMonthKey
+    let items: ArraySlice<TimelineGalleryItem>
+}
+
 enum TimelineGalleryBuilder {
     static func items(
         snapshot: RepositorySnapshot,
@@ -61,6 +66,22 @@ enum TimelineGalleryBuilder {
             items.append(item(for: occurrence, lookup: lookup))
         }
         return items
+    }
+
+    // `items` is already newest first. Slice its storage once per refresh, not per render.
+    static func months(in items: [TimelineGalleryItem]) -> [TimelineGalleryMonth] {
+        var months: [TimelineGalleryMonth] = []
+        var start = items.startIndex
+        while start < items.endIndex {
+            let key = TimelineMonthKey(containing: items[start].date)
+            var end = start + 1
+            while end < items.endIndex, items[end].date.year == key.year, items[end].date.month == key.month {
+                end += 1
+            }
+            months.append(TimelineGalleryMonth(id: key, items: items[start..<end]))
+            start = end
+        }
+        return months
     }
 
     static func undatedFavoriteCount(

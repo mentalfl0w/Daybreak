@@ -133,9 +133,6 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
             }
             .navigationTitle("时光", locale: locale)
             .toolbarTitleDisplayMode(.inlineLarge)
-            // Content region is configured in Settings. Keeping only the
-            // "今天" action avoids the globe pill reading as a language
-            // selector in the compact and Duo layouts.
             .toolbar { timelineToolbar }
             .navigationDestination(for: TimelineDetailRoute.self) { _ in
                 TimelineDetailScreen(onPreview: handlePreview)
@@ -167,7 +164,11 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
             }
             .accessibilityLabel(Text("搜索"))
         }
-        if model.section == .recap, model.recapScope != .favorites {
+        if model.section == .calendar {
+            ToolbarItem(placement: .topBarTrailing) {
+                TimelineMarketMenu()
+            }
+        } else if model.section == .recap, model.recapScope != .favorites {
             ToolbarItem(placement: .topBarTrailing) {
                 recapMarketScopeMenu
             }
@@ -241,14 +242,16 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
                     }
                     .accessibilityLabel(Text("打开年历"))
                 }
-            } else if let selectedDate = model.selectedDate, selectedDate.year == model.displayYear {
+            } else {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        model.goToMonth(year: selectedDate.year, month: selectedDate.month)
+                        let year = model.displayYear
+                        let lastMonth = year == model.asOf.year ? model.asOf.month : 12
+                        model.goToMonth(year: year, month: min(model.monthKey.month, lastMonth))
                     } label: {
                         Label("月历", systemImage: "calendar")
                     }
-                    .accessibilityLabel(Text("打开所选月份的月历"))
+                    .accessibilityLabel(Text("切换到月视图"))
                 }
             }
         }
@@ -333,7 +336,7 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
                 TimelineStateCard(
                     systemImage: "externaldrive.badge.exclamationmark",
                     title: Text("无法读取本地时光"),
-                    message: Text("Daybreak 暂时无法打开本地索引。已有图片文件不会被删除，可以稍后重试。"),
+                    message: Text("暂时无法读取本地记录。已保存的照片仍在，请稍后重试。"),
                     actionTitle: Text("重试"),
                     action: {
                         Task {

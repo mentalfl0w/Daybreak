@@ -478,7 +478,7 @@ struct TodayView: View {
 
             if let status = model.wallpaperStatusMessage, !status.isEmpty {
                 Label(compactWallpaperStatus(status), systemImage: "info.circle")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

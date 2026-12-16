@@ -152,7 +152,7 @@ struct TimelineSearchView: View {
                 TimelineStateCard(
                     systemImage: "externaldrive.badge.exclamationmark",
                     title: Text("无法读取本地时光"),
-                    message: Text("Daybreak 暂时无法打开本地索引。已有图片文件不会被删除，可以稍后重试。"),
+                    message: Text("暂时无法读取本地记录。已保存的照片仍在，请稍后重试。"),
                     actionTitle: Text("重试"),
                     action: {
                         Task {
@@ -199,6 +199,11 @@ struct TimelineSearchView: View {
                 .foregroundStyle(.secondary)
             Text("没有找到结果")
                 .font(.headline)
+            Text("换个关键词，或调整地区和收藏筛选。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)

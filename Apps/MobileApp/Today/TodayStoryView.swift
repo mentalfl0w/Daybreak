@@ -13,9 +13,10 @@ struct TodayStoryView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             Text("每日介绍")
-                .font(.headline)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
                 .accessibilityAddTraits(.isHeader)
 
             switch content.storyMatch {
@@ -88,7 +89,6 @@ struct TodayStoryView: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("该地区暂无可用介绍", systemImage: "text.badge.xmark")
                 .font(.callout.weight(.semibold))
-
 
             if let headline = story.headline,
                !headline.isEmpty,

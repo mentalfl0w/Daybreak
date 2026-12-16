@@ -48,16 +48,9 @@ struct SyncSettingsView: View {
             deviceSection
             folderSection
             statusSection
-            diagnosticsSection
             contentSection
             boundarySection
-            Section {
-                LabeledContent("版本") {
-                    Text(verbatim: Self.appVersion)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-            }
+            diagnosticsSection
         }
         .navigationTitle("同步", locale: locale)
         .wideShellTabBarInset()
@@ -234,25 +227,32 @@ struct SyncSettingsView: View {
 
     private var diagnosticsSection: some View {
         Section {
-            Button {
-                prepareDiagnosticExport()
-            } label: {
-                Label(diagnosticButtonTitle, systemImage: "square.and.arrow.up")
-            }
-            .disabled(isPreparingDiagnostics)
-            if let detail = syncController.lastFailureDetail {
-                DisclosureGroup("错误详情") {
-                    Text(verbatim: detail)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
+            DisclosureGroup("诊断") {
+                if let detail = syncController.lastFailureDetail {
+                    DisclosureGroup("错误详情") {
+                        Text(verbatim: detail)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
                 }
+                LabeledContent("版本") {
+                    Text(verbatim: Self.appVersion)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                Button {
+                    prepareDiagnosticExport()
+                } label: {
+                    Label(diagnosticButtonTitle, systemImage: "square.and.arrow.up")
+                }
+                .disabled(isPreparingDiagnostics)
+                Text("诊断报告会记录应用与系统版本、同步状态、最近的同步阶段和错误类别；不含文件夹路径、文件夹访问信息、壁纸或文字内容、设备名称。报告只在本机生成；你可以通过系统分享面板决定是否分享。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-        } header: {
-            Text("诊断")
-        } footer: {
-            Text("诊断报告会记录应用与系统版本、同步状态、最近的同步阶段和错误类别；不含文件夹路径、文件夹访问信息、壁纸或文字内容、设备名称。报告只在本机生成；你可以通过系统分享面板决定是否分享。")
         }
     }
 
@@ -275,10 +275,10 @@ struct SyncSettingsView: View {
 
     private var boundarySection: some View {
         Section {
-            Text("默认同步收藏、固定日期、图片日期与地区、壁纸信息、来源介绍和缩略图。原图与内容地区偏好由上方选项控制。")
-            Text("界面语言、缓存上限、壁纸设置和文件夹访问权限只保留在此设备。")
-        } header: {
-            Text("数据边界")
+            DisclosureGroup("数据边界") {
+                Text("默认同步收藏、固定日期、图片日期与地区、壁纸信息、来源介绍和缩略图。原图与内容地区偏好由上方选项控制。")
+                Text("界面语言、缓存上限、壁纸设置和文件夹访问权限只保留在此设备。")
+            }
         } footer: {
             Text("关闭同步不会删除此设备的数据或所选文件夹中的内容。离线时仍可查看已缓存内容；重新开启后可继续使用同一文件夹。")
             Text("同步完成表示更改已写入所选文件夹。其他设备何时收到并处理更新，取决于 iCloud Drive 和各设备状态。")

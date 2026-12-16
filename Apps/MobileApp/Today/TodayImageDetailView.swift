@@ -227,7 +227,7 @@ private struct TodayImageDetailDrawer: View {
 
     private var drawerBody: some View {
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 24) {
                 summary
                 TodayActionsView(
                     content: content,
@@ -283,7 +283,7 @@ private struct TodayImageDetailDrawer: View {
             let date = TodayFormatting.sourceDate(content.sourceDate, locale: locale)
             let market = TimelinePresentation.marketShortName(for: content.market, in: locale)
             Text(verbatim: "\(date) · \(market)")
-                .font(.subheadline)
+                .font(.caption)
                 .foregroundStyle(.secondary)
             if !isExpanded,
                let fact = TodaySourceQuickFact.text(from: content.storyMatch, occurrence: content.occurrence) {

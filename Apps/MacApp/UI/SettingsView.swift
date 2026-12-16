@@ -490,7 +490,7 @@ private struct WallpaperSettingsPane: View {
                 }
 
                 Section {
-                    Text("点击“设为壁纸…”后会出现一次确认，显示目标显示器与目标图片。确认按钮会生成本次写入的内部令牌；不会要求逐项勾选。")
+                    Text("设置壁纸前，请确认目标显示器和图片。")
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("只会修改当前可访问的桌面；未激活的 Space 不会立即更新。")
@@ -516,13 +516,6 @@ private struct WallpaperSettingsPane: View {
                     }
                 }
 
-                Section {
-                    Text("Space 切换后，Daybreak 会在新激活的可访问桌面重新检查目标；未激活的 Space 不会立即更新。")
-                        .font(.callout)
-                        .fixedSize(horizontal: false, vertical: true)
-                } header: {
-                    Text("Space 行为")
-                }
             }
             .formStyle(.grouped)
             // The main window supplies the frost; keep only the native
@@ -811,24 +804,6 @@ private struct AutomationSettingsPane: View {
                     Text("自动同步开启且应用运行时，Daybreak 会检查新内容，并在切换桌面、显示器变化、唤醒，或鼠标进入另一台显示器后检查已设置的壁纸。新接入的显示器可能暂时不会自动更新；未激活的 Space 不会立即更新。")
                 }
 
-                Section {
-                    Text("Space 切换后，Daybreak 只会在新激活的可访问桌面重新检查目标；未激活的 Space 不会立即更新。")
-                        .font(.callout)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if model.autoOverwriteEnabled {
-                        Text("自动覆盖已开启：自动同步运行时，未知壁纸会被替换；手动保护的显示器仍会暂停。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text("自动覆盖关闭：无法确认的当前壁纸会暂停写入，并等待你按显示器确认。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                } header: {
-                    Text("写入范围")
-                }
             }
             .formStyle(.grouped)
             // The main window supplies the frost; keep only the native

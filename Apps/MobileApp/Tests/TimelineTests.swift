@@ -1,5 +1,6 @@
 import DaybreakCore
 import Foundation
+import SwiftUI
 import Testing
 @testable import DaybreakMobile
 
@@ -126,6 +127,27 @@ private func timelineNow() -> Date {
 
 @Suite("Timeline calendar and archive builders")
 struct TimelineBuilderTests {
+    @MainActor
+    @Test("Two-digit favorites show distinct dates in narrow calendar columns", arguments: [36, 46])
+    func favoriteDatesRemainDistinct(width: Int) throws {
+        func render(_ day: Int, size: DynamicTypeSize) throws -> Data {
+            let label = TimelineDayLabel(
+                number: day, hasImage: true, isFuture: false, isToday: false, isFavorite: true
+            )
+            .frame(width: CGFloat(width), height: size.isAccessibilitySize ? 74 : 48)
+            .background(.black)
+            .environment(\.dynamicTypeSize, size)
+            let image = try #require(ImageRenderer(content: label).cgImage)
+            return try #require(image.dataProvider?.data) as Data
+        }
+
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            let fourteen = try render(14, size: size)
+            let fifteen = try render(15, size: size)
+            #expect(fourteen != fifteen)
+        }
+    }
+
     @Test("Monday-first and Sunday-first grids use the same source dates")
     func calendarLeadingBlanks() throws {
         let snapshot = timelineSnapshot()
@@ -144,6 +166,25 @@ struct TimelineBuilderTests {
         #expect(month.days.last?.state == .future)
     }
 
+    @Test("Gallery month headings preserve source order, dates and cross-market favorites")
+    func galleryMonthSections() {
+        let favorites = Set(["A", "B", "C"].map { WallpaperID(source: .bing, sourceImageID: $0) })
+        let snapshot = timelineSnapshot(favorites: favorites)
+        let items = TimelineGalleryBuilder.items(
+            snapshot: snapshot, market: .zhCN, asOf: timelineDate(2026, 11, 25), scope: .all
+        )
+        let months = TimelineGalleryBuilder.months(in: items)
+        #expect(months.map(\.id.id) == ["2026-11", "2026-10"])
+        #expect(months.map { $0.items.map(\.date.day) } == [[25, 24], [3]])
+        let saved = TimelineGalleryBuilder.items(
+            snapshot: snapshot, market: .zhCN, asOf: timelineDate(2026, 11, 25), scope: .favorites
+        )
+        let groups = TimelineGalleryBuilder.months(in: saved)
+        #expect(groups.map(\.id.id) == ["2026-11"])
+        #expect(Set(groups.flatMap { $0.items.map(\.market) }) == [.zhCN, .enUS, .jaJP])
+        #expect(TimelineGalleryBuilder.months(in: []).isEmpty)
+    }
+
     @Test("Future occurrences never appear in gallery or year statistics")
     func futureContentExcluded() throws {
         let snapshot = timelineSnapshot()
@@ -154,7 +195,11 @@ struct TimelineBuilderTests {
             asOf: asOf,
             scope: .all
         )
-        #expect(all.count == 2)
+        #expect(all.map(\.date) == [
+            timelineDate(2026, 11, 25),
+            timelineDate(2026, 11, 24),
+            timelineDate(2026, 10, 3)
+        ])
         #expect(all.allSatisfy { $0.date <= asOf })
 
         let year = TimelineYearBuilder.summaries(
@@ -450,10 +495,11 @@ struct TimelinePresentationTests {
                 timeZone: timeZone
             ) == "November 2026"
         )
-        #expect(
-            TimelinePresentation.shortDate(date, locale: locale, timeZone: timeZone)
-                == "11/25/2026"
-        )
+        let shortDate = TimelinePresentation.shortDate(date, locale: locale, timeZone: timeZone)
+        // Foundation's localized month can be numeric or abbreviated across OS versions.
+        #expect(shortDate.contains("25"))
+        #expect(shortDate.contains("2026"))
+        #expect(shortDate.localizedCaseInsensitiveContains("nov") || shortDate.contains("11"))
     }
 }
 
