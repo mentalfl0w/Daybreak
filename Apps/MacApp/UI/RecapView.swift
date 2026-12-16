@@ -800,41 +800,41 @@ struct RecapCoverageCard: View {
                     .accessibilityValue(RecapCopy.percentage(coverage))
             }
 
-            Divider()
-
-            HStack(spacing: 0) {
-                RecapFigure(title: "图片", value: "\(summary.uniqueImageCount)", unit: "张")
-                divider
-                RecapFigure(title: "出现次数", value: "\(summary.totalOccurrences)", unit: "次")
-                divider
-                RecapFigure(title: "有介绍", value: "\(summary.storyCoveredDays)", unit: "天")
-                divider
-                RecapFigure(title: "收藏图片", value: "\(summary.favoriteImageCount)", unit: "张")
-            }
-
             DisclosureGroup(isExpanded: $isDetailsExpanded) {
-                VStack(alignment: .leading, spacing: 3) {
-                    if marketLines.isEmpty {
-                        Text("统计范围内没有记录到任何地区。")
-                    } else {
-                        Text("涉及 \(summary.distinctMarketCount) 个地区 · 各地区有记录的天数：\(marketLines)")
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 0) {
+                        RecapFigure(title: "图片", value: "\(summary.uniqueImageCount)", unit: "张")
+                        divider
+                        RecapFigure(title: "出现次数", value: "\(summary.totalOccurrences)", unit: "次")
+                        divider
+                        RecapFigure(title: "有介绍", value: "\(summary.storyCoveredDays)", unit: "天")
+                        divider
+                        RecapFigure(title: "收藏图片", value: "\(summary.favoriteImageCount)", unit: "张")
                     }
-                    if context == .year {
-                        Text("年度回顾统计本机观察窗口内各地区的不同日期；图库统计当前地区所有年份的出现次数。")
-                    } else {
-                        Text("总天数按不同日期计，同一天跨地区只算一次。")
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        if marketLines.isEmpty {
+                            Text("统计范围内没有记录到任何地区。")
+                        } else {
+                            Text("涉及 \(summary.distinctMarketCount) 个地区 · 各地区有记录的天数：\(marketLines)")
+                        }
+                        if context == .year {
+                            Text("年度回顾统计本机观察窗口内各地区的不同日期；图库统计当前地区所有年份的出现次数。")
+                        } else {
+                            Text("总天数按不同日期计，同一天跨地区只算一次。")
+                        }
+                        if summary.firstObservedDate != nil {
+                            Text("首次观察日前的补录不计入。")
+                        }
+                        Text("本机未记录，不代表当天没有发布图片。")
                     }
-                    if summary.firstObservedDate != nil {
-                        Text("首次观察日前的补录不计入。")
-                    }
-                    Text("本机未记录，不代表当天没有发布图片。")
                 }
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
             } label: {
-                Label("统计口径与地区", systemImage: "info.circle")
+                Label("统计详情", systemImage: "info.circle")
                     .font(.caption.weight(.medium))
             }
         }

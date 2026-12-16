@@ -254,7 +254,8 @@ struct MenuBarPanel: View {
                 .accessibilityHidden(true)
 
             Text(automationInfo.label)
-                .font(.callout.weight(.medium))
+                .font(.caption)
+                .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if model.isUpdatingAutomation
@@ -293,9 +294,6 @@ struct MenuBarPanel: View {
                 .accessibilityHidden(true)
             Text("\(model.guardBlocks.count) 台显示器等待确认")
                 .font(.caption)
-            Spacer(minLength: 8)
-            Button("打开今日窗口", action: openTodayWindow)
-                .controlSize(.small)
         }
     }
 
@@ -318,12 +316,11 @@ struct MenuBarPanel: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
                 .accessibilityHidden(true)
-            Text("壁纸状态")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            Button("主窗口", action: openTodayWindow)
-                .controlSize(.small)
+            if let error = model.wallpaperError {
+                Text(error)
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
