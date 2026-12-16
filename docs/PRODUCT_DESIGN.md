@@ -31,7 +31,11 @@ Gallery information is a compact two-line layer: title, then source date and mar
 User-facing actions describe their purpose. “Set Wallpaper” starts the existing Shortcuts handoff and does not claim final system wallpaper success; “Shortcuts” remains the name for configuring that automation. Preview, favorite, source sharing and wallpaper handoff remain separate actions, and action grids use equal-width cells when space permits.
 ## Widget presentations
 
-Favorites uses an album stack made only from distinct saved images; sparse sets show only the records that exist. Smaller Monthly Recap families keep their existing coverage layout and show observed dates when space allows. Extra-large families use a photo-led composition from up to five distinct, locally cached month occurrences. Each photo shows its source date and region. The widget omits photos that are not cached locally. Wide and portrait layouts fit measured widget bounds. Coverage and counts still come only from local records. The largest Today family may show a source quick fact only from an available, exact story match; it retains the original wording and labels a missing fact unavailable. Display market as a locale-aware region name while keeping the exact source market internally for matching and links. Widget layouts and accessibility labels follow the selected zh-Hans, English or Japanese interface language.
+Compact Today shows the photo and title. Larger layouts also show the source date and region. The largest size can show the original quick fact when the story matches the photo, date and region. Omit the section when no matching fact is available.
+
+Favorites stacks distinct saved photos without adding copies to fill empty space. Smaller Monthly Recap widgets show local coverage and, when space permits, recorded dates. Extra-large layouts show up to five distinct photos cached locally for the month. Only the featured photo shows its title, source date and region. Supporting photos have no text overlays. Adapt the arrangement to the available width and height. Base counts and coverage on local records.
+
+VoiceOver retains the source date and region for Today and each Monthly Recap photo, even when the caption is hidden. Use the selected interface language for labels and region names (Simplified Chinese, English or Japanese). Keep the exact market identifier for matching and links.
 
 ## States and copy
 
@@ -48,6 +52,10 @@ Use a menu for the monthly, annual and favorites views of Recap. On Mac, make th
 On macOS, keep the main window photo-first and let the menu bar offer a small set of daily wallpaper actions. Display selection, overwrite confirmation and automation failures remain available where the user can act on them. On mobile, keep Today as a continuous reading flow and hand system wallpaper changes to Shortcuts with an honest unknown final result.
 
 Timeline, Library and Recap should feel like a visual archive. Thumbnails, representative images and favorites lead the page; coverage and counts support the story without becoming a dashboard.
+
+On mobile, center each day number independently of the favorite and today marks. In narrow Recap galleries, put the title and date below the photo. Photos can extend behind the side toolbar. Keep captions and actions clear of it.
+
+Keep one month/year switch in Calendar. The calendar summary opens the selected month in Recap. Group Gallery photos by source month. Keep each dated record in All, but show each photo only once in Favorites. Keep recorded days, region and coverage visible in monthly and yearly recaps. Show the date range and calculation rules on request. Explain unavailable coverage instead of showing zero percent.
 
 Today fills the window with the photograph. Start each launch and new window with the drawer closed. Keep its state while switching pages or resizing that window. Show the title and actual source date when closed. On mobile, include the region. Show the original Quick Fact only when the source matches the photo, region and date. On Mac, show up to three lines when closed. On mobile, fit the full Quick Fact. If space runs out, keep the handle fixed and let the summary scroll. When open, put the main actions before the credit, full Quick Fact, story and historical photos. Keep the handle accessible when a short window makes the heading scroll with the story. Support a click or tap, dragging, keyboard activation and VoiceOver.
 
