@@ -24,11 +24,20 @@ struct WidgetEditorialPhotoTile: View {
         )
     }
 
+    private var accessibilityText: String {
+        let displayTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let titleText = displayTitle.flatMap { $0.isEmpty ? nil : $0 }
+            ?? String(localized: "Untitled wallpaper", locale: locale)
+        return "\(titleText), \(DaybreakWidgetPresentation.occurrence(occurrence, locale: locale, dateStyle: .full))"
+    }
+
     var body: some View {
         Group {
             if let data {
                 WidgetImageTile(data: data, symbol: symbol, cornerRadius: isHero ? 18 : 12) {
-                    caption
+                    if isHero {
+                        caption
+                    }
                 }
             } else {
                 ZStack(alignment: .bottomLeading) {
@@ -38,12 +47,15 @@ struct WidgetEditorialPhotoTile: View {
                         .font(isHero ? .largeTitle : .title3)
                         .foregroundStyle(WidgetTheme.accent.opacity(0.85))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    caption
+                    if isHero {
+                        caption
+                    }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: isHero ? 18 : 12, style: .continuous))
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: accessibilityText))
     }
 
     private var caption: some View {
@@ -51,20 +63,17 @@ struct WidgetEditorialPhotoTile: View {
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 2) {
                 widgetTitle(title)
-                    .font(isHero ? .caption.weight(.semibold) : .caption2.weight(.semibold))
-                    .lineLimit(isHero ? 2 : 1)
-                    .minimumScaleFactor(isHero ? 0.65 : 0.55)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
                 Text(occurrenceText)
                     .font(.caption2)
                     .foregroundStyle(WidgetTheme.text.opacity(0.84))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
+                    .lineLimit(2)
             }
             .foregroundStyle(WidgetTheme.text)
-            .padding(6)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(8)
         }
-        .padding(5)
     }
 }
 

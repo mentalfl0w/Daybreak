@@ -119,7 +119,7 @@ private struct MonthlyRecapPhotoTile: View {
         DaybreakWidgetPresentation.occurrence(
             photo.occurrence,
             locale: locale,
-            dateStyle: isFeatured ? .medium : .short
+            dateStyle: .medium
         )
     }
 
@@ -140,21 +140,22 @@ private struct MonthlyRecapPhotoTile: View {
             symbol: "photo",
             cornerRadius: isFeatured ? 16 : 12
         ) {
-            VStack(alignment: .leading, spacing: 2) {
-                Spacer(minLength: 0)
-                widgetTitle(photo.title)
-                    .font(isFeatured ? .headline : .caption.weight(.semibold))
-                    .lineLimit(isFeatured ? 2 : 1)
-                    .minimumScaleFactor(0.7)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(verbatim: occurrenceText)
-                    .font(isFeatured ? .caption : .caption2)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.7)
-                    .fixedSize(horizontal: false, vertical: true)
+            if isFeatured {
+                VStack(alignment: .leading, spacing: 4) {
+                    Spacer(minLength: 0)
+                    widgetTitle(photo.title)
+                        .font(.headline)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: occurrenceText)
+                        .font(.caption)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(WidgetTheme.text)
+                .padding(12)
             }
-            .foregroundStyle(WidgetTheme.text)
-            .padding(isFeatured ? 12 : 8)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: accessibilityText))
