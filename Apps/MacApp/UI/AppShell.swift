@@ -434,7 +434,8 @@ private struct WindowToolbarBackdrop: ViewModifier {
         } else if #available(macOS 15.0, *) {
             content.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         } else {
-            content.toolbarBackground(.hidden, for: .windowToolbar)
+            // macOS 14 cannot replace the title item with a backed heading.
+            content.toolbarBackground(.visible, for: .windowToolbar)
         }
     }
 }

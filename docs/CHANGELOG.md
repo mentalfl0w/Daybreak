@@ -4,7 +4,11 @@
 
 This changelog consolidates development records. Test and build entries reflect evidence recorded on the dates shown; they do not establish that later edits or every device scenario were verified.
 
-## Unreleased
+## 1.9.2 — 2026-12-17
+
+- On Mac, the Today heading and region have a backdrop over the photo. Calendar thumbnails keep their original brightness outside the date and status labels.
+
+## 1.9.1 — 2026-12-16
 
 - Mobile Calendar separates favorite marks from dates. Tap the month summary to open Recap. Gallery groups photos by source month. In narrow windows, captions sit below the photo and images can extend behind the side toolbar.
 - Monthly and yearly recaps keep coverage visible and let you expand the details. Updated the layouts for Today, wallpaper preview, the Mac menu bar and widgets. Simplified settings explanations.

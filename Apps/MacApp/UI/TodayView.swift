@@ -41,6 +41,7 @@ struct TodayView: View {
         }
         .navigationTitle("今日")
         .navigationSubtitle(Text(subtitle))
+        .toolbar(removing: replacedTitle)
         .toolbar { toolbarContent }
         .task { model.start() }
         .task(id: historyTaskIdentity) {
@@ -82,8 +83,37 @@ struct TodayView: View {
 
     // MARK: Toolbar
 
+    // Keep the window title for the Window menu, replacing only its visual item.
+    private var replacedTitle: ToolbarDefaultItemKind? {
+        if #available(macOS 15.0, *), model.payload != nil { return .title }
+        return nil
+    }
+
+    private var photoHeading: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("今日").font(.headline)
+            Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        if replacedTitle != nil {
+            if #available(macOS 26.0, *) {
+                ToolbarItem(placement: .navigation) {
+                    photoHeading
+                }
+                .sharedBackgroundVisibility(.visible)
+            } else {
+                ToolbarItem(placement: .navigation) {
+                    photoInformationSurface { photoHeading.padding(.vertical, 2) }
+                }
+            }
+        }
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
                 model.refreshNow()

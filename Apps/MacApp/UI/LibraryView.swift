@@ -1377,12 +1377,6 @@ private struct LibraryCalendarDayCell: View {
                             .clipped()
                     }
                     .accessibilityHidden(true)
-                    LinearGradient(
-                        colors: [.black.opacity(0.38), .black.opacity(0.58)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .allowsHitTesting(false)
                 }
 
                 VStack(alignment: .leading, spacing: 0) {
@@ -1395,6 +1389,8 @@ private struct LibraryCalendarDayCell: View {
                             ))
                             .monospacedDigit()
                             .foregroundStyle(dayNumberColor)
+                            .frame(minWidth: hasPhoto ? 14 : nil)
+                            .background { if hasPhoto { labelBackdrop } }
                         Spacer(minLength: 0)
                         if isToday {
                             Text("今日")
@@ -1410,19 +1406,22 @@ private struct LibraryCalendarDayCell: View {
                     Spacer(minLength: 0)
 
                     HStack(spacing: 3) {
-                        if day.content?.isFavorite == true {
-                            Image(systemName: "heart.fill")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.pink)
+                        HStack(spacing: 3) {
+                            if day.content?.isFavorite == true {
+                                Image(systemName: "heart.fill")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(.pink)
+                            }
+                            if day.content?.thumbnailCached == true {
+                                Image(systemName: day.content?.originalCached == true ? "photo.fill" : "photo")
+                                    .font(.system(size: 9, weight: .medium))
+                            }
+                            if day.content?.story.isAvailable == true {
+                                Image(systemName: "text.book.closed.fill")
+                                    .font(.system(size: 9, weight: .medium))
+                            }
                         }
-                        if day.content?.thumbnailCached == true {
-                            Image(systemName: day.content?.originalCached == true ? "photo.fill" : "photo")
-                                .font(.system(size: 9, weight: .medium))
-                        }
-                        if day.content?.story.isAvailable == true {
-                            Image(systemName: "text.book.closed.fill")
-                                .font(.system(size: 9, weight: .medium))
-                        }
+                        .background { if hasPhoto { labelBackdrop } }
                         Spacer(minLength: 0)
                         if day.state == .notRecorded {
                             Image(systemName: "questionmark")
@@ -1437,7 +1436,8 @@ private struct LibraryCalendarDayCell: View {
                     }
                     .foregroundStyle(statusIconColor)
                 }
-                .padding(7)
+                .padding(.leading, hasPhoto ? 10 : 7)
+                .padding([.top, .bottom, .trailing], 7)
             }
             .aspectRatio(1, contentMode: .fit)
             .frame(maxHeight: 112)
@@ -1481,8 +1481,19 @@ private struct LibraryCalendarDayCell: View {
         }
     }
 
+    private var hasPhoto: Bool {
+        image != nil && day.state == .observed
+    }
+
+    private var labelBackdrop: some View {
+        Capsule()
+            .fill(.black.opacity(0.6))
+            .padding(.horizontal, -5)
+            .padding(.vertical, -3)
+    }
+
     private var dayNumberColor: Color {
-        if image != nil, day.state == .observed {
+        if hasPhoto {
             return .white
         }
         switch day.state {
@@ -1494,7 +1505,7 @@ private struct LibraryCalendarDayCell: View {
     }
 
     private var statusIconColor: Color {
-        image != nil && day.state == .observed ? .white.opacity(0.92) : .secondary
+        hasPhoto ? .white : .secondary
     }
 
     private var strokeColor: Color {
