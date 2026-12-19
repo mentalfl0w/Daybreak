@@ -2,6 +2,14 @@
 
 ## Accepted decisions
 
+### 2.0 — Local photo identity and display consent
+
+A dated destination carries both the occurrence key and wallpaper ID. Resolve it against the receiving window’s local snapshot. Only legacy links without an image ID may select the latest revision directly. An undated favorite has no synthetic occurrence. Widget backgrounds identify a period; individual photos identify a revision. A shared link and `dev.daybreak.view-photo` activity contain no file, bookmark, story or search history. [Handoff](https://developer.apple.com/documentation/foundation/implementing-handoff-in-your-app) needs the same development team. Manual links remain independent of signing and folder sync.
+
+Search filters individual source records before grouping by image. Annual covers use the observed interval, not every record searchable in the archive. Local readability determines the cover, never the recorded day count. No index, folder protocol, widget schema or shortcut reference migration is required.
+
+Automatic wallpaper consent covers a specific photo and the connected displays identified at confirmation. It does not authorize overwriting unknown wallpaper. Resuming one display must not remove protection on another. Startup reads notification status without requesting permission. A shortcut URL cannot prove completion. Keep the existing Apply input until a template can reliably accept crop parameters or return a verified callback.
+
 ### Cross-platform UI layout contracts
 Production SwiftUI surfaces keep photography content, safe interaction bounds, ordinary content margins and shadow/animation drawing bounds as separate contracts. Shared Gallery views own horizontal scrolling and selection continuity; page hosts own navigation and context-sensitive toolbar actions. Favorites use one title/summary owner and a sibling favorite action, so a detail action never contains another button. This preserves native toolbar behavior, Dynamic Type, VoiceOver and responsive macOS/iPhone/iPad composition without changing recap, repository or wallpaper semantics.
 

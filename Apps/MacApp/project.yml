@@ -71,8 +71,8 @@ targets:
         # Override for profile-free Apple Development builds with <Team ID>.dev.daybreak.widget.
         # CI keeps the existing ad-hoc group through this default.
         DAYBREAK_MAC_APP_GROUP_IDENTIFIER: "group.dev.daybreak.widget"
-        MARKETING_VERSION: "1.9.2"
-        CURRENT_PROJECT_VERSION: "19"
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "20"
         COMBINE_HIDPI_IMAGES: YES
         CODE_SIGN_ENTITLEMENTS: Apps/MacApp/DaybreakMacApp.entitlements
     scheme:
@@ -106,8 +106,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: dev.daybreak.mac.widget
         PRODUCT_NAME: DaybreakWidget
         PRODUCT_MODULE_NAME: DaybreakWidget
-        MARKETING_VERSION: "1.9.2"
-        CURRENT_PROJECT_VERSION: "19"
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "20"
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: Apps/MacApp/DaybreakMacWidget.entitlements
         DAYBREAK_MAC_APP_GROUP_IDENTIFIER: "group.dev.daybreak.widget"
@@ -166,6 +166,8 @@ targets:
       properties:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSUserActivityTypes:
+          - dev.daybreak.view-photo
         CFBundleURLTypes:
           - CFBundleURLName: dev.daybreak.mobile
             CFBundleURLSchemes:
@@ -198,8 +200,8 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
-        MARKETING_VERSION: "1.9.2"
-        CURRENT_PROJECT_VERSION: "25"
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "26"
         # App Group sharing is opt-in. With both settings left blank the main
         # app and the extension sign without app-group entitlements, and the
         # app-group store simply disables itself at runtime.
@@ -242,8 +244,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: dev.daybreak.mobile.widget
         PRODUCT_NAME: DaybreakWidget
         PRODUCT_MODULE_NAME: DaybreakWidget
-        MARKETING_VERSION: "1.9.2"
-        CURRENT_PROJECT_VERSION: "25"
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "26"
         GENERATE_INFOPLIST_FILE: YES
         DAYBREAK_WIDGET_APP_GROUP_IDENTIFIER: ""
         DAYBREAK_WIDGET_ENTITLEMENTS: ""
