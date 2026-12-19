@@ -97,6 +97,7 @@ public struct TimelineSearchIndex: Sendable {
             if index.isMultiple(of: 32) {
                 try Task.checkCancellation()
             }
+            if let year = scope.year, document.occurrence.localDate.year != year { continue }
             if !scope.markets.isEmpty, !scope.markets.contains(document.occurrence.market) {
                 continue
             }

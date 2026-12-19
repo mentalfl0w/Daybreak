@@ -19,10 +19,12 @@ public enum TimelineSearchField: String, Hashable, Sendable, Codable {
 public struct TimelineSearchScope: Hashable, Sendable {
     public let markets: Set<Market>
     public let favoritesOnly: Bool
+    public let year: Int?
 
-    public init(markets: Set<Market> = [], favoritesOnly: Bool = false) {
+    public init(markets: Set<Market> = [], favoritesOnly: Bool = false, year: Int? = nil) {
         self.markets = markets
         self.favoritesOnly = favoritesOnly
+        self.year = year
     }
 
     public static let all = TimelineSearchScope()

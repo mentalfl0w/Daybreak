@@ -21,8 +21,15 @@ public enum DaybreakWidgetLink {
             URLQueryItem(name: "date", value: date.iso8601),
             URLQueryItem(name: "market", value: market.rawValue)
         ]
-        return components.url ?? onThisDay
+        guard let url = components.url, destination(for: url) == .onThisDay(date: date, market: market)
+        else { return onThisDay }
+        return url
     }
+}
+
+public enum DaybreakPhotoOrigin: String, CaseIterable, Sendable {
+    case today, month, year, favorites, shared
+    case onThisDay = "on-this-day"
 }
 
 /// A validated destination shared by the mobile app and the Mac widget host.
@@ -32,52 +39,96 @@ public enum DaybreakWidgetDestination: Equatable, Sendable {
     case recap
     case annualRecap
     case onThisDay(date: LocalDate?, market: Market?)
+    case month(year: Int, month: Int)
+    case year(Int)
+    case photo(key: OccurrenceKey, wallpaperID: WallpaperID, from: DaybreakPhotoOrigin)
+    case favoritePhoto(WallpaperID)
 }
 
 public extension DaybreakWidgetLink {
-    /// Accepts only the widget URL forms produced by `DaybreakWidgetLink`.
-    static func destination(for url: URL) -> DaybreakWidgetDestination? {
-        guard url.scheme?.caseInsensitiveCompare("daybreak") == .orderedSame,
-              url.path.isEmpty,
-              url.fragment == nil,
-              url.user == nil,
-              url.password == nil,
-              url.port == nil,
-              let host = url.host?.lowercased()
-        else {
-            return nil
-        }
+    static func month(year: Int, month: Int) -> URL {
+        link("recap", ["year": String(year), "month": String(month), "scope": "all"],
+             matching: .month(year: year, month: month)) ?? recap
+    }
 
-        switch host {
-        case "today":
-            return url.query == nil ? .today : nil
-        case "favorites":
-            return url.query == nil ? .favorites : nil
-        case "recap":
-            return url.query == nil ? .recap : nil
-        case "annual-recap":
-            return url.query == nil ? .annualRecap : nil
-        case "on-this-day":
-            guard let query = url.query else {
-                return .onThisDay(date: nil, market: nil)
+    static func year(_ year: Int) -> URL {
+        link("annual-recap", ["year": String(year), "scope": "all"], matching: .year(year)) ?? annualRecap
+    }
+
+    static func photo(key: OccurrenceKey, wallpaperID: WallpaperID, from: DaybreakPhotoOrigin) -> URL? {
+        link("photo", ["source": key.source.rawValue, "market": key.market.rawValue,
+                       "date": key.localDate.iso8601, "image": wallpaperID.sourceImageID, "from": from.rawValue],
+             matching: .photo(key: key, wallpaperID: wallpaperID, from: from))
+    }
+
+    static func favoritePhoto(_ id: WallpaperID) -> URL? {
+        link("favorite-photo", ["source": id.source.rawValue, "image": id.sourceImageID],
+             matching: .favoritePhoto(id))
+    }
+
+    private static func link(_ host: String, _ values: [String: String], matching expected: DaybreakWidgetDestination) -> URL? {
+        var components = URLComponents()
+        components.scheme = "daybreak"
+        components.host = host
+        components.queryItems = values.keys.sorted().map { URLQueryItem(name: $0, value: values[$0]) }
+        guard let url = components.url, destination(for: url) == expected else { return nil }
+        return url
+    }
+
+    static func destination(for url: URL) -> DaybreakWidgetDestination? {
+        let raw = url.absoluteString
+        guard raw.utf8.count <= 2048,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let host = components.host?.lowercased(),
+              raw.prefix(while: { $0 != "?" }).lowercased() == "daybreak://" + host,
+              components.fragment == nil else { return nil }
+
+        guard let items = components.queryItems else {
+            switch host {
+            case "today": return .today
+            case "favorites": return .favorites
+            case "recap": return .recap
+            case "annual-recap": return .annualRecap
+            case "on-this-day": return .onThisDay(date: nil, market: nil)
+            default: return nil
             }
-            guard !query.isEmpty,
-                  let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-                  let items = components.queryItems,
-                  items.count == 2,
-                  Set(items.map(\.name)) == Set(["date", "market"]),
-                  let dateValue = items.first(where: { $0.name == "date" })?.value,
-                  let date = LocalDate(iso8601: dateValue),
-                  let marketValue = items.first(where: { $0.name == "market" })?.value
-            else {
-                return nil
-            }
-            let market = Market(marketValue)
-            guard market.isValid else { return nil }
-            return .onThisDay(date: date, market: market)
-        default:
-            return nil
         }
+        var fields: [String: String] = [:]
+        for item in items {
+            guard let value = item.value, !value.isEmpty, fields[item.name] == nil else { return nil }
+            fields[item.name] = value
+        }
+        switch host {
+        case "recap", "annual-recap":
+            guard fields["scope"] == "all", let y = fields["year"], y.count == 4,
+                  let year = Int(y), (1000...9999).contains(year), String(year) == y else { return nil }
+            if host == "annual-recap" { return fields.count == 2 ? .year(year) : nil }
+            guard fields.count == 3, let m = fields["month"], let month = Int(m),
+                  (1...12).contains(month), String(month) == m else { return nil }
+            return .month(year: year, month: month)
+        case "photo", "on-this-day", "favorite-photo":
+            if host == "favorite-photo" {
+                guard fields.count == 2, let id = imageID(fields) else { return nil }
+                return .favoritePhoto(id)
+            }
+            guard let d = fields["date"], let date = LocalDate(iso8601: d),
+                  let tag = fields["market"], tag.wholeMatch(of: /[a-z]{2,3}(?:-[A-Z][a-z]{3})?-(?:[A-Z]{2}|[0-9]{3})/) != nil
+            else { return nil }
+            let market = Market(tag)
+            if host == "on-this-day" { return fields.count == 2 ? .onThisDay(date: date, market: market) : nil }
+            guard fields.count == 5, let id = imageID(fields), let value = fields["from"],
+                  let origin = DaybreakPhotoOrigin(rawValue: value) else { return nil }
+            return .photo(key: OccurrenceKey(source: id.source, market: market, localDate: date),
+                          wallpaperID: id, from: origin)
+        default: return nil
+        }
+    }
+
+    private static func imageID(_ fields: [String: String]) -> WallpaperID? {
+        guard fields["source"] == SourceID.bing.rawValue, let token = fields["image"],
+              token.utf8.count <= 512, token.wholeMatch(of: /[A-Za-z0-9_-][A-Za-z0-9._: &+-]*/) != nil,
+              !token.hasSuffix(" ") else { return nil }
+        return WallpaperID(source: .bing, sourceImageID: token)
     }
 }
 

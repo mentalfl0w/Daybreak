@@ -150,22 +150,27 @@ public enum TimelineBuilder {
         market: Market,
         asOf: LocalDate,
         source: SourceID = .bing,
-        snapshot: RepositorySnapshot
+        snapshot: RepositorySnapshot,
+        wallpaperID: WallpaperID? = nil
     ) -> TimelineDay {
-        let index = occurrenceIndex(snapshot.occurrences)
         let key = OccurrenceKey(source: source, market: market, localDate: date)
+        var index: [OccurrenceKey: WallpaperOccurrence] = [:]
+        if case let .found(row) = snapshot.resolvePhoto(key: key, wallpaperID: wallpaperID) {
+            index[key] = row
+        }
         let state = dayState(
             date: date,
             key: key,
-            asOf: asOf,
+            asOf: wallpaperID == nil ? asOf : max(date, asOf),
             firstObservedDate: snapshot.firstObservedDate,
             occurrenceIndex: index
         )
         let content: TimelineObservedContent?
         if state == .observed, let occurrence = index[key] {
+            let metadata = snapshot.metadata.first { $0.key == key && $0.wallpaperID == occurrence.wallpaperID }
             let match = StoryMatcher.match(
                 occurrence: occurrence,
-                metadata: snapshot.metadata(for: key),
+                metadata: metadata,
                 stories: snapshot.stories
             )
             content = makeContent(for: occurrence, snapshot: snapshot, match: match)

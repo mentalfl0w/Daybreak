@@ -101,6 +101,25 @@ private actor TimelineSearchGate {
 }
 
 struct TimelineSearchTests {
+    @Test func sourceYearFiltersEachFavoriteBeforeGrouping() async throws {
+        let previous = TimelineSearchFixture.occurrence("2024-12-31", imageID: "shared")
+        let next = TimelineSearchFixture.occurrence("2025-01-01", market: .enUS, imageID: "shared")
+        let other = TimelineSearchFixture.occurrence("2024-12-30", imageID: "other")
+        let rows = [previous, next, other]
+        let index = TimelineSearchIndex(snapshot: RepositorySnapshot(
+            occurrences: rows, stories: rows.map {
+                TimelineSearchFixture.story(for: $0, id: $0.id.description, body: "Iceland")
+            }, favoriteWallpaperIDs: [previous.wallpaperID]
+        ))
+        let results = try await index.search(query: "iceland", scope: .init(favoritesOnly: true, year: 2024))
+        #expect(results.map(\.occurrence) == [previous])
+        #expect(results.first?.matchedFields == [.storyBody])
+        let excluded = try await index.search(query: "Iceland", scope: .init(markets: [.enUS], favoritesOnly: true, year: 2024))
+        #expect(excluded.isEmpty)
+        let unfiltered = try await index.search(query: "Iceland", scope: .init(favoritesOnly: true))
+        #expect(unfiltered.map(\.occurrence) == [next, previous])
+    }
+
     @Test func marketAndFavoriteScopesReturnExactOccurrences() async throws {
         let firstDate = TimelineSearchFixture.occurrence("2025-01-01", imageID: "shared")
         let secondDate = TimelineSearchFixture.occurrence("2025-01-02", imageID: "shared")

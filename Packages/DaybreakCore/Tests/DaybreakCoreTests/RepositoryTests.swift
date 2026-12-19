@@ -182,6 +182,43 @@ private struct LegacyRepositoryIndex: Encodable {
 // MARK: - Tests
 
 struct RepositoryTests {
+    @Test func version192ArchiveSurvivesTwoOfflineOpens() async throws {
+        let directory = try RepositoryFixture.makeDirectory()
+        defer { RepositoryFixture.remove(directory) }
+        let old = RepositoryFixture.occurrence("2026-11-23", market: .jaJP, imageID: "first")
+        let revised = RepositoryFixture.occurrence("2026-11-23", market: .jaJP, imageID: "replacement", revision: 2)
+        let undated = (1...3).map { RepositoryFixture.image("undated-\($0)") }
+        let bytes = Data("synthetic original".utf8)
+        do {
+            // 1.9.2 and 2.0 share the same on-disk v3 index and sync journal.
+            let seed = try WallpaperRepository(directory: directory, now: { RepositoryFixture.fixedNow })
+            try await seed.upsertOccurrences([old])
+            try await seed.setPinned(old, isPinned: true)
+            try await seed.upsertOccurrences([revised])
+            for id in undated { try await seed.setFavorite(id, isFavorite: true) }
+            _ = try await seed.storeAsset(bytes, kind: .original, for: revised.wallpaperID, fileExtension: "jpg")
+            let baseline = await seed.snapshot()
+            #expect(baseline.schemaVersion == 3)
+        }
+
+        for _ in 0..<2 {
+            let reopened = try WallpaperRepository(directory: directory)
+            let snapshot = await reopened.snapshot()
+            #expect(snapshot.loadState == .loaded)
+            #expect(snapshot.resolvePhoto(key: old.id, wallpaperID: old.wallpaperID) == .changed(revised))
+            #expect(snapshot.pinReasons(for: revised.wallpaperID).contains(.pinnedDate))
+            #expect(snapshot.favoriteWallpaperIDs == Set(undated))
+            let favorites = RecapBuilder.favorites(occurrences: snapshot.occurrences,
+                                                   favoriteImageIDs: snapshot.favoriteWallpaperIDs, asOf: revised.localDate)
+            #expect(favorites.favoriteImageCount == 3)
+            #expect(favorites.entries.allSatisfy { !$0.isDated })
+            #expect(snapshot.availableOriginalIDs.isDisjoint(with: undated))
+            let url = await reopened.assetURL(kind: .original, for: revised.wallpaperID)
+            let original = try #require(url)
+            #expect(try Data(contentsOf: original) == bytes)
+        }
+    }
+
     @Test func emptyRepositoryLoadsEmptySnapshot() async throws {
         let directory = try RepositoryFixture.makeDirectory()
         defer { RepositoryFixture.remove(directory) }

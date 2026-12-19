@@ -2,6 +2,14 @@ import Testing
 import DaybreakCore
 
 struct GalleryOccurrenceSelectorTests {
+    @Test func selectedLeapDayExcludesLaterAndAdjacentDates() {
+        let earlier = Fixture.occurrence("2020-02-29", market: .enUS, imageID: "leap")
+        let rows = [earlier, Fixture.occurrence("2023-02-28", market: .jaJP, imageID: "near"),
+                    Fixture.occurrence("2028-02-29", market: .zhCN, imageID: "future")]
+        #expect(GalleryOccurrenceSelector.onThisDay(rows, sourceDate: Fixture.date("2024-02-29"),
+                                                    preferredMarket: .jaJP) == [earlier])
+    }
+
     @Test func historyUsesSourceAnniversaryAcrossMarketsBeforeChoosingRepresentatives() {
         let preferred = Fixture.occurrence("2024-02-29", market: .jaJP, imageID: "shared")
         let earlier = Fixture.occurrence("2020-02-29", market: .enUS, imageID: "earlier")
