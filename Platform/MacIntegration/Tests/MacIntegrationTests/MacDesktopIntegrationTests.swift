@@ -36,6 +36,185 @@ struct MacDesktopIntegrationTests {
         MacWallpaperWriteConsent(preflight: preflight)
     }
 
+    @Test("Consent invalidation is ordered before or after the atomic settings commit")
+    func consentCommitLinearizesAgainstEvents() async throws {
+        let directory = TestFixtures.temporaryDirectory()
+        let store = MacDesktopSettingsStore(directory: directory, now: { Date(timeIntervalSince1970: 1_800_000_000) })
+        let generation = MacConsentGeneration()
+        let wallpaper = DesktopWallpaper(imageURL: TestFixtures.externalURL("daily"))
+        let old = generation.snapshot()
+        generation.invalidate()
+        do {
+            _ = try await store.enableAutomaticTarget(
+                wallpaper, confirmedDisplayIDs: [displayA], expectedAssignments: [],
+                generation: generation, expectedGeneration: old
+            )
+            Issue.record("An event before commit must reject consent")
+        } catch {
+            #expect(error as? MacDesktopApplyError == .preflightExpired)
+        }
+        let unchanged = await store.snapshot()
+        #expect(unchanged.automationMode == .readOnly)
+        #expect(unchanged.assignments.isEmpty)
+
+        let current = generation.snapshot()
+        let committed = try await store.enableAutomaticTarget(
+            wallpaper, confirmedDisplayIDs: [displayA], expectedAssignments: [],
+            generation: generation, expectedGeneration: current
+        )
+        generation.invalidate()
+        #expect(committed.automationMode == .automatic)
+        #expect(committed.assignments.map(\.displayID) == [displayA])
+        #expect((await store.snapshot()).assignments == committed.assignments)
+    }
+
+    @Test("Changed photo generation rejects an otherwise valid settings commit")
+    func photoChangeInvalidatesCommit() async throws {
+        let store = MacDesktopSettingsStore(
+            directory: TestFixtures.temporaryDirectory(),
+            now: { Date(timeIntervalSince1970: 1_800_000_000) }
+        )
+        let displayGeneration = MacConsentGeneration()
+        let photoGeneration = MacConsentGeneration()
+        let photoVersion = photoGeneration.snapshot()
+        photoGeneration.invalidate()
+        do {
+            _ = try await store.enableAutomaticTarget(
+                DesktopWallpaper(imageURL: TestFixtures.externalURL("old-photo")),
+                confirmedDisplayIDs: [displayA], expectedAssignments: [],
+                generation: displayGeneration, expectedGeneration: displayGeneration.snapshot(),
+                photoGeneration: photoGeneration, expectedPhotoGeneration: photoVersion
+            )
+            Issue.record("A different Today photo must invalidate the commit")
+        } catch {
+            #expect(error as? MacDesktopApplyError == .preflightExpired)
+        }
+        let settings = await store.snapshot()
+        #expect(settings.automationMode == .readOnly)
+        #expect(settings.assignments.isEmpty)
+    }
+
+    @Test("Ambiguous display identities cannot authorize a write")
+    func duplicateDisplayIdentityIsRejected() async throws {
+        let a = TestFixtures.screenshot(displayA, imageURL: TestFixtures.externalURL("a"))
+        let system = FakeWallpaperSystem(screens: [a, a])
+        let integration = makeIntegration(
+            directory: TestFixtures.temporaryDirectory(), system: system, observer: FakeEventObserver()
+        )
+        await integration.start()
+        do {
+            _ = try await integration.prepareWallpaperWrite()
+            Issue.record("Duplicate stable IDs must not be accepted")
+        } catch {
+            #expect(error as? MacDesktopApplyError == .preflightMismatch)
+        }
+        #expect(await system.appliedCalls().isEmpty)
+        #expect(integration.snapshot.assignments.isEmpty)
+    }
+
+    @Test("A reorder-only screen notification preserves automatic consent")
+    func reorderEventPreservesConsent() async throws {
+        let a = TestFixtures.screenshot(displayA, imageURL: TestFixtures.externalURL("a"))
+        let b = TestFixtures.screenshot(displayB, imageURL: TestFixtures.externalURL("b"))
+        let system = FakeWallpaperSystem(screens: [a, b])
+        let observer = FakeEventObserver()
+        let integration = makeIntegration(
+            directory: TestFixtures.temporaryDirectory(), system: system, observer: observer
+        )
+        await integration.start()
+        let preflight = try await integration.prepareAutomaticWallpaperWrite()
+        let assignments = integration.snapshot.assignments
+        var publications = 0
+        integration.onSnapshotChange = { _ in publications += 1 }
+        await system.setScreens([b, a])
+        observer.send(.screenParametersChanged)
+        await waitUntil { publications > 0 }
+        try await integration.enableAutomaticUpdates(
+            wallpaper: DesktopWallpaper(imageURL: TestFixtures.externalURL("daily")),
+            preflight: preflight, assignments: assignments
+        )
+        #expect(integration.snapshot.automationMode == .automatic)
+        #expect(Set(integration.snapshot.assignments.map(\.displayID)) == [displayA, displayB])
+        #expect(await system.appliedCalls().isEmpty)
+    }
+
+    @Test("Automatic confirmation accepts reordering but rejects a newly connected display")
+    func automaticConfirmationChecksTopology() async throws {
+        let directory = TestFixtures.temporaryDirectory()
+        let a = TestFixtures.screenshot(displayA, imageURL: TestFixtures.externalURL("a"))
+        let b = TestFixtures.screenshot(displayB, imageURL: TestFixtures.externalURL("b"))
+        let system = FakeWallpaperSystem(screens: [a, b])
+        let observer = FakeEventObserver()
+        let integration = makeIntegration(directory: directory, system: system, observer: observer)
+        await integration.start()
+        let preflight = try await integration.prepareAutomaticWallpaperWrite()
+        let assignments = integration.snapshot.assignments
+        await system.setScreens([b, a])
+        observer.send(.screenParametersChanged)
+        for _ in 0..<10 { await Task.yield() }
+        try await integration.validateAutomaticConfirmation(preflight: preflight, assignments: assignments)
+        await system.setScreens([a])
+        do {
+            try await integration.enableAutomaticUpdates(
+                wallpaper: DesktopWallpaper(imageURL: TestFixtures.externalURL("daily")),
+                preflight: preflight,
+                assignments: assignments
+            )
+            Issue.record("Changed topology must invalidate the confirmation")
+        } catch {
+            #expect(error as? MacDesktopApplyError == .preflightMismatch)
+        }
+        #expect(await system.appliedCalls().isEmpty)
+        #expect(integration.snapshot.automationMode == .readOnly)
+        #expect(integration.snapshot.assignments == assignments)
+    }
+
+    @Test("A successful scoped retry publishes the written display without touching the other")
+    func scopedRetryPublishesSnapshot() async throws {
+        let directory = TestFixtures.temporaryDirectory()
+        let image = try TestFixtures.writeImage(in: directory, named: "retry-daily.png")
+        let system = FakeWallpaperSystem(screens: [
+            TestFixtures.screenshot(displayA, imageURL: image),
+            TestFixtures.screenshot(displayB, imageURL: TestFixtures.externalURL("b"))
+        ])
+        let integration = makeIntegration(directory: directory, system: system, observer: FakeEventObserver())
+        await integration.start()
+        let preflight = try await integration.prepareWallpaperWrite()
+        try await integration.setAutomationEnabled(true, consent: consent(for: preflight))
+        try await integration.setAutomaticOverwriteEnabled(true)
+        try await integration.setDesiredAssignments([displayA: DesktopWallpaper(imageURL: image)])
+        await system.setFailure(DesktopFailure(stage: .applyingWallpaper, kind: .timedOut))
+        try await integration.resumeAutomaticUpdates(for: displayB, wallpaper: DesktopWallpaper(imageURL: image))
+        #expect(integration.snapshot.coordinatorState?.displayState(for: displayB)?.status == .retrying)
+        await system.setFailure(nil)
+        await waitUntil(timeout: .seconds(4)) {
+            integration.snapshot.coordinatorState?.displayState(for: displayB)?.status == .synchronized
+        }
+        #expect(integration.snapshot.coordinatorState?.displayState(for: displayB)?.status == .synchronized)
+        #expect((await system.appliedCalls()).map(\.displayID) == [displayB])
+        #expect(integration.snapshot.appliedWallpaperURLsByDisplay[displayB] == image)
+    }
+
+    @Test("Resuming one display preserves the other display and unknown-wallpaper protection")
+    func resumeOnlySelectedDisplay() async throws {
+        let directory = TestFixtures.temporaryDirectory()
+        let image = try TestFixtures.writeImage(in: directory, named: "daily.png")
+        let system = FakeWallpaperSystem(screens: [
+            TestFixtures.screenshot(displayA, imageURL: TestFixtures.externalURL("a")),
+            TestFixtures.screenshot(displayB, imageURL: TestFixtures.externalURL("b"))
+        ])
+        let integration = makeIntegration(directory: directory, system: system, observer: FakeEventObserver())
+        await integration.start()
+        let preflight = try await integration.prepareWallpaperWrite()
+        try await integration.setAutomationEnabled(true, consent: consent(for: preflight))
+        try await integration.setDesiredAssignments([displayA: DesktopWallpaper(imageURL: image)])
+        try await integration.resumeAutomaticUpdates(for: displayB, wallpaper: DesktopWallpaper(imageURL: image))
+        #expect(await system.appliedCalls().isEmpty)
+        #expect(integration.snapshot.assignments.contains { $0.displayID == displayA && $0.source == .automatic })
+        #expect(integration.snapshot.assignments.contains { $0.displayID == displayB && $0.source == .automatic })
+        #expect(integration.snapshot.guardBlocks.contains { $0.displayID == displayB })
+    }
+
     @Test("Start is read-only and manual apply writes only after consent")
     func manualApply() async throws {
         let directory = TestFixtures.temporaryDirectory()

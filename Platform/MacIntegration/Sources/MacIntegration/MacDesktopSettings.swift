@@ -282,6 +282,30 @@ struct MacGuardContext: Sendable {
 /// and the persistence error is observable. User-visible intent changes
 /// (assignments, mode, protection) throw and do not write wallpaper when they
 /// cannot be persisted.
+/// Serializes an event's invalidation with the atomic settings save. An event
+/// that acquires the lock after the save is a subsequent system event.
+public final class MacConsentGeneration: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: UInt64 = 0
+
+    public init() {}
+
+    public func snapshot() -> UInt64 {
+        lock.withLock { value }
+    }
+
+    public func invalidate() {
+        lock.withLock { value &+= 1 }
+    }
+
+    func commit<T>(expected: UInt64, _ body: () throws -> T) throws -> T {
+        try lock.withLock {
+            guard value == expected else { throw MacDesktopApplyError.preflightExpired }
+            return try body()
+        }
+    }
+}
+
 actor MacDesktopSettingsStore {
     static let fileName = "desktop-settings.json"
     private static let approvalLifetime: TimeInterval = 10 * 60
@@ -407,6 +431,45 @@ actor MacDesktopSettingsStore {
             }
             current.assignments = byDisplay.values
                 .sorted { $0.displayID < $1.displayID }
+        }
+    }
+
+    /// Commits the opt-in and exactly the confirmed assignment changes in one
+    /// settings write. A concurrent assignment edit invalidates the request.
+    func enableAutomaticTarget(
+        _ wallpaper: DesktopWallpaper,
+        confirmedDisplayIDs: Set<DesktopDisplayID>,
+        expectedAssignments: [DesktopDisplayAssignment],
+        generation: MacConsentGeneration,
+        expectedGeneration: UInt64,
+        photoGeneration: MacConsentGeneration? = nil,
+        expectedPhotoGeneration: UInt64? = nil
+    ) throws -> MacDesktopSettings {
+        try generation.commit(expected: expectedGeneration) {
+            let save = {
+                try self.update { current in
+                guard Set(current.assignments) == Set(expectedAssignments) else {
+                    throw MacDesktopApplyError.preflightMismatch
+                }
+                var byDisplay = Dictionary(
+                    uniqueKeysWithValues: current.assignments.map { ($0.displayID, $0) }
+                )
+                let ids = confirmedDisplayIDs.union(
+                    current.assignments.filter { $0.source == .automatic }.map(\.displayID)
+                )
+                for id in ids {
+                    byDisplay[id] = DesktopDisplayAssignment(
+                        displayID: id, wallpaper: wallpaper, source: .automatic
+                    )
+                }
+                current.assignments = byDisplay.values.sorted { $0.displayID < $1.displayID }
+                    current.automationMode = .automatic
+                }
+            }
+            if let photoGeneration, let expectedPhotoGeneration {
+                return try photoGeneration.commit(expected: expectedPhotoGeneration, save)
+            }
+            return try save()
         }
     }
 
@@ -598,12 +661,12 @@ actor MacDesktopSettingsStore {
     }
 
     private func update(
-        _ transform: (inout MacDesktopSettings) -> Void
+        _ transform: (inout MacDesktopSettings) throws -> Void
     ) throws -> MacDesktopSettings {
         ensureLoaded()
         let previous = settings ?? .default
         var next = previous
-        transform(&next)
+        try transform(&next)
         next.schemaVersion = MacDesktopSettings.currentSchemaVersion
         next = Self.sanitized(next)
         do {
