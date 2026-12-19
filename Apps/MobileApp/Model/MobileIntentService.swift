@@ -123,6 +123,18 @@ public actor MobileIntentService {
         try await dataStore.daySnapshot(for: key)
     }
 
+    /// Do not show a replacement record as the photo selected for an Apply handoff.
+    func shortcutSelectionSnapshot(
+        for key: OccurrenceKey,
+        wallpaperID: WallpaperID
+    ) async throws -> MobileDaySnapshot? {
+        guard let snapshot = try await dataStore.daySnapshot(for: key),
+              snapshot.wallpaperID == wallpaperID else {
+            return nil
+        }
+        return snapshot
+    }
+
     /// Resolves canonical source:image ID text to an image-level identifier.
     /// It does not select a date or market occurrence; Apply uses the exact
     /// occurrence-aware reference instead.

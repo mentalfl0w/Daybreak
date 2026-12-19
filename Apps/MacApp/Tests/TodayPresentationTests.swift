@@ -290,6 +290,9 @@ struct TodayPresentationTests {
         #expect(payload.thumbnailURL != nil)
         #expect(payload.originalURL != nil)
         #expect(payload.storyMatch?.story?.id != neighborStory.id)
+        let wrongImage = WallpaperID(source: source, sourceImageID: "different-revision")
+        let stale = await service.cachedPayload(for: occurrence.id, wallpaperID: wrongImage)
+        #expect(stale == nil)
 
         let originalURL = try #require(payload.originalURL)
         let downloadedURL = try await service.downloadOriginal(for: payload)

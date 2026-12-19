@@ -125,6 +125,12 @@ enum MemoryGalleryLayout {
     private static let wideCardFraction: CGFloat = 0.6
     private static let maximumCardWidth: CGFloat = 760
 
+    static func captionBelow(width: CGFloat, height: CGFloat?, photoHeight: CGFloat,
+                             captionHeight: CGFloat, accessibility: Bool) -> Bool {
+        guard !accessibility, !isCompact(viewportWidth: width), let height else { return true }
+        return height >= photoHeight + 2 * verticalInset + captionHeight + 12
+    }
+
     static func isCompact(viewportWidth: CGFloat) -> Bool {
         viewportWidth < wideViewportThreshold
     }

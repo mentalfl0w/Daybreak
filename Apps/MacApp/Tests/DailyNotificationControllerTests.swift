@@ -1063,6 +1063,16 @@ struct DailyNotificationControllerTests {
         #expect(controller.authorization == .notDetermined)
     }
 
+    @Test("Reading notification status does not request authorization")
+    @MainActor
+    func startupStatusReadDoesNotPrompt() async {
+        let sender = FakeDailyNotificationSender(status: .notDetermined)
+        let controller = DailyNotificationController(defaults: NotificationFixtures.defaults(), sender: sender)
+        await controller.refreshPermission()
+        #expect(sender.authorizationRequestCount == 0)
+        #expect(controller.authorization == .notDetermined)
+    }
+
     @Test("Launch preparation never prompts after a denied or authorized app")
     @MainActor
     func preparationSkipsDecidedApps() async {

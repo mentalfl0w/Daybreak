@@ -399,10 +399,21 @@ final class RecapScreenModel {
         await reload()
     }
 
+    func openYear(_ year: Int) async {
+        guard year > 0 else { return }
+        section = .yearly
+        selectedYear = year
+        await reload()
+    }
+
     // MARK: Favorites
 
     func isFavorite(_ wallpaperID: WallpaperID) -> Bool {
         snapshot?.favoriteWallpaperIDs.contains(wallpaperID) ?? false
+    }
+
+    func reportMissingFavorite() {
+        actionMessage = MacLocalizedString.resolve("这台设备没有这张收藏照片", locale: WallpaperInterfaceLocale.current)
     }
 
     func addFavorite(_ wallpaperID: WallpaperID) async {

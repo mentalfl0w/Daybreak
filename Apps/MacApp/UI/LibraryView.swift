@@ -49,22 +49,90 @@ struct LibraryView: View {
     /// The recap engine powers the dedicated recap mode.
     let recap: RecapScreenModel
     let appModel: AppModel
+    @Binding private var favoritePhoto: WallpaperID?
+    @Binding private var pendingFullPhoto: DaybreakWidgetDestination?
+    @Binding private var pendingRecapDetail: Bool
+    @Binding private var annualReturnYear: Int?
+    private let navigationVersion: Int
+    @Binding private var readingAnchor: String?
+    @Binding private var showingLinkedTodayPhoto: Bool
+    private let onGoToLatestToday: () -> Void
+    private let onOpenDestination: (DaybreakWidgetDestination) -> Void
+    private let onOpenSyncSettings: () -> Void
     @Environment(\.locale) private var locale
 
     private let externalMode: Binding<LibraryBrowseMode>?
     @State private var internalMode: LibraryBrowseMode
-    @State private var isSearchPresented = false
+    @Binding private var isSearchPresented: Bool
+    @Binding private var isRecapDetailPresented: Bool
+    @Binding private var recapDetailItems: [MemoryGalleryItem]?
+    @State private var isLinkSheetPresented = false
+    @State private var viewedPhoto: MemoryGalleryItem?
+    @State private var viewerItems: [MemoryGalleryItem] = []
+    @Binding private var showCompactDetail: Bool
+    @Binding private var returnToDetailAfterSearch: Bool
+    @Binding private var returnToRecapAfterSearch: Bool
+    @Binding private var searchOrigin: WallpaperOccurrence?
+    @State private var detailHistory: [(occurrence: WallpaperOccurrence, anchor: String?)] = []
+    @State private var searchReadingAnchor: String?
+    @State private var searchOriginMarket: Market?
+    private struct SearchLevel {
+        let query: String
+        let filter: LibrarySearchFilter
+        let market: Market?
+        let favoritesOnly: Bool
+        let year: Int?
+        let occurrence: WallpaperOccurrence?
+        let anchor: String?
+        let compactDetail: Bool
+    }
+    @State private var previousSearches: [SearchLevel] = []
+    @State private var restoreGalleryFocus = false
 
     init(
         model: LibraryModel,
         recap: RecapScreenModel,
         appModel: AppModel,
+        favoritePhoto: Binding<WallpaperID?> = .constant(nil),
+        pendingFullPhoto: Binding<DaybreakWidgetDestination?> = .constant(nil),
+        pendingRecapDetail: Binding<Bool> = .constant(false),
+        annualReturnYear: Binding<Int?> = .constant(nil),
+        navigationVersion: Int = 0,
+        readingAnchor: Binding<String?> = .constant(nil),
+        searchPresented: Binding<Bool> = .constant(false),
+        compactDetail: Binding<Bool> = .constant(false),
+        returnToDetail: Binding<Bool> = .constant(false),
+        returnToRecap: Binding<Bool> = .constant(false),
+        searchOrigin: Binding<WallpaperOccurrence?> = .constant(nil),
+        recapDetailPresented: Binding<Bool> = .constant(false),
+        recapItems: Binding<[MemoryGalleryItem]?> = .constant(nil),
+        showingLinkedTodayPhoto: Binding<Bool> = .constant(false),
+        onGoToLatestToday: @escaping () -> Void = {},
+        onOpenDestination: @escaping (DaybreakWidgetDestination) -> Void = { _ in },
+        onOpenSyncSettings: @escaping () -> Void = {},
         initialMode: LibraryBrowseMode = .gallery,
         mode: Binding<LibraryBrowseMode>? = nil,
     ) {
         self.model = model
         self.recap = recap
         self.appModel = appModel
+        self._favoritePhoto = favoritePhoto
+        self._pendingFullPhoto = pendingFullPhoto
+        self._pendingRecapDetail = pendingRecapDetail
+        self._annualReturnYear = annualReturnYear
+        self.navigationVersion = navigationVersion
+        self._readingAnchor = readingAnchor
+        self._isSearchPresented = searchPresented
+        self._showCompactDetail = compactDetail
+        self._returnToDetailAfterSearch = returnToDetail
+        self._returnToRecapAfterSearch = returnToRecap
+        self._searchOrigin = searchOrigin
+        self._isRecapDetailPresented = recapDetailPresented
+        self._recapDetailItems = recapItems
+        self._showingLinkedTodayPhoto = showingLinkedTodayPhoto
+        self.onGoToLatestToday = onGoToLatestToday
+        self.onOpenDestination = onOpenDestination
+        self.onOpenSyncSettings = onOpenSyncSettings
         self.externalMode = mode
         self._internalMode = State(initialValue: initialMode)
     }
@@ -109,6 +177,11 @@ struct LibraryView: View {
 
                 marketMenu
 
+                Button {
+                    isLinkSheetPresented = true
+                } label: {
+                    Label("打开 Daybreak 链接…", systemImage: "link")
+                }
 
                 Button {
                     revealSourceToday()
@@ -154,7 +227,7 @@ struct LibraryView: View {
         // currently on screen.
         .task {
             await model.load()
-            if recap.monthlyRecap == nil || !recapMonthMatchesSelection {
+            if recap.monthlyRecap == nil && modeBinding.wrappedValue != .recap {
                 await syncRecapMonth()
             } else {
                 // Refresh favorite/protection statistics after Storage or a
@@ -162,8 +235,79 @@ struct LibraryView: View {
                 await recap.reload()
             }
         }
+        .onChange(of: isSearchPresented) { _, presented in
+            if !presented { previousSearches.removeAll() }
+        }
         .onChange(of: model.monthKey) { _, _ in
+            guard modeBinding.wrappedValue != .recap else { return }
             Task { await syncRecapMonth() }
+        }
+        .onChange(of: model.selection) { old, new in
+            guard let new else { return }
+            if old?.day.id != new.day.id || old?.payload?.wallpaperID != new.payload?.wallpaperID {
+                showCompactDetail = true
+            }
+        }
+        .onChange(of: navigationVersion) {
+            viewedPhoto = nil
+            detailHistory = []
+        }
+        .onChange(of: pendingRecapDetail, initial: true) { _, pending in
+            guard pending else { return }
+            recapDetailItems = recapItemsForSelection()
+            pendingRecapDetail = false
+            isRecapDetailPresented = true
+        }
+        .sheet(isPresented: $isLinkSheetPresented) {
+            OpenDaybreakLinkSheet(onOpen: onOpenDestination)
+        }
+        .photoViewerOverlay(item: viewerBinding(inRecap: false), content: fullPhotoViewer)
+        .sheet(isPresented: $isRecapDetailPresented) {
+            NavigationStack {
+                ScrollView {
+                    detailRail
+                        .scrollTargetLayout()
+                        .padding(28)
+                }
+                .scrollPosition(id: $readingAnchor)
+                .frame(minWidth: 480, minHeight: 480)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("返回") {
+                            if let previous = detailHistory.popLast() {
+                                readingAnchor = previous.anchor
+                                Task {
+                                    await model.reveal(
+                                        key: previous.occurrence.id,
+                                        wallpaperID: previous.occurrence.wallpaperID
+                                    )
+                                }
+                            } else {
+                                isRecapDetailPresented = false
+                            }
+                        }
+                    }
+                }
+            }
+            .photoViewerOverlay(item: viewerBinding(inRecap: true), content: fullPhotoViewer)
+        }
+        .onChange(of: isRecapDetailPresented) { viewedPhoto = nil }
+        .alert("这张照片的记录已变更", isPresented: Binding(
+            get: { model.changedPhoto != nil },
+            set: { if !$0 { model.dismissChangedPhoto() } }
+        )) {
+            Button("取消", role: .cancel) { model.dismissChangedPhoto() }
+            Button("查看新版") {
+                guard let occurrence = model.changedPhoto else { return }
+                model.dismissChangedPhoto()
+                Task {
+                    await model.reveal(key: occurrence.id, wallpaperID: occurrence.wallpaperID)
+                    if modeBinding.wrappedValue == .recap, model.selection?.payload != nil {
+                        recapDetailItems = recapItemsForSelection()
+                        isRecapDetailPresented = true
+                    }
+                }
+            }
         }
         .focusedSceneValue(\.refreshLocalLibrary, refreshLocalLibrary)
         // A completed apply may have downloaded a previously missing original;
@@ -195,6 +339,10 @@ struct LibraryView: View {
         } message: { action in
             Text(action.message)
         }
+        .environment(\.daybreakActivitySuppressed,
+                     isLinkSheetPresented || model.changedPhoto != nil || recap.pendingCleanup != nil
+                     || appModel.isPreparingConsent || appModel.pendingWallpaperConfirmation != nil
+                     || appModel.isApplyingWallpaper)
     }
 
     private var recapCleanupBinding: Binding<Bool> {
@@ -250,9 +398,13 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var browserTitle: some View {
-        if isSearchPresented || model.hasSearchQuery {
-            Text("搜索")
-                .font(.title2.weight(.semibold))
+        if isSearchPresented {
+            if !previousSearches.isEmpty {
+                Button("返回上次搜索", action: restorePreviousSearch)
+            } else {
+                Text("搜索")
+                    .font(.title2.weight(.semibold))
+            }
         } else {
             switch modeBinding.wrappedValue {
             case .gallery: galleryTitleBlock
@@ -264,7 +416,7 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var browserControls: some View {
-        if isSearchPresented || model.hasSearchQuery {
+        if isSearchPresented {
             searchFilterPicker
         } else {
             switch modeBinding.wrappedValue {
@@ -289,6 +441,16 @@ struct LibraryView: View {
                 Label("仅收藏", systemImage: "heart.fill")
             }
             .toggleStyle(.button)
+            Picker("来源年", selection: Binding(
+                get: { model.searchYear },
+                set: { model.setSearchYear($0) }
+            )) {
+                Text("全部年份").tag(Optional<Int>.none)
+                ForEach(model.availableSearchYears, id: \.self) { year in
+                    Text(String(year)).tag(Optional(year))
+                }
+            }
+            .frame(width: 120)
         }
     }
 
@@ -319,7 +481,6 @@ struct LibraryView: View {
             } else {
                 ForEach(marketMenuOptions, id: \.self) { market in
                     Button {
-                        appModel.selectMarket(.explicit(market))
                         model.updateMarket(market)
                     } label: {
                         let name = LocalePresentation.marketName(for: market, in: locale)
@@ -330,6 +491,10 @@ struct LibraryView: View {
                         }
                     }
                 }
+            }
+            Divider()
+            Button("将当前地区设为每日来源") {
+                appModel.selectMarket(.explicit(model.market))
             }
         } label: {
             Label("地区", systemImage: "globe")
@@ -355,7 +520,10 @@ struct LibraryView: View {
     private var searchFilterBinding: Binding<LibrarySearchFilter> {
         Binding(
             get: { model.searchFilter },
-            set: { model.setSearchFilter($0) }
+            set: {
+                model.setSearchMarket($0 == .currentMarket ? model.market : nil)
+                model.setSearchFilter($0)
+            }
         )
     }
 
@@ -366,12 +534,46 @@ struct LibraryView: View {
         )
     }
 
+    private func restorePreviousSearch() {
+        guard let level = previousSearches.popLast() else { return }
+        model.setSearchMarket(level.market)
+        model.setSearchFilter(level.filter)
+        model.setSearchFavoritesOnly(level.favoritesOnly)
+        model.setSearchYear(level.year)
+        model.setSearchQuery(level.query)
+        readingAnchor = level.anchor
+        showCompactDetail = level.compactDetail
+        if let occurrence = level.occurrence {
+            Task { await model.reveal(key: occurrence.id, wallpaperID: occurrence.wallpaperID) }
+        }
+    }
+
     private var searchPresentationBinding: Binding<Bool> {
         Binding(
             get: { isSearchPresented },
             set: { isPresented in
+                if !isPresented && !previousSearches.isEmpty {
+                    restorePreviousSearch()
+                    return
+                }
                 isSearchPresented = isPresented
-                if !isPresented { model.setSearchQuery("") }
+                if !isPresented {
+                    if let occurrence = searchOrigin {
+                        searchOrigin = nil
+                        Task {
+                            await model.reveal(key: occurrence.id, wallpaperID: occurrence.wallpaperID)
+                        }
+                    } else if let market = searchOriginMarket {
+                        model.updateMarket(market)
+                    }
+                    searchOriginMarket = nil
+                    readingAnchor = searchReadingAnchor
+                    searchReadingAnchor = nil
+                    if returnToRecapAfterSearch { isRecapDetailPresented = true }
+                    if returnToDetailAfterSearch { showCompactDetail = true }
+                    returnToRecapAfterSearch = false
+                    returnToDetailAfterSearch = false
+                }
             }
         )
     }
@@ -425,12 +627,35 @@ struct LibraryView: View {
                 Divider()
             }
             if let message = model.message {
-                notice(
-                    text: message,
-                    systemImage: "heart.fill",
-                    tint: .pink,
-                    showsRetry: false
-                )
+                if model.missingPhotoKey != nil {
+                    HStack {
+                        Text(message)
+                        Spacer()
+                        if showingLinkedTodayPhoto {
+                            Button("查看最新") { onGoToLatestToday() }
+                        }
+                        Button("重试") {
+                            Task {
+                                await model.retryMissingPhoto()
+                                if modeBinding.wrappedValue == .recap, model.selection?.payload != nil {
+                                    recapDetailItems = recapItemsForSelection()
+                                    isRecapDetailPresented = true
+                                }
+                            }
+                        }
+                        Button("同步设置") { onOpenSyncSettings() }
+                        Button("关闭") { model.dismissMessages() }
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 10)
+                } else {
+                    notice(
+                        text: message,
+                        systemImage: "heart.fill",
+                        tint: .pink,
+                        showsRetry: false
+                    )
+                }
                 Divider()
             }
             if let error = recap.actionError {
@@ -507,7 +732,7 @@ struct LibraryView: View {
     // MARK: Content
 
     private var showsRecap: Bool {
-        !isSearchPresented && !model.hasSearchQuery && modeBinding.wrappedValue == .recap
+        !isSearchPresented && modeBinding.wrappedValue == .recap
     }
 
     @ViewBuilder
@@ -515,9 +740,35 @@ struct LibraryView: View {
         if showsRecap {
             RecapView(
                 model: recap,
-                onOpenOccurrence: { occurrenceID in
-                    modeBinding.wrappedValue = .gallery
-                    Task { await model.reveal(date: occurrenceID.localDate, market: occurrenceID.market) }
+                favoritePhoto: $favoritePhoto,
+                preferredMarket: appModel.market,
+                navigationVersion: navigationVersion,
+                annualReturnYear: $annualReturnYear,
+                selectedPhoto: model.selection?.payload?.occurrence,
+                onOpenPhoto: { item, items in
+                    guard let key = item.occurrenceID else { return }
+                    detailHistory = []
+                    recapDetailItems = items
+                    isRecapDetailPresented = true
+                    Task { await model.reveal(key: key, wallpaperID: item.wallpaperID) }
+                },
+                onSearchYear: { year in
+                    searchOrigin = model.selection?.payload?.occurrence
+                    searchOriginMarket = model.market
+                    searchReadingAnchor = readingAnchor
+                    model.setSearchMarket(recap.marketFilter)
+                    model.setSearchFilter(recap.marketFilter == nil ? .allMarkets : .currentMarket)
+                    model.setSearchFavoritesOnly(true)
+                    model.setSearchYear(year)
+                    model.setSearchQuery("")
+                    showCompactDetail = false
+                    isSearchPresented = true
+                },
+                onOpenOccurrence: { occurrenceID, wallpaperID in
+                    detailHistory = []
+                    recapDetailItems = recapItemsForSelection(selectedID: wallpaperID)
+                    isRecapDetailPresented = true
+                    Task { await model.reveal(key: occurrenceID, wallpaperID: wallpaperID) }
                 },
                 onOpenCalendar: {
                     model.goToMonth(year: recap.selectedYear, month: recap.selectedMonth)
@@ -526,9 +777,17 @@ struct LibraryView: View {
                 onOpenGallery: {
                     model.goToMonth(year: recap.selectedYear, month: recap.selectedMonth)
                     modeBinding.wrappedValue = .gallery
+                },
+                onDownloadFavorite: { id in
+                    guard let entry = recap.favoriteEntry(for: id),
+                          let occurrence = recap.latestOccurrence(for: entry),
+                          let payload = await model.service.cachedPayload(
+                              for: occurrence.id, wallpaperID: id
+                          ) else { return }
+                    _ = await model.downloadOriginal(for: payload)
                 }
             )
-        } else if !isSearchPresented && !model.hasSearchQuery && model.month == nil {
+        } else if !isSearchPresented && model.month == nil {
             if model.selection != nil || model.isLoadingSelection {
                 ScrollView {
                     detailRail
@@ -574,10 +833,12 @@ struct LibraryView: View {
 
                 ScrollView {
                     detailRail
+                        .scrollTargetLayout()
                         .padding(.horizontal, 22)
                         .padding(.top, 24)
                         .padding(.bottom, 36)
                 }
+                .scrollPosition(id: $readingAnchor)
                 .frame(width: 332)
             }
         }
@@ -587,19 +848,26 @@ struct LibraryView: View {
     private var compactLayout: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                browserColumn
-
-                if showsDetailRail {
-                    Divider()
-
+                if showCompactDetail && showsDetailRail {
+                    Button {
+                        restoreGalleryFocus = true
+                        showCompactDetail = false
+                    } label: {
+                        Label("返回列表", systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.borderless)
                     detailRail
                         .frame(maxWidth: 640, alignment: .leading)
+                } else {
+                    browserColumn
                 }
             }
+            .scrollTargetLayout()
             .padding(.horizontal, 28)
             .padding(.top, 24)
             .padding(.bottom, 36)
         }
+        .scrollPosition(id: showCompactDetail ? $readingAnchor : .constant(nil))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -607,19 +875,163 @@ struct LibraryView: View {
         model.selection != nil || model.isLoadingSelection
     }
 
+    private func recapItemsForSelection(selectedID: WallpaperID? = nil) -> [MemoryGalleryItem] {
+        if recap.section == .favorites, let favorites = recap.favoriteRecap {
+            let selectedID = selectedID ?? model.selection?.payload?.wallpaperID
+            let month = favorites.months.first { month in
+                selectedID.map { month.imageIDs.contains($0) } ?? false
+            }
+            let entries = favorites.entries.filter { entry in
+                if let month { return month.imageIDs.contains(entry.wallpaperID) }
+                return !entry.isDated
+            }
+            return entries.map { entry in
+                let occurrence = recap.latestOccurrence(for: entry)
+                return MemoryGalleryItem(
+                    favorite: entry,
+                    dateText: RecapCopy.favoriteDateRange(entry),
+                    title: occurrence.flatMap { recap.title(for: $0) } ?? recap.title(for: entry.wallpaperID),
+                    sourceText: RecapCopy.marketsLabel(entry.markets, in: locale),
+                    isFavorite: recap.isFavorite(entry.wallpaperID),
+                    occurrences: entry.occurrences.map {
+                        MemoryGalleryOccurrence(
+                            id: $0.id,
+                            dateText: $0.localDate.iso8601,
+                            sourceText: RecapCopy.marketLabel($0.market, in: locale),
+                            title: recap.title(for: $0)
+                        )
+                    }
+                )
+            }
+        }
+        let occurrences = GalleryOccurrenceSelector.uniqueSorted(
+            recap.monthlyRecap?.days.flatMap(\.occurrences) ?? [],
+            preferredMarket: recap.marketFilter
+        )
+        return occurrences.map(recapPhotoItem)
+    }
+
+    private func recapPhotoItem(_ occurrence: WallpaperOccurrence) -> MemoryGalleryItem {
+        MemoryGalleryItem(
+            id: occurrence.id.description,
+            occurrenceID: occurrence.id,
+            wallpaperID: occurrence.wallpaperID,
+            dateText: occurrence.localDate.iso8601,
+            title: recap.title(for: occurrence),
+            sourceText: LocalePresentation.marketName(for: occurrence.market, in: locale),
+            isFavorite: recap.isFavorite(occurrence.wallpaperID)
+        )
+    }
+
+    private func viewerBinding(inRecap: Bool) -> Binding<MemoryGalleryItem?> {
+        Binding(
+            get: { isRecapDetailPresented == inRecap ? viewedPhoto : nil },
+            set: { viewedPhoto = $0 }
+        )
+    }
+
+    private func fullPhotoViewer(_ item: MemoryGalleryItem, close: @escaping () -> Void) -> FullPhotoViewer {
+        FullPhotoViewer(
+            items: viewerItems,
+            initial: item,
+            urls: { id in
+                (thumbnail: recap.thumbnailURL(for: id), original: recap.originalURL(for: id))
+            },
+            isFavorite: { recap.isFavorite($0) },
+            toggleFavorite: { id in Task { await model.toggleFavorite(id) } },
+            download: { id in
+                guard let occurrence = viewerItems.first(where: { $0.wallpaperID == id })?.occurrenceID,
+                      let payload = await model.service.cachedPayload(for: occurrence, wallpaperID: id)
+                else { return }
+                _ = await model.downloadOriginal(for: payload)
+            },
+            onSelect: { item in
+                guard let key = item.occurrenceID else { return }
+                Task { await model.reveal(key: key, wallpaperID: item.wallpaperID) }
+            },
+            onClose: close
+        )
+    }
+
     private var detailRail: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if showingLinkedTodayPhoto {
+                Button("查看最新") { onGoToLatestToday() }
+            }
+            if let previous = detailHistory.last {
+                Button("返回上一张") {
+                    detailHistory.removeLast()
+                    readingAnchor = previous.anchor
+                    Task {
+                        await model.reveal(
+                            key: previous.occurrence.id,
+                            wallpaperID: previous.occurrence.wallpaperID
+                        )
+                    }
+                }
+            }
+            if isRecapDetailPresented, let occurrence = model.selection?.payload?.occurrence {
+                Button("在日历中查看") {
+                    isRecapDetailPresented = false
+                    model.updateMarket(occurrence.market)
+                    modeBinding.wrappedValue = .calendar
+                    Task { await model.reveal(key: occurrence.id, wallpaperID: occurrence.wallpaperID) }
+                }
+            }
             Text("日期详情")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-            LibraryDetailPanel(model: model, recap: recap, appModel: appModel)
+            LibraryDetailPanel(
+                model: model,
+                recap: recap,
+                appModel: appModel,
+                pendingFullPhoto: $pendingFullPhoto,
+                collection: isRecapDetailPresented ? recapDetailItems : nil,
+                viewedPhoto: $viewedPhoto,
+                viewerItems: $viewerItems,
+                activityEnabled: !isSearchPresented && !isLinkSheetPresented
+                    && model.changedPhoto == nil && recap.pendingCleanup == nil
+                    && !appModel.isPreparingConsent && appModel.pendingWallpaperConfirmation == nil
+                    && !appModel.isApplyingWallpaper,
+                onOpenHistory: { occurrence in
+                    if let current = model.selection?.payload?.occurrence {
+                        detailHistory.append((occurrence: current, anchor: readingAnchor))
+                        readingAnchor = nil
+                    }
+                    Task { await model.reveal(key: occurrence.id, wallpaperID: occurrence.wallpaperID) }
+                }
+            ) { query in
+                if isSearchPresented {
+                    previousSearches.append(SearchLevel(
+                        query: model.searchQuery, filter: model.searchFilter,
+                        market: model.searchMarket ?? model.market,
+                        favoritesOnly: model.searchFavoritesOnly, year: model.searchYear,
+                        occurrence: model.selection?.payload?.occurrence, anchor: readingAnchor,
+                        compactDetail: showCompactDetail
+                    ))
+                } else {
+                    searchOrigin = model.selection?.payload?.occurrence
+                    searchOriginMarket = model.market
+                    searchReadingAnchor = readingAnchor
+                    returnToRecapAfterSearch = isRecapDetailPresented
+                    returnToDetailAfterSearch = showCompactDetail
+                }
+                model.setSearchMarket(nil)
+                model.setSearchFilter(.allMarkets)
+                model.setSearchYear(nil)
+                model.setSearchFavoritesOnly(false)
+                model.setSearchQuery(query)
+                isRecapDetailPresented = false
+                showCompactDetail = false
+                isSearchPresented = true
+            }
         }
     }
 
     @ViewBuilder
     private var browserColumn: some View {
-        if isSearchPresented || model.hasSearchQuery {
-            LibrarySearchResultsView(model: model)
+        if isSearchPresented {
+            LibrarySearchResultsView(model: model, onSelect: { showCompactDetail = true })
         } else {
             switch modeBinding.wrappedValue {
             case .gallery:
@@ -708,7 +1120,13 @@ struct LibraryView: View {
         VStack(alignment: .leading, spacing: 20) {
 
 
-            if model.galleryItems.isEmpty {
+            if model.originalsOnly && model.isVerifyingOriginals {
+                ProgressView("正在检查本机原图…")
+            } else if model.originalsOnly && model.visibleGalleryItems.isEmpty {
+                emptyOriginals
+            } else if model.scope == .favorites && model.visibleGalleryItems.isEmpty && recap.favoriteImageCount > 0 {
+                otherFavorites
+            } else if model.galleryItems.isEmpty {
                 emptyGallery
             } else if model.visibleGalleryItems.isEmpty {
                 emptyFavorites
@@ -735,8 +1153,11 @@ struct LibraryView: View {
                                         model: model,
                                         item: item,
                                         isSelected: isSelected(item),
+                                        restoreFocus: $restoreGalleryFocus,
                                         onSelect: {
-                                            Task { await model.selectGalleryItem(item.id) }
+                                            detailHistory = []
+                                            showCompactDetail = true
+                                            Task { await model.selectGalleryItem(item.occurrence) }
                                         }
                                     )
                                 }
@@ -811,15 +1232,22 @@ struct LibraryView: View {
     }
 
     private var scopePicker: some View {
-        Picker("范围", selection: scopeBinding) {
-            Text("全部").tag(LibraryScope.all)
-            Text("收藏").tag(LibraryScope.favorites)
+        HStack {
+            Picker("范围", selection: scopeBinding) {
+                Text("全部").tag(LibraryScope.all)
+                Text("收藏").tag(LibraryScope.favorites)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 136)
+            .help("显示全部记录或只显示收藏图片")
+            .accessibilityLabel("图库范围")
+            Toggle("本机有原图", isOn: Binding(
+                get: { model.originalsOnly },
+                set: { model.setOriginalsOnly($0) }
+            ))
+            .toggleStyle(.button)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .frame(width: 136)
-        .help("显示全部记录或只显示收藏图片")
-        .accessibilityLabel("图库范围")
     }
 
     private var galleryColumns: [GridItem] {
@@ -827,8 +1255,8 @@ struct LibraryView: View {
     }
 
     private func isSelected(_ item: LibraryGalleryItem) -> Bool {
-        model.selectedDate == item.date
-            && model.monthKey == LibraryMonthKey(containing: item.date)
+        model.selection?.payload?.key == item.occurrence.id
+            && model.selection?.payload?.wallpaperID == item.wallpaperID
     }
 
     private var emptyGallery: some View {
@@ -845,6 +1273,35 @@ struct LibraryView: View {
                 Task { await model.load() }
             }
         )
+    }
+
+    private var emptyOriginals: some View {
+        emptyState(
+            systemImage: "photo.badge.exclamationmark",
+            title: "没有符合条件的本机原图",
+            message: "缩略图和其他设备上的原图不计入此筛选。",
+            primaryTitle: "清除原图筛选",
+            primaryAction: { model.setOriginalsOnly(false) }
+        )
+    }
+
+    private var otherFavorites: some View {
+        VStack(spacing: 12) {
+            if let favorites = recap.favoriteRecap, favorites.undatedFavoriteImageCount == favorites.entries.count {
+                Text("已收藏 \(favorites.undatedFavoriteImageCount) 张，暂无来源日期")
+                    .font(.title3.weight(.semibold))
+            } else {
+                Text("当前地区没有匹配的收藏")
+                    .font(.title3.weight(.semibold))
+            }
+            Text("其他地区或无日期的收藏可在收藏回顾中查看。")
+                .foregroundStyle(.secondary)
+            Button("打开收藏回顾") {
+                recap.selectSection(.favorites)
+                modeBinding.wrappedValue = .recap
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private var emptyFavorites: some View {
@@ -1039,6 +1496,7 @@ struct LibraryView: View {
                     day: day,
                     isSelected: model.selectedDate == day.date,
                     onSelect: {
+                        showCompactDetail = true
                         Task { await model.selectDate(day.date) }
                     }
                 )
@@ -1131,8 +1589,11 @@ private struct LibraryGalleryCell: View {
     let model: LibraryModel
     let item: LibraryGalleryItem
     let isSelected: Bool
+    @Binding var restoreFocus: Bool
     let onSelect: () -> Void
 
+    @FocusState private var focused: Bool
+    @AccessibilityFocusState private var accessibilityFocused: Bool
     @State private var image: NSImage?
     @State private var didAttempt = false
     @State private var isHovering = false
@@ -1146,6 +1607,15 @@ private struct LibraryGalleryCell: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focused($focused)
+        .accessibilityFocused($accessibilityFocused)
+        .onAppear {
+            if restoreFocus && isSelected {
+                focused = true
+                accessibilityFocused = true
+                restoreFocus = false
+            }
+        }
         .onHover { hovering in
             isHovering = hovering
         }
@@ -1582,6 +2052,15 @@ private struct LibraryDetailPanel: View {
     let model: LibraryModel
     let recap: RecapScreenModel
     let appModel: AppModel
+    @Binding var pendingFullPhoto: DaybreakWidgetDestination?
+    let collection: [MemoryGalleryItem]?
+    @Binding var viewedPhoto: MemoryGalleryItem?
+    @Binding var viewerItems: [MemoryGalleryItem]
+    let activityEnabled: Bool
+    let onOpenHistory: (WallpaperOccurrence) -> Void
+    let onSearch: (String) -> Void
+    @FocusState private var photoFocused: Bool
+    @AccessibilityFocusState private var photoAccessibilityFocused: Bool
     @Environment(\.locale) private var locale
 
     var body: some View {
@@ -1634,6 +2113,39 @@ private struct LibraryDetailPanel: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
+        .daybreakActivity(occurrence: model.selection?.payload?.occurrence, active: activityEnabled && viewedPhoto == nil)
+        .onChange(of: viewedPhoto) { _, item in
+            if item == nil {
+                photoFocused = true
+                photoAccessibilityFocused = true
+            }
+        }
+        .task(id: "\(String(describing: pendingFullPhoto))-\(String(describing: model.selection?.payload?.wallpaperID))") {
+            guard case let .photo(key, wallpaperID, _) = pendingFullPhoto,
+                  let payload = model.selection?.payload,
+                  payload.key == key,
+                  payload.wallpaperID == wallpaperID else { return }
+            pendingFullPhoto = nil
+            openPhoto(payload.occurrence)
+        }
+    }
+
+    private func openPhoto(_ occurrence: WallpaperOccurrence) {
+        let item = photoItem(occurrence)
+        let items = collection ?? (model.hasSearchQuery
+            ? searchPhotos(selected: item)
+            : model.visibleGalleryItems.map { photoItem($0.occurrence) })
+        let match = items.first {
+            $0.occurrenceID == item.occurrenceID && $0.wallpaperID == item.wallpaperID
+        } ?? items.first { $0.wallpaperID == item.wallpaperID }
+        viewerItems = match == nil ? [item] : items
+        viewedPhoto = match.map {
+            MemoryGalleryItem(
+                id: $0.id, occurrenceID: item.occurrenceID, wallpaperID: item.wallpaperID,
+                dateText: item.dateText, title: item.title, sourceText: item.sourceText,
+                isFavorite: item.isFavorite, occurrences: $0.occurrences
+            )
+        } ?? item
     }
 
     private var emptySelection: some View {
@@ -1670,7 +2182,21 @@ private struct LibraryDetailPanel: View {
 
     private func observedDetail(day: TimelineDay, payload: TodayPayload) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            LibraryDetailImage(model: model, payload: payload)
+            Button {
+                openPhoto(payload.occurrence)
+            } label: {
+                LibraryDetailImage(model: model, payload: payload)
+            }
+            .buttonStyle(.plain)
+            .focusable()
+            .focused($photoFocused)
+            .accessibilityFocused($photoAccessibilityFocused)
+            .onKeyPress(.space) {
+                openPhoto(payload.occurrence)
+                return .handled
+            }
+            .help("查看完整照片")
+            .accessibilityLabel("查看完整照片")
 
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("\(libraryLongDate(payload.sourceDate)) · \(libraryWeekday(payload.sourceDate))")
@@ -1688,9 +2214,7 @@ private struct LibraryDetailPanel: View {
                     )
             }
 
-            Text(payloadTitle(payload))
-                .font(.title3.weight(.semibold))
-                .textSelection(.enabled)
+            TimelineSearchText(payloadTitle(payload), style: .title3, weight: .semibold, search: onSearch)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let copyright = payload.copyright, !copyright.isEmpty {
@@ -1716,12 +2240,84 @@ private struct LibraryDetailPanel: View {
 
             Divider()
             storySection(payload: payload)
+            HStack {
+                Button("在时光中查找") { onSearch(payload.title ?? "") }
+                PhotoMoreMenu(occurrence: payload.occurrence)
+            }
+            pastYearsSection(payload: payload)
             Divider()
             provenanceSection(payload: payload)
 
             if !otherRegionOccurrences(excluding: payload).isEmpty {
                 Divider()
                 otherRegionDayRecords(excluding: payload)
+            }
+        }
+    }
+
+    private func searchPhotos(selected: MemoryGalleryItem) -> [MemoryGalleryItem] {
+        let groups = Dictionary(grouping: model.searchResults, by: { $0.occurrence.wallpaperID })
+        var seen = Set<WallpaperID>()
+        return model.searchResults.compactMap { result in
+            let id = result.occurrence.wallpaperID
+            guard seen.insert(id).inserted, let group = groups[id] else { return nil }
+            let sources = group.map { hit in
+                let occurrence = hit.occurrence
+                return MemoryGalleryOccurrence(
+                    id: occurrence.id, dateText: occurrence.localDate.iso8601,
+                    sourceText: LocalePresentation.marketName(for: occurrence.market, in: locale),
+                    title: recap.title(for: occurrence)
+                )
+            }
+            let primary = sources.first { $0.id == selected.occurrenceID } ?? sources[0]
+            return MemoryGalleryItem(
+                id: id.description, occurrenceID: primary.id, wallpaperID: id,
+                dateText: primary.dateText, title: primary.title, sourceText: primary.sourceText,
+                isFavorite: recap.isFavorite(id), occurrences: sources
+            )
+        }
+    }
+
+    private func photoItem(_ occurrence: WallpaperOccurrence) -> MemoryGalleryItem {
+        MemoryGalleryItem(
+            id: occurrence.id.description,
+            occurrenceID: occurrence.id,
+            wallpaperID: occurrence.wallpaperID,
+            dateText: occurrence.localDate.iso8601,
+            title: recap.title(for: occurrence),
+            sourceText: LocalePresentation.marketName(for: occurrence.market, in: locale),
+            isFavorite: recap.isFavorite(occurrence.wallpaperID)
+        )
+    }
+
+    @ViewBuilder
+    private func pastYearsSection(payload: TodayPayload) -> some View {
+        if let snapshot = recap.snapshot {
+            let matches = GalleryOccurrenceSelector.onThisDay(
+                OccurrenceIndex.latest(snapshot.occurrences),
+                sourceDate: payload.sourceDate,
+                preferredMarket: payload.market
+            )
+            if !matches.isEmpty {
+                MemoryStackView(
+                    items: matches.map(photoItem),
+                    title: "往年这一天",
+                    artwork: { item, size in
+                        AnyView(RecapThumbnail(
+                            url: recap.originalURL(for: item.wallpaperID),
+                            fallbackURL: recap.thumbnailURL(for: item.wallpaperID),
+                            maxPixelSize: Int(size.rounded(.up)),
+                            cornerRadius: 14
+                        ))
+                    },
+                    onOpen: { item in
+                        guard let key = item.occurrenceID,
+                              let occurrence = matches.first(where: {
+                                  $0.id == key && $0.wallpaperID == item.wallpaperID
+                              }) else { return }
+                        onOpenHistory(occurrence)
+                    }
+                )
             }
         }
     }
@@ -1947,14 +2543,10 @@ private struct LibraryDetailPanel: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let headline, !headline.isEmpty {
-                    Text(headline)
-                        .font(.callout)
-                        .textSelection(.enabled)
+                    TimelineSearchText(headline, style: .callout, search: onSearch)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if let title, !title.isEmpty {
-                    Text(title)
-                        .font(.callout.weight(.semibold))
-                        .textSelection(.enabled)
+                    TimelineSearchText(title, style: .callout, weight: .semibold, search: onSearch)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let copyright, !copyright.isEmpty {
@@ -1991,14 +2583,10 @@ private struct LibraryDetailPanel: View {
     @ViewBuilder
     private func availableStory(_ story: StoryText) -> some View {
         if let headline = story.headline, !headline.isEmpty {
-            Text(headline)
-                .font(.headline)
-                .textSelection(.enabled)
+            TimelineSearchText(headline, style: .headline, search: onSearch)
                 .fixedSize(horizontal: false, vertical: true)
         } else if let title = story.title, !title.isEmpty {
-            Text(title)
-                .font(.headline)
-                .textSelection(.enabled)
+            TimelineSearchText(title, style: .headline, search: onSearch)
                 .fixedSize(horizontal: false, vertical: true)
         }
 
@@ -2007,9 +2595,7 @@ private struct LibraryDetailPanel: View {
                 Text("来源速览")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
-                Text(quickFact)
-                    .font(.callout)
-                    .textSelection(.enabled)
+                TimelineSearchText(quickFact, style: .callout, search: onSearch)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 11)
                     .background(alignment: .leading) {
@@ -2023,11 +2609,14 @@ private struct LibraryDetailPanel: View {
         }
 
         if let body = story.body, !body.isEmpty {
-            Text(body)
-                .font(.callout)
-                .lineSpacing(3)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(body.components(separatedBy: "\n\n").enumerated()), id: \.offset) { index, paragraph in
+                    TimelineSearchText(paragraph, style: .callout, search: onSearch)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .id("story-paragraph-\(index)")
+                }
+            }
+            .scrollTargetLayout()
         }
 
         if let copyright = story.copyright, !copyright.isEmpty {

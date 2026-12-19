@@ -45,7 +45,6 @@ enum TimelineGalleryBuilder {
         case .favorites:
             candidates = latest.filter {
                 snapshot.favoriteWallpaperIDs.contains($0.wallpaperID)
-                    && $0.localDate <= asOf
             }
         }
 
@@ -89,9 +88,7 @@ enum TimelineGalleryBuilder {
         asOf: LocalDate
     ) -> Int {
         let dated = Set(
-            OccurrenceIndex.latest(snapshot.occurrences)
-                .filter { $0.localDate <= asOf }
-                .map(\.wallpaperID)
+            OccurrenceIndex.latest(snapshot.occurrences).map(\.wallpaperID)
         )
         return snapshot.favoriteWallpaperIDs.subtracting(dated).count
     }

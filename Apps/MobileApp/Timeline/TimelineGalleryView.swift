@@ -8,24 +8,30 @@ struct TimelineGalleryView: View {
     @Environment(TimelineModel.self) private var model
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(MobileNavigationState.self) private var navigation
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header
-                if model.galleryItems.isEmpty {
+                if model.isCheckingOriginals {
+                    ProgressView("正在检查本机原图")
+                        .frame(maxWidth: .infinity, minHeight: 96)
+                } else if model.galleryItems.isEmpty && model.visibleUndatedFavoriteIDs.isEmpty {
                     emptyState
                 } else {
-                    grid
-                    if model.galleryScope == .favorites, model.undatedFavoriteCount > 0 {
-                        undatedNote
-                    }
+                    if !model.galleryItems.isEmpty { grid }
+                    if !model.visibleUndatedFavoriteIDs.isEmpty { undatedGallery }
                 }
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 28)
         }
+        .scrollPosition(id: Binding(
+            get: { navigation.galleryScrollAnchor },
+            set: { navigation.galleryScrollAnchor = $0 }
+        ), anchor: .top)
         .refreshable {
             await model.refresh()
         }
@@ -46,6 +52,20 @@ struct TimelineGalleryView: View {
             }
             .pickerStyle(.segmented)
             .accessibilityLabel(Text("图库范围"))
+
+            Toggle("本机有原图", isOn: Binding(
+                get: { model.originalsOnly },
+                set: { enabled in
+                    if enabled {
+                        navigation.galleryUnfilteredAnchor = navigation.galleryScrollAnchor
+                    }
+                    model.setOriginalsOnly(enabled)
+                    if !enabled {
+                        navigation.galleryScrollAnchor = navigation.galleryUnfilteredAnchor
+                        navigation.galleryUnfilteredAnchor = nil
+                    }
+                }
+            ))
 
             HStack(spacing: 8) {
                 Text(countText)
@@ -73,7 +93,7 @@ struct TimelineGalleryView: View {
             let region = TimelinePresentation.marketShortName(for: model.market, in: locale)
             return "\(region) · \(model.galleryItems.count) 条记录"
         case .favorites:
-            return "\(model.galleryItems.count) 张收藏图片"
+            return "\(model.galleryItems.count + model.visibleUndatedFavoriteIDs.count) 张收藏图片"
         }
     }
 
@@ -91,6 +111,7 @@ struct TimelineGalleryView: View {
                             showsMarket: model.galleryScope == .favorites,
                             onOpen: { onOpenItem(item) }
                         )
+                        .id(item.id.description)
                     }
                 } header: {
                     date.month(month.id)
@@ -101,6 +122,7 @@ struct TimelineGalleryView: View {
                 }
             }
         }
+        .scrollTargetLayout()
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -109,16 +131,24 @@ struct TimelineGalleryView: View {
             Image(systemName: model.galleryScope == .favorites ? "heart" : "photo.on.rectangle.angled")
                 .font(.title2)
                 .foregroundStyle(.secondary)
-            Text(model.galleryScope == .favorites ? "还没有收藏" : "没有图库记录")
+            Text(model.originalsOnly ? "本机没有符合条件的原图" : (model.galleryScope == .favorites ? "还没有收藏" : "没有图库记录"))
                 .font(.headline)
-            Text(
-                model.galleryScope == .favorites
-                    ? "在今日或图片详情中收藏图片后，会在这里按图片去重显示。"
-                    : "本机还没有保存这个地区的壁纸。联网刷新今日页后再回来查看。"
-            )
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+            if model.originalsOnly {
+                Button("清除原图筛选") {
+                    model.setOriginalsOnly(false)
+                    navigation.galleryScrollAnchor = navigation.galleryUnfilteredAnchor
+                    navigation.galleryUnfilteredAnchor = nil
+                }
+            } else {
+                Text(
+                    model.galleryScope == .favorites
+                        ? "在今日或图片详情中收藏图片后，会在这里按图片去重显示。"
+                        : "本机还没有保存这个地区的壁纸。联网刷新今日页后再回来查看。"
+                )
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -128,11 +158,37 @@ struct TimelineGalleryView: View {
         )
     }
 
-    private var undatedNote: some View {
-        Text("另有 \(model.undatedFavoriteCount) 张收藏没有本地日期记录，可在收藏回顾中查看。")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+    private var undatedGallery: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("已收藏 \(model.visibleUndatedFavoriteIDs.count) 张，暂无来源日期")
+                .font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 8)], spacing: 12) {
+                ForEach(model.visibleUndatedFavoriteIDs, id: \.self) { id in
+                    Button {
+                        if let item = model.favoriteItem(id, locale: locale) {
+                            let items = model.visibleUndatedFavoriteIDs.compactMap { model.favoriteItem($0, locale: locale) }
+                            navigation.viewerPresentation = .init(
+                                items: items, initial: item,
+                                urls: { await model.photoURLs(for: $0) },
+                                isFavorite: { model.isFavorite($0) },
+                                toggleFavorite: { id in Task { await model.toggleFavorite(id) } },
+                                download: nil, onSelect: { _ in }
+                            )
+                        }
+                    } label: {
+                        VStack(alignment: .leading) {
+                            TimelineThumbnailView(wallpaperID: id, maxPixelSize: 320)
+                                .aspectRatio(3 / 2, contentMode: .fit)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                            Text(verbatim: model.displayTitle(for: id) ?? MobileLocalizedString.resolve("未保存标题", locale: locale))
+                                .font(.caption)
+                                .lineLimit(2)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
     }
 }
 

@@ -1,5 +1,110 @@
 import AppKit
+import DaybreakCore
+import MacIntegration
 import SwiftUI
+
+/// A read-only projection of the same published integration snapshot used by
+/// settings. A saved automatic assignment is not itself a successful write.
+struct DesktopDisplayStatusList: View {
+    let model: AppModel
+    let compact: Bool
+    var onSettings: (() -> Void)? = nil
+
+    var body: some View {
+        if let snapshot = model.desktopSnapshot {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(snapshot.displays, id: \.displayID) { display in
+                    let id = display.displayID
+                    let assignment = snapshot.assignments.first { $0.displayID == id }
+                    let state = snapshot.coordinatorState?.displayState(for: id)
+                    let block = snapshot.guardBlocks.first { $0.displayID == id }
+                    let status = displayStatus(snapshot: snapshot, id: id, source: assignment?.source, state: state)
+                    let healthy = snapshot.displays.count == 1 && assignment?.source == .automatic
+                        && model.autoSyncEnabled && state?.status == .synchronized
+                        && state?.failure == nil
+                        && block == nil && model.displayWallpaperErrors[id] == nil
+                        && !snapshot.displaysAwaitingWriteObservation.contains(id)
+                        && !snapshot.manualProtections.contains(where: { $0.displayID == id })
+                    HStack(alignment: .top) {
+                        if compact && healthy {
+                            Text("\(display.localizedName) · \(status)")
+                                .lineLimit(1)
+                        } else {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(display.localizedName)
+                                Text(status)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                if let error = model.displayWallpaperErrors[id] {
+                                    Text(error)
+                                        .font(.caption)
+                                        .foregroundStyle(.orange)
+                                } else if let failure = state?.failure {
+                                    Text(MacWallpaperController.describe(failure))
+                                        .font(.caption)
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                        }
+                        Spacer()
+                        if block != nil, let onSettings {
+                            Button("查看原因", action: onSettings)
+                        } else if assignment != nil, assignment?.source != .automatic,
+                                  !model.autoSyncEnabled, let onSettings {
+                            Button("打开设置", action: onSettings)
+                        } else if let assignment, assignment.source != .automatic {
+                            Button("恢复每日更新…") { model.resumeDailyUpdates(displayID: id) }
+                                .disabled(model.isApplyingWallpaper)
+                        }
+                    }
+                }
+            }
+            .font(compact ? .caption : .body)
+        }
+    }
+
+    private func displayStatus(
+        snapshot: MacDesktopSnapshot,
+        id: DesktopDisplayID,
+        source: DesktopAssignmentSource?,
+        state: DesktopDisplayState?
+    ) -> String {
+        let locale = WallpaperInterfaceLocale.current
+        func text(_ key: String.LocalizationValue) -> String { MacLocalizedString.resolve(key, locale: locale) }
+        let policy: String
+        switch source {
+        case .automatic: policy = model.autoSyncEnabled ? text("每日更新") : text("自动同步已关闭")
+        case .manual: policy = text("手动保留")
+        case .unknown: policy = text("来源未知的已保存目标")
+        case nil: policy = text("未分配")
+        }
+        if let block = snapshot.guardBlocks.first(where: { $0.displayID == id }) {
+            let reason: String
+            switch block.reason {
+            case .unreadableCurrentWallpaper: reason = text("无法读取当前壁纸，已暂停")
+            case .unverifiedExternalWallpaper: reason = text("检测到其他壁纸，已暂停")
+            case .manualProtection: reason = text("手动保护中，已暂停")
+            }
+            return policy + " · " + reason
+        }
+        if snapshot.manualProtections.contains(where: { $0.displayID == id })
+            || state?.status == .manualProtection {
+            return policy + " · " + text("手动保护中，已暂停")
+        }
+        if model.displayWallpaperErrors[id] != nil || state?.status == .failed || state?.status == .retrying {
+            return policy + " · " + text("更新失败")
+        }
+        if snapshot.displaysAwaitingWriteObservation.contains(id) {
+            return policy + " · " + text("已提交，等待系统确认")
+        }
+        switch state?.status {
+        case .synchronized: return policy + " · " + text("当前桌面已更新")
+        case .failed, .retrying: return policy + " · " + text("更新失败")
+        default: return policy + " · " + text("等待检查")
+        }
+    }
+}
+
 
 /// Compact menu bar panel for today's wallpaper.
 ///
@@ -54,6 +159,7 @@ struct MenuBarPanel: View {
             hero
             storyLine
             statusSection
+            DesktopDisplayStatusList(model: model, compact: true, onSettings: openSettingsPanel)
 
             if !model.guardBlocks.isEmpty {
                 guardSummary

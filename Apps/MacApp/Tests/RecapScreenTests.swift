@@ -150,6 +150,22 @@ private enum RecapTestFixture {
 @MainActor
 @Suite("Recap screen model")
 struct RecapScreenTests {
+    @Test("external year navigation keeps the requested year")
+    func opensRequestedYear() async throws {
+        let (repository, directory) = try RecapTestFixture.makeRepository()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now = RecapTestFixture.noonUTC(year: 2026, month: 12, day: 1)
+        let model = RecapScreenModel(repository: repository, now: { now })
+        await model.reload()
+        await model.openYear(2024)
+        #expect(model.section == .yearly)
+        #expect(model.selectedYear == 2024)
+        await model.openMonth(year: 2024, month: 11)
+        #expect(model.section == .monthly)
+        #expect(model.selectedYear == 2024)
+        #expect(model.selectedMonth == 11)
+    }
+
     @Test("monthly coverage uses only the observed window and never zero-fills")
     func monthlyCoverageAndNavigation() async throws {
         let (repository, directory) = try RecapTestFixture.makeRepository()

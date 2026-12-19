@@ -115,6 +115,150 @@ struct LibraryTests {
 
 
 
+    @Test("exact photo links require confirmation after a record changes")
+    @MainActor
+    func changedPhotoRequiresConfirmation() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DaybreakChangedPhoto-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let old = occurrence("2027-01-14", market: .enUS, imageID: "old")
+        let replacement = occurrence("2027-01-14", market: .enUS, imageID: "new")
+        _ = try await service.repository.upsertOccurrences([replacement])
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        await model.load()
+
+        await model.reveal(key: old.id, wallpaperID: old.wallpaperID)
+        #expect(model.changedPhoto?.wallpaperID == replacement.wallpaperID)
+        #expect(model.market == .zhCN)
+        #expect(model.selection == nil)
+
+        await model.openChangedPhoto()
+        #expect(model.selection?.payload?.wallpaperID == replacement.wallpaperID)
+        #expect(model.market == .enUS)
+    }
+
+    @Test("cold exact photo survives a concurrent appearance reload")
+    @MainActor
+    func coldPhotoSurvivesAppearanceLoad() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DaybreakColdPhoto-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let target = occurrence("2027-01-14", market: .enUS, imageID: "cold-photo")
+        _ = try await service.repository.upsertOccurrences([target])
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        async let destination: Void = model.reveal(key: target.id, wallpaperID: target.wallpaperID)
+        async let appearance: Void = model.load()
+        _ = await (destination, appearance)
+        #expect(model.selection?.payload?.key == target.id)
+        #expect(model.selection?.payload?.wallpaperID == target.wallpaperID)
+        #expect(model.market == .enUS)
+    }
+
+    @Test("legacy dated link resolves the requested market without switching the preference")
+    @MainActor
+    func legacyDatedLinkIsReadOnly() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DaybreakLegacyPhoto-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let target = occurrence("2027-01-14", market: .enUS, imageID: "legacy-photo")
+        _ = try await service.repository.upsertOccurrences([target])
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        await model.reveal(key: target.id)
+        #expect(model.selection?.payload?.wallpaperID == target.wallpaperID)
+        let absent = occurrence("2027-01-13", market: .enUS, imageID: "absent")
+        await model.reveal(key: absent.id)
+        #expect(model.missingPhotoKey == absent.id)
+        #expect(model.market == .enUS)
+        #expect(model.selection == nil)
+        _ = try await service.repository.upsertOccurrences([absent])
+        await model.retryMissingPhoto()
+        #expect(model.selection?.payload?.occurrence == absent)
+        #expect(model.missingPhotoKey == nil)
+    }
+
+    @Test("missing linked photo can be retried after import")
+    @MainActor
+    func retryPhotoAfterImport() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DaybreakPhotoRetry-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let target = occurrence("2027-01-14", market: .enUS, imageID: "imported")
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        await model.load()
+        await model.reveal(key: target.id, wallpaperID: target.wallpaperID)
+        #expect(model.missingPhotoKey == target.id)
+        #expect(model.market == .zhCN)
+        _ = try await service.repository.upsertOccurrences([target])
+        await model.retryMissingPhoto()
+        #expect(model.missingPhotoKey == nil)
+        #expect(model.selection?.payload?.wallpaperID == target.wallpaperID)
+        #expect(model.selection?.payload?.market == .enUS)
+    }
+
+    @Test("original filter excludes a file removed after the snapshot")
+    @MainActor
+    func originalFilterChecksLocalFile() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DaybreakOriginalFilter-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let target = occurrence("2027-01-14", imageID: "original-filter")
+        _ = try await service.repository.upsertOccurrences([target])
+        _ = try await service.repository.storeAsset(
+            Data(base64Encoded: Self.syntheticPNGBase64)!,
+            kind: .original,
+            for: target.wallpaperID,
+            fileExtension: "png"
+        )
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        await model.load()
+        let url = try #require(await service.repository.assetURL(kind: .original, for: target.wallpaperID))
+        try FileManager.default.removeItem(at: url)
+        model.setOriginalsOnly(true)
+        for _ in 0..<100 where model.isVerifyingOriginals {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!model.isVerifyingOriginals)
+        #expect(model.visibleGalleryItems.isEmpty)
+        model.setOriginalsOnly(false)
+        #expect(model.visibleGalleryItems.contains { $0.wallpaperID == target.wallpaperID })
+    }
+
+    @Test("year filter restricts favorites without changing the query")
+    @MainActor
+    func searchYearCanBeRemoved() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DaybreakYearSearch-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let older = occurrence("2025-01-14", imageID: "older")
+        let newer = occurrence("2026-01-14", imageID: "newer")
+        _ = try await service.repository.upsertOccurrences([older, newer])
+        _ = try await service.repository.setFavorite(older.wallpaperID, isFavorite: true)
+        _ = try await service.repository.setFavorite(newer.wallpaperID, isFavorite: true)
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        await model.load()
+        model.setSearchFavoritesOnly(true)
+        model.setSearchYear(2025)
+        model.setSearchQuery("01-14")
+        await waitForSearch(model)
+        #expect(model.searchResults.map(\.occurrence.id) == [older.id])
+        model.setSearchYear(nil)
+        await waitForSearch(model)
+        #expect(Set(model.searchResults.map(\.occurrence.id)) == Set([older.id, newer.id]))
+        #expect(model.searchQuery == "01-14")
+    }
+
     // MARK: Month and weekday math
 
     @Test("month keys normalize and step across year boundaries")
@@ -760,6 +904,39 @@ struct LibraryTests {
         #expect(model.searchState == .ready)
         #expect(model.searchResults == sameMarketResults)
         #expect(model.searchSnapshotVersion == currentMarketVersion)
+
+        model.setSearchMarket(.enUS)
+        await waitForSearch(model)
+        #expect(model.searchResults.map(\.occurrence.id) == [enOccurrence.id])
+        await model.reveal(occurrence: zhOccurrence)
+        await waitForSearch(model)
+        #expect(model.searchResults.map(\.occurrence.id) == [enOccurrence.id])
+    }
+
+    @Test("missing external photo replaces the previously selected photo and can be retried")
+    @MainActor
+    func missingPhotoReplacesPreviousSelection() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DaybreakMissingPhoto-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let previous = occurrence("2027-01-13", imageID: "previous")
+        let missing = occurrence("2027-01-14", market: .enUS, imageID: "missing")
+        _ = try await service.repository.upsertOccurrences([previous])
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        await model.load()
+        await model.reveal(key: previous.id, wallpaperID: previous.wallpaperID)
+        #expect(model.selection?.payload?.wallpaperID == previous.wallpaperID)
+
+        await model.reveal(key: missing.id, wallpaperID: missing.wallpaperID)
+        #expect(model.selection == nil)
+        #expect(model.missingPhotoKey == missing.id)
+
+        _ = try await service.repository.upsertOccurrences([missing])
+        await model.retryMissingPhoto()
+        #expect(model.selection?.payload?.wallpaperID == missing.wallpaperID)
+        #expect(model.selection?.payload?.key == missing.id)
     }
 
     @Test("search results reveal the exact source and stored future occurrence")

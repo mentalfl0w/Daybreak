@@ -48,6 +48,13 @@ enum WallpaperConfirmationAction: Equatable, Sendable {
     case automaticOverwrite
 }
 
+struct AutoSyncConfirmation: Sendable {
+    let preflight: MacWallpaperWritePreflight
+    let assignments: [DesktopDisplayAssignment]
+    var photoGeneration: MacConsentGeneration?
+    var expectedPhotoGeneration: UInt64?
+}
+
 struct WallpaperConfirmation: Identifiable, Equatable, Sendable {
     let id: UUID
     let action: WallpaperConfirmationAction
@@ -78,6 +85,7 @@ struct WallpaperApplyOutcome: Sendable {
     /// a confirmed manual apply still refers to a genuinely present image.
     let synchronizedDisplayIDs: [DesktopDisplayID]
     let failures: [String]
+    let failuresByDisplay: [DesktopDisplayID: String]
     let blocked: [WallpaperGuardInfo]
     let message: String
 
@@ -85,17 +93,48 @@ struct WallpaperApplyOutcome: Sendable {
         appliedDisplayIDs: [DesktopDisplayID],
         synchronizedDisplayIDs: [DesktopDisplayID] = [],
         failures: [String],
+        failuresByDisplay: [DesktopDisplayID: String] = [:],
         blocked: [WallpaperGuardInfo],
         message: String
     ) {
         self.appliedDisplayIDs = appliedDisplayIDs
         self.synchronizedDisplayIDs = synchronizedDisplayIDs
         self.failures = failures
+        self.failuresByDisplay = failuresByDisplay
         self.blocked = blocked
         self.message = message
     }
 
-    var succeeded: Bool { failures.isEmpty && blocked.isEmpty && !appliedDisplayIDs.isEmpty }
+    var succeeded: Bool {
+        failures.isEmpty && failuresByDisplay.isEmpty && blocked.isEmpty && !appliedDisplayIDs.isEmpty
+    }
+}
+
+/// Keeps failures scoped to their stable display identity and ignores reports
+/// from passes that started before the failure was recorded.
+struct DisplayWallpaperErrors {
+    private(set) var messages: [DesktopDisplayID: String] = [:]
+    private var recordedAt: [DesktopDisplayID: Date] = [:]
+
+    mutating func record(_ message: String, for id: DesktopDisplayID, at date: Date = Date()) {
+        messages[id] = message
+        recordedAt[id] = date
+    }
+
+    mutating func clear(for id: DesktopDisplayID) {
+        messages.removeValue(forKey: id)
+        recordedAt.removeValue(forKey: id)
+    }
+
+    mutating func observe(_ report: DesktopReconcileReport?) {
+        guard let report else { return }
+        for outcome in report.outcomes {
+            guard outcome.action == .applied || outcome.action == .alreadySynchronized,
+                  let date = recordedAt[outcome.displayID],
+                  report.startedAt > date else { continue }
+            clear(for: outcome.displayID)
+        }
+    }
 }
 
 /// Result of extending the current automatic target to displays that appeared
@@ -247,6 +286,10 @@ protocol MacWallpaperIntegrating: AnyObject {
     /// reconciliation of the currently accessible desktops. That pass still
     /// obeys the separate overwrite consent and manual protection.
     func enableAutoSync(imageURL: URL) async throws -> WallpaperApplyOutcome
+    func desktopSnapshot() async -> MacDesktopSnapshot?
+    func resumeAutomaticUpdates(displayID: DesktopDisplayID, imageURL: URL) async throws
+    func prepareAutoSyncConfirmation() async throws -> AutoSyncConfirmation?
+    func enableAutoSync(imageURL: URL, confirmation: AutoSyncConfirmation?) async throws -> WallpaperApplyOutcome
     /// Separate default-off automatic-overwrite consent. Never writes.
     func setAutomaticOverwrite(_ enabled: Bool) async -> WallpaperAutoOutcome
     func disableAutoSync() async -> WallpaperAutoOutcome
@@ -280,6 +323,17 @@ protocol MacWallpaperIntegrating: AnyObject {
 }
 
 extension MacWallpaperIntegrating {
+    func desktopSnapshot() async -> MacDesktopSnapshot? { nil }
+    func resumeAutomaticUpdates(displayID: DesktopDisplayID, imageURL: URL) async throws {
+        throw WallpaperIntegrationError.selectedDisplayUnavailable
+    }
+
+    func prepareAutoSyncConfirmation() async throws -> AutoSyncConfirmation? { nil }
+
+    func enableAutoSync(imageURL: URL, confirmation: AutoSyncConfirmation?) async throws -> WallpaperApplyOutcome {
+        try await enableAutoSync(imageURL: imageURL)
+    }
+
     /// Test doubles and lightweight adapters may not maintain a separate
     /// snapshot; reading the live list is an acceptable fallback for them.
     func snapshotDisplays() async -> [DesktopDisplayOption] {
@@ -325,6 +379,19 @@ final class MacWallpaperController: MacWallpaperIntegrating {
     func snapshotDisplays() async -> [DesktopDisplayOption] {
         await startIfNeeded()
         return displayOptions(from: integration.snapshot.displays)
+    }
+
+    func desktopSnapshot() async -> MacDesktopSnapshot? {
+        await startIfNeeded()
+        return integration.snapshot
+    }
+
+    func resumeAutomaticUpdates(displayID: DesktopDisplayID, imageURL: URL) async throws {
+        await startIfNeeded()
+        try await integration.resumeAutomaticUpdates(
+            for: displayID,
+            wallpaper: DesktopWallpaper(imageURL: imageURL, scaling: .fill)
+        )
     }
 
     private func displayOptions(
@@ -421,42 +488,40 @@ final class MacWallpaperController: MacWallpaperIntegrating {
         )
     }
 
-    func enableAutoSync(imageURL: URL) async throws -> WallpaperApplyOutcome {
+    func prepareAutoSyncConfirmation() async throws -> AutoSyncConfirmation? {
         await startIfNeeded()
         await integration.refresh()
+        let preflight = try await integration.prepareAutomaticWallpaperWrite()
+        return AutoSyncConfirmation(preflight: preflight, assignments: integration.snapshot.assignments)
+    }
+
+    func enableAutoSync(imageURL: URL) async throws -> WallpaperApplyOutcome {
+        let confirmation = try await prepareAutoSyncConfirmation()
+        return try await enableAutoSync(imageURL: imageURL, confirmation: confirmation)
+    }
+
+    func enableAutoSync(imageURL: URL, confirmation: AutoSyncConfirmation?) async throws -> WallpaperApplyOutcome {
+        await startIfNeeded()
+        guard let confirmation else { throw WallpaperIntegrationError.consentExpired }
+        try await integration.validateAutomaticConfirmation(
+            preflight: confirmation.preflight,
+            assignments: confirmation.assignments
+        )
         let locale = WallpaperInterfaceLocale.current
 
-        let displays = integration.snapshot.displays
-        guard !displays.isEmpty else {
+        let displayIDs = confirmation.preflight.observation.displays.map(\.displayID)
+        guard !displayIDs.isEmpty else {
             throw WallpaperIntegrationError.noConnectedDisplays
         }
         let wallpaper = DesktopWallpaper(imageURL: imageURL, scaling: .fill)
-        let preflight = try await localized {
-            try await integration.prepareWallpaperWrite()
-        }
-        let consent = MacWallpaperWriteConsent(preflight: preflight)
         try await localized {
-            try await integration.setAutomationEnabled(true, consent: consent)
-        }
-        do {
-            // The opt-in confirmation named every connected display. Convert
-            // their targets to automatic and retarget any automatic assignment
-            // left behind by an earlier session, including disconnected
-            // displays. Manual targets for displays that are not part of this
-            // consent remain manual.
-            try await integration.setAutomaticTarget(
-                wallpaper,
-                connectedDisplayIDs: displays.map(\.displayID),
-                replacingAssignedConnectedDisplays: true
+            try await integration.enableAutomaticUpdates(
+                wallpaper: wallpaper,
+                preflight: confirmation.preflight,
+                assignments: confirmation.assignments,
+                photoGeneration: confirmation.photoGeneration,
+                expectedPhotoGeneration: confirmation.expectedPhotoGeneration
             )
-        } catch {
-            var message = MacLocalizedString.resolve("自动同步目标保存失败：\(Self.describe(error))", locale: locale)
-            do {
-                try await integration.setAutomationEnabled(false, consent: nil)
-            } catch {
-                message += MacLocalizedString.resolve("；撤销自动同步失败：\(Self.describe(error))", locale: locale)
-            }
-            throw WallpaperIntegrationError.automationRollbackFailed(message)
         }
         await integration.refresh()
         // Persisting a target is configuration only. Run the existing
@@ -464,7 +529,10 @@ final class MacWallpaperController: MacWallpaperIntegrating {
         // accessible desktops instead of waiting for the next Space switch.
         // This pass still obeys automatic-overwrite consent and manual
         // protection; it never widens the write authorization.
-        await integration.requestReconciliation()
+        let scope = Set(displayIDs).union(
+            confirmation.assignments.filter { $0.source == .automatic }.map(\.displayID)
+        )
+        await integration.requestReconciliation(displayIDs: scope)
         await integration.refresh()
 
         let updated = integration.snapshot
@@ -482,7 +550,8 @@ final class MacWallpaperController: MacWallpaperIntegrating {
         return WallpaperApplyOutcome(
             appliedDisplayIDs: applied,
             synchronizedDisplayIDs: synchronized,
-            failures: failureMessages(from: report, in: updated),
+            failures: [],
+            failuresByDisplay: failureMessages(from: report),
             blocked: guardBlocks(from: updated),
             message: MacLocalizedString.resolve("自动同步已开启，并会在重新启动后继续。已立即检查当前可访问的桌面，并按写入策略应用目标；遇到未知壁纸或手动保护时会暂停并等待确认。之后的内容更新、Space 切换、显示器变化、唤醒，或鼠标进入另一台显示器时会继续检查。未激活的 Space 不会立即更新。", locale: locale)
         )
@@ -525,20 +594,12 @@ final class MacWallpaperController: MacWallpaperIntegrating {
         let locale = WallpaperInterfaceLocale.current
         var errors: [String] = []
         var disableFailed = false
-        var cleanupFailed = false
 
         do {
             try await integration.setAutomationEnabled(false, consent: nil)
         } catch {
             disableFailed = true
             errors.append(MacLocalizedString.resolve("关闭自动同步失败：\(Self.describe(error))", locale: locale))
-        }
-
-        do {
-            try await integration.clearDesiredAssignments()
-        } catch {
-            cleanupFailed = true
-            errors.append(MacLocalizedString.resolve("清理自动目标失败：\(Self.describe(error))", locale: locale))
         }
 
         await integration.refresh()
@@ -561,8 +622,6 @@ final class MacWallpaperController: MacWallpaperIntegrating {
             message = MacLocalizedString.resolve("未能确认自动同步已关闭；开关和错误信息显示的是当前状态。", locale: locale)
         } else if disableFailed {
             message = MacLocalizedString.resolve("本次会话已停止自动写入，但保存的设置可能仍为自动同步；重新启动后可能恢复，请重试关闭。", locale: locale)
-        } else if cleanupFailed {
-            message = MacLocalizedString.resolve("自动同步已关闭；清理旧目标失败，下次开启时会重新设置。", locale: locale)
         } else {
             message = MacLocalizedString.resolve("自动同步已关闭；不会继续修改壁纸。", locale: locale)
         }
@@ -892,7 +951,7 @@ final class MacWallpaperController: MacWallpaperIntegrating {
                 return nil
             }
         } ?? []
-        let failures = failureMessages(from: reconcile, in: snapshot)
+        let failures = failureMessages(from: reconcile)
         let blocked = report.blocked.map { block in
             WallpaperGuardInfo(
                 displayID: block.displayID,
@@ -913,24 +972,22 @@ final class MacWallpaperController: MacWallpaperIntegrating {
         return WallpaperApplyOutcome(
             appliedDisplayIDs: applied,
             synchronizedDisplayIDs: synchronized,
-            failures: failures,
+            failures: [],
+            failuresByDisplay: failures,
             blocked: blocked,
             message: message
         )
     }
 
     private func failureMessages(
-        from report: DesktopReconcileReport?,
-        in snapshot: MacDesktopSnapshot
-    ) -> [String] {
-        report?.outcomes.compactMap { outcome -> String? in
-            guard let failure = outcome.failure else { return nil }
-            return String(
-                format: MacLocalizedString.resolve("%@：%@", locale: WallpaperInterfaceLocale.current),
-                displayName(for: outcome.displayID, in: snapshot),
-                Self.describe(failure)
-            )
-        } ?? []
+        from report: DesktopReconcileReport?
+    ) -> [DesktopDisplayID: String] {
+        var failures: [DesktopDisplayID: String] = [:]
+        for outcome in report?.outcomes ?? [] {
+            guard let failure = outcome.failure else { continue }
+            failures[outcome.displayID] = Self.describe(failure)
+        }
+        return failures
     }
 
     /// Runs a module call and converts any escaping integration error into
@@ -989,7 +1046,7 @@ final class MacWallpaperController: MacWallpaperIntegrating {
         return error.localizedDescription
     }
 
-    private static func describe(_ failure: DesktopFailure) -> String {
+    static func describe(_ failure: DesktopFailure) -> String {
         let locale = WallpaperInterfaceLocale.current
         switch failure.kind {
         case .displayUnavailable:

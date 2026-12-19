@@ -3,26 +3,44 @@ import SwiftUI
 
 struct TimelineDetailScreen: View {
     let onPreview: (TimelinePreviewContent) -> Void
+    var onSearch: (String, Int?, Bool) -> Void = { _, _, _ in }
+    var onOpenPast: (MemoryGalleryItem, [MemoryGalleryItem]) -> Void = { _, _ in }
+    var onOpenCalendar: () -> Void = {}
 
     @Environment(TimelineModel.self) private var model
     @Environment(\.locale) private var locale
 
     var body: some View {
-        TimelineDetailView(isWide: false, onPreview: onPreview)
+        TimelineDetailView(isWide: false, onPreview: onPreview, onSearch: onSearch, onOpenPast: onOpenPast)
             .navigationTitle("时光详情", locale: locale)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if model.section == .recap, model.detail != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(action: onOpenCalendar) {
+                            Label("月历", systemImage: "calendar")
+                        }
+                    }
+                }
+            }
     }
 }
 
 struct TimelineDetailView: View {
     let isWide: Bool
     let onPreview: (TimelinePreviewContent) -> Void
+    var onSearch: (String, Int?, Bool) -> Void = { _, _, _ in }
+    var onOpenPast: (MemoryGalleryItem, [MemoryGalleryItem]) -> Void = { _, _ in }
 
     @Environment(TimelineModel.self) private var model
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(MobileNavigationState.self) private var navigation
+    @AccessibilityFocusState private var heroAccessibilityFocused: Bool
+    @FocusState private var heroKeyboardFocused: Bool
 
     var body: some View {
+        @Bindable var model = model
         ScrollView {
             if let detail = model.detail {
                 detailContent(detail)
@@ -31,10 +49,43 @@ struct TimelineDetailView: View {
                     .padding(16)
             }
         }
+        .scrollPosition(id: $model.readingAnchor, anchor: .top)
         .refreshable {
             await model.refresh()
         }
         .wideShellTabBarInset()
+        .onChange(of: navigation.viewerFocusRestoreToken) { _, _ in
+            guard navigation.selectedSection == .timeline else { return }
+            heroAccessibilityFocused = true
+            heroKeyboardFocused = true
+        }
+        .task(id: navigation.fullPhotoRequest?.id) {
+            guard let request = navigation.fullPhotoRequest,
+                  let detail = model.detail, detail.key == request.key,
+                  detail.wallpaperID == request.wallpaperID else { return }
+            let items = model.viewerItems(locale: locale)
+            guard let selected = items.first(where: { $0.occurrenceID == request.key && $0.wallpaperID == request.wallpaperID }) else { return }
+            navigation.fullPhotoRequest = nil
+            presentViewer(items, selected: selected)
+        }
+    }
+
+    private func presentViewer(_ items: [MemoryGalleryItem], selected: MemoryGalleryItem) {
+        navigation.viewerPresentation = .init(
+            items: items, initial: selected,
+            urls: { await model.photoURLs(for: $0) },
+            isFavorite: { model.isFavorite($0) },
+            toggleFavorite: { id in Task { await model.toggleFavorite(id) } },
+            download: { id in
+                guard let detail = model.detail, detail.wallpaperID == id else { return }
+                _ = await model.downloadOriginal(for: detail)
+            },
+            onSelect: { selected in
+                if let key = selected.occurrenceID {
+                    model.selectTarget(.occurrence(key), wallpaperID: selected.wallpaperID)
+                }
+            }
+        )
     }
 
     private var placeholder: some View {
@@ -53,11 +104,22 @@ struct TimelineDetailView: View {
             }
 
             if detail.occurrence != nil {
-                TimelineHeroImage(
-                    wallpaperID: detail.wallpaperID,
-                    hasCachedAsset: detail.hasThumbnail || detail.hasOriginal,
-                    isWide: isWide
-                )
+                Button {
+                    let items = model.viewerItems(locale: locale)
+                    if let selected = items.first(where: { $0.occurrenceID == detail.key && $0.wallpaperID == detail.wallpaperID }) {
+                        presentViewer(items, selected: selected)
+                    }
+                } label: {
+                    TimelineHeroImage(
+                        wallpaperID: detail.wallpaperID,
+                        hasCachedAsset: detail.hasThumbnail || detail.hasOriginal,
+                        isWide: isWide
+                    )
+                }
+                .buttonStyle(.plain)
+                .focused($heroKeyboardFocused)
+                .accessibilityFocused($heroAccessibilityFocused)
+                .accessibilityLabel(Text("查看完整照片"))
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -72,10 +134,16 @@ struct TimelineDetailView: View {
                     Spacer(minLength: 0)
                 }
 
-                Text(detail.title ?? MobileLocalizedString.resolve("未保存标题", locale: locale))
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(detail.title == nil ? .secondary : .primary)
+                if let title = detail.title {
+                    TimelineSearchText(title, style: .title2, weight: .semibold) { selectedText in
+                        onSearch(selectedText, nil, false)
+                    }
                     .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("未保存标题")
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
 
                 if let copyright = detail.copyright {
                     Text(verbatim: copyright)
@@ -94,6 +162,11 @@ struct TimelineDetailView: View {
 
             if detail.occurrence != nil {
                 actionRow(detail)
+                Button {
+                    onSearch(detail.title ?? "", nil, false)
+                } label: {
+                    Label("在时光中查找", systemImage: "magnifyingglass")
+                }
             }
 
             if detail.day.state != .observed {
@@ -110,8 +183,23 @@ struct TimelineDetailView: View {
                     title: detail.title,
                     fallbackSourceURL: detail.metadata?.sourceURL ?? detail.wallpaper?.sourceURL,
                     fetchedAt: detail.metadata?.fetchedAt ?? detail.wallpaper?.fetchedAt,
-                    originalLocale: detail.metadata?.originalLocale ?? "und"
+                    originalLocale: detail.metadata?.originalLocale ?? "und",
+                    onSearch: { onSearch($0, nil, false) }
                 )
+                let pastItems = model.onThisDayItems(for: detail, locale: locale)
+                if !pastItems.isEmpty {
+                    MemoryGalleryView(
+                        items: pastItems,
+                        monthID: "past-\(detail.key.description)",
+                        title: "往年这一天",
+                        artwork: { item, size in
+                            AnyView(TimelineThumbnailView(wallpaperID: item.wallpaperID, maxPixelSize: size))
+                        },
+                        onOpen: { item in
+                            onOpenPast(item, pastItems)
+                        }
+                    )
+                }
             }
 
             otherMarketsSection(detail)
@@ -229,6 +317,9 @@ struct TimelineDetailView: View {
 
     @ViewBuilder
     private func secondaryActions(_ detail: TimelineDayDetail) -> some View {
+        if let occurrence = detail.occurrence {
+            CopyDaybreakLinkButton(occurrence: occurrence)
+        }
         if let sourceURL = detail.metadata?.sourceURL ?? detail.wallpaper?.sourceURL {
             ShareLink(item: sourceURL) {
                 Label("分享来源", systemImage: "square.and.arrow.up")
@@ -542,6 +633,7 @@ struct TimelineStorySection: View {
     let fallbackSourceURL: URL?
     let fetchedAt: Date?
     let originalLocale: String
+    var onSearch: (String) -> Void = { _ in }
 
     @Environment(TimelineModel.self) private var model
     @Environment(\.locale) private var locale
@@ -568,8 +660,7 @@ struct TimelineStorySection: View {
     @ViewBuilder
     private func story(_ record: DailyStoryRecord) -> some View {
         if let headline = record.headline, headline != title {
-            Text(verbatim: headline)
-                .font(.title3.weight(.semibold))
+            TimelineSearchText(headline, style: .title3, weight: .semibold, search: onSearch)
                 .fixedSize(horizontal: false, vertical: true)
         }
 
@@ -591,11 +682,14 @@ struct TimelineStorySection: View {
         }
 
         if let body = record.body {
-            Text(verbatim: body)
-                .font(.body)
-                .lineSpacing(5)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(Array(body.components(separatedBy: "\n\n").enumerated()), id: \.offset) { index, paragraph in
+                    TimelineSearchText(paragraph, search: onSearch)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .id("timeline-story-\(record.id)-\(index)")
+                }
+            }
+            .scrollTargetLayout()
         }
 
         attribution(

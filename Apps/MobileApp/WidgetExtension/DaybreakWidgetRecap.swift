@@ -159,6 +159,15 @@ private struct MonthlyRecapPhotoTile: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: accessibilityText))
+        .widgetPhotoLink(WidgetPhotoTarget.photo(
+            occurrence: photo.occurrence,
+            wallpaperID: photo.wallpaperID,
+            origin: .month,
+            fallback: DaybreakWidgetLink.month(
+                year: photo.occurrence.localDate.year,
+                month: photo.occurrence.localDate.month
+            )
+        ))
     }
 }
 
@@ -371,7 +380,7 @@ struct RecapWidgetView: View {
         .containerBackground(for: .widget) {
             WidgetTheme.background
         }
-        .widgetURL(DaybreakWidgetLink.recap)
+        .widgetURL(WidgetPhotoTarget.month(entry.snapshot?.recap))
         .environment(\.locale, entry.locale)
         .accessibilityElement(children: .contain)
     }
@@ -468,7 +477,7 @@ struct AnnualRecapWidgetView: View {
         .containerBackground(for: .widget) {
             WidgetTheme.background
         }
-        .widgetURL(DaybreakWidgetLink.annualRecap)
+        .widgetURL(WidgetPhotoTarget.year(entry.snapshot?.annualRecap))
         .environment(\.locale, entry.locale)
         .accessibilityElement(children: .contain)
     }

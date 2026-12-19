@@ -166,7 +166,12 @@ final class LibraryModel {
     private(set) var scope: LibraryScope = .all
     private(set) var searchQuery = ""
     private(set) var searchFilter: LibrarySearchFilter = .allMarkets
+    private(set) var searchMarket: Market?
     private(set) var searchFavoritesOnly = false
+    private(set) var searchYear: Int?
+    private(set) var originalsOnly = false
+    private(set) var verifiedOriginalIDs: Set<WallpaperID> = []
+    private(set) var isVerifyingOriginals = false
     private(set) var searchState: LibrarySearchState = .idle
     private(set) var searchResults: [TimelineSearchResult] = []
     private(set) var month: TimelineMonth?
@@ -181,6 +186,9 @@ final class LibraryModel {
     private(set) var message: String?
     private(set) var errorMessage: String?
     private(set) var asOf: LocalDate?
+    private(set) var changedPhoto: WallpaperOccurrence?
+    private(set) var missingPhotoKey: OccurrenceKey?
+    private var missingPhotoWallpaperID: WallpaperID?
 
     @ObservationIgnored private let now: @Sendable () -> Date
     /// Coalescing hand-off to the one sync controller. Favorites are
@@ -190,14 +198,17 @@ final class LibraryModel {
     @ObservationIgnored private let imageLoader = LibraryImageLoader()
     @ObservationIgnored private var snapshot: RepositorySnapshot?
     @ObservationIgnored private var searchSelectionKey: OccurrenceKey?
+    @ObservationIgnored private var searchSelectionWallpaperID: WallpaperID?
     @ObservationIgnored private var timelineSearchIndex: TimelineSearchIndex?
     @ObservationIgnored private var timelineSearchIndexTask: Task<TimelineSearchIndex, Never>?
     @ObservationIgnored private var searchIndexSnapshotVersion: Int?
     @ObservationIgnored private var searchIndexBuildVersion: Int?
     @ObservationIgnored private(set) var searchSnapshotVersion = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var originalFilterTask: Task<Void, Never>?
     @ObservationIgnored private var searchGeneration = 0
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
+    @ObservationIgnored private var activeRevealID: UUID?
     @ObservationIgnored private var reloadTaskID: UUID?
     @ObservationIgnored private var generation = 0
 
@@ -231,6 +242,10 @@ final class LibraryModel {
         !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    var availableSearchYears: [Int] {
+        Array(Set(snapshot?.occurrences.map { $0.localDate.year } ?? [])).sorted(by: >)
+    }
+
     func setSearchQuery(_ query: String) {
         guard query != searchQuery else { return }
         searchQuery = query
@@ -243,10 +258,60 @@ final class LibraryModel {
         scheduleSearch()
     }
 
+    func setSearchMarket(_ market: Market?) {
+        guard searchMarket != market else { return }
+        searchMarket = market
+        scheduleSearch()
+    }
+
     func setSearchFavoritesOnly(_ favoritesOnly: Bool) {
         guard favoritesOnly != searchFavoritesOnly else { return }
         searchFavoritesOnly = favoritesOnly
         scheduleSearch()
+    }
+
+    func setSearchYear(_ year: Int?) {
+        guard searchYear != year else { return }
+        searchYear = year
+        scheduleSearch()
+    }
+
+    func setOriginalsOnly(_ enabled: Bool) {
+        originalsOnly = enabled
+        if enabled {
+            verifyOriginals()
+        } else {
+            originalFilterTask?.cancel()
+            originalFilterTask = nil
+            verifiedOriginalIDs = []
+            isVerifyingOriginals = false
+        }
+    }
+
+    private func verifyOriginals() {
+        originalFilterTask?.cancel()
+        verifiedOriginalIDs = []
+        isVerifyingOriginals = true
+        let ids = Set(galleryItems.lazy.filter(\.hasOriginal).map(\.wallpaperID))
+        let repository = service.repository
+        originalFilterTask = Task { [weak self] in
+            var urls: [(WallpaperID, URL)] = []
+            for id in ids {
+                guard !Task.isCancelled else { return }
+                if let url = await repository.assetURL(kind: .original, for: id) {
+                    urls.append((id, url))
+                }
+            }
+            let resolvedURLs = urls
+            let valid = await Task.detached(priority: .utility) {
+                Set(resolvedURLs.compactMap { id, url in
+                    FileManager.default.fileExists(atPath: url.path) ? id : nil
+                })
+            }.value
+            guard !Task.isCancelled, let self, self.originalsOnly else { return }
+            self.verifiedOriginalIDs = valid
+            self.isVerifyingOriginals = false
+        }
     }
 
     private func scheduleSearch() {
@@ -268,7 +333,11 @@ final class LibraryModel {
         }
 
         let snapshotVersion = searchSnapshotVersion
-        let scope = searchFilter.scope(for: market, favoritesOnly: searchFavoritesOnly)
+        let scope = TimelineSearchScope(
+            markets: searchFilter == .currentMarket ? [searchMarket ?? market] : [],
+            favoritesOnly: searchFavoritesOnly,
+            year: searchYear
+        )
         searchResults = []
         searchState = .loading
         searchTask = Task { [weak self, snapshot] in
@@ -377,9 +446,10 @@ final class LibraryModel {
     /// the deduplicated favorite-image count instead of repeating the same
     /// image for every date it appeared on.
     var visibleGalleryItems: [LibraryGalleryItem] {
-        guard scope == .favorites else { return galleryItems }
+        let items = originalsOnly ? galleryItems.filter { verifiedOriginalIDs.contains($0.wallpaperID) } : galleryItems
+        guard scope == .favorites else { return items }
         var seen: Set<WallpaperID> = []
-        return galleryItems.filter { item in
+        return items.filter { item in
             item.isFavorite && seen.insert(item.wallpaperID).inserted
         }
     }
@@ -418,6 +488,9 @@ final class LibraryModel {
         while let task = reloadTask {
             await task.value
         }
+        // The active reveal performs its own fresh reload. Starting an
+        // ordinary appearance reload here would invalidate that request.
+        guard activeRevealID == nil else { return }
         await performReload()
     }
 
@@ -504,6 +577,7 @@ final class LibraryModel {
             self.snapshot = snapshot
             availableMarkets = LibraryMarketBuilder.availableMarkets(snapshot: snapshot)
             galleryItems = LibraryGalleryBuilder.items(snapshot: snapshot, market: market)
+            if originalsOnly { verifyOriginals() }
             if searchInputsChanged {
                 invalidateSearchIndex()
             } else if searchResourcesChanged && hasSearchQuery {
@@ -533,17 +607,20 @@ final class LibraryModel {
                 let keyMarket = BingMarketProfile.profile(for: searchSelectionKey.market)?.market
                     ?? searchSelectionKey.market
                 if keyMarket == market {
-                    guard selectedDate == searchSelectionKey.localDate,
-                          let occurrence = snapshot.occurrences.first(where: {
-                              $0.id == searchSelectionKey
-                          })
-                    else {
-                        self.searchSelectionKey = nil
-                        selectedDate = nil
-                        selection = nil
-                        return
+                    guard selectedDate == searchSelectionKey.localDate else { return }
+                    switch snapshot.resolvePhoto(
+                        key: searchSelectionKey,
+                        wallpaperID: searchSelectionWallpaperID
+                    ) {
+                    case .found(let occurrence):
+                        await rebuildSearchSelection(for: occurrence, expectedGeneration: token)
+                    case .changed(let occurrence):
+                        changedPhoto = occurrence
+                    case .missing:
+                        missingPhotoKey = searchSelectionKey
+                        missingPhotoWallpaperID = searchSelectionWallpaperID
+                        message = MacLocalizedString.resolve("这台设备还没有这条记录", locale: WallpaperInterfaceLocale.current)
                     }
-                    await rebuildSearchSelection(for: occurrence, expectedGeneration: token)
                     return
                 }
                 self.searchSelectionKey = nil
@@ -574,6 +651,7 @@ final class LibraryModel {
 
     func selectDate(_ date: LocalDate) async {
         searchSelectionKey = nil
+        searchSelectionWallpaperID = nil
         let targetMonth = LibraryMonthKey(containing: date)
         if month == nil || monthKey != targetMonth {
             if snapshot == nil || asOf == nil {
@@ -596,9 +674,9 @@ final class LibraryModel {
         await rebuildSelection(for: date)
     }
 
-    func selectGalleryItem(_ key: OccurrenceKey) async {
-        guard key.market == market else { return }
-        await selectDate(key.localDate)
+    func selectGalleryItem(_ occurrence: WallpaperOccurrence) async {
+        guard occurrence.market == market else { return }
+        await reveal(key: occurrence.id, wallpaperID: occurrence.wallpaperID)
     }
 
     /// External navigation entry for menu commands and window restoration.
@@ -630,6 +708,57 @@ final class LibraryModel {
         await performReload()
     }
 
+    /// Resolve an incoming identity against the local repository without changing
+    /// the user's preferred market. A newer request invalidates an older read.
+    func reveal(key: OccurrenceKey, wallpaperID: WallpaperID? = nil) async {
+        let requestID = UUID()
+        activeRevealID = requestID
+        defer {
+            if activeRevealID == requestID { activeRevealID = nil }
+        }
+        reloadTask?.cancel()
+        reloadTask = nil
+        reloadTaskID = nil
+        generation += 1
+        let token = generation
+        selection = nil
+        let current = await service.repository.snapshot()
+        guard token == generation, !Task.isCancelled else { return }
+        changedPhoto = nil
+        if missingPhotoKey != nil { message = nil }
+        missingPhotoKey = nil
+        missingPhotoWallpaperID = nil
+        switch current.resolvePhoto(key: key, wallpaperID: wallpaperID) {
+        case .found(let occurrence):
+            await reveal(occurrence: occurrence)
+        case .changed(let occurrence):
+            changedPhoto = occurrence
+            if snapshot == nil { await performReload() }
+        case .missing:
+            missingPhotoKey = key
+            missingPhotoWallpaperID = wallpaperID
+            message = MacLocalizedString.resolve("这台设备还没有这条记录", locale: WallpaperInterfaceLocale.current)
+            if snapshot == nil { await performReload() }
+        }
+    }
+
+    func retryMissingPhoto() async {
+        guard let key = missingPhotoKey else { return }
+        let wallpaperID = missingPhotoWallpaperID
+        message = nil
+        await reveal(key: key, wallpaperID: wallpaperID)
+    }
+
+    func dismissChangedPhoto() {
+        changedPhoto = nil
+    }
+
+    func openChangedPhoto() async {
+        guard let occurrence = changedPhoto else { return }
+        changedPhoto = nil
+        await reveal(occurrence: occurrence)
+    }
+
     /// Search results identify one stored occurrence, including its source,
     /// market and source-local date.
     func reveal(occurrence: WallpaperOccurrence) async {
@@ -642,12 +771,13 @@ final class LibraryModel {
             market = resolvedMarket
             // A global search is independent of the browsing market. Keep its
             // results mounted; only a current-market query needs a new scope.
-            if searchFilter == .currentMarket {
+            if searchFilter == .currentMarket && searchMarket == nil {
                 scheduleSearch()
             }
             selection = nil
         }
         searchSelectionKey = occurrence.id
+        searchSelectionWallpaperID = occurrence.wallpaperID
         selectedDate = occurrence.localDate
         monthKey = LibraryMonthKey(containing: occurrence.localDate)
         asOf = BingMarketProfile.profile(for: resolvedMarket)
@@ -764,7 +894,10 @@ final class LibraryModel {
               selectedDate == occurrence.localDate,
               searchSelectionKey == occurrence.id,
               let snapshot,
-              let storedOccurrence = snapshot.occurrences.first(where: { $0.id == occurrence.id })
+              case .found(let storedOccurrence) = snapshot.resolvePhoto(
+                  key: occurrence.id,
+                  wallpaperID: occurrence.wallpaperID
+              )
         else {
             return
         }
@@ -777,7 +910,8 @@ final class LibraryModel {
             market: storedOccurrence.market,
             asOf: detailAsOf,
             source: storedOccurrence.source,
-            snapshot: snapshot
+            snapshot: snapshot,
+            wallpaperID: storedOccurrence.wallpaperID
         )
         guard day.content?.occurrence.id == storedOccurrence.id else { return }
         if let expectedGeneration, expectedGeneration != generation { return }
@@ -786,12 +920,16 @@ final class LibraryModel {
         isLoadingSelection = true
         defer { isLoadingSelection = false }
 
-        let payload = await service.cachedPayload(for: storedOccurrence.id)
+        let payload = await service.cachedPayload(
+            for: storedOccurrence.id,
+            wallpaperID: storedOccurrence.wallpaperID
+        )
         if Task.isCancelled { return }
         if let expectedGeneration, expectedGeneration != generation { return }
         guard selectedDate == storedOccurrence.localDate,
               market == resolvedMarket,
-              searchSelectionKey == storedOccurrence.id
+              searchSelectionKey == storedOccurrence.id,
+              searchSelectionWallpaperID == storedOccurrence.wallpaperID
         else {
             return
         }
@@ -868,6 +1006,8 @@ final class LibraryModel {
     func dismissMessages() {
         message = nil
         errorMessage = nil
+        missingPhotoKey = nil
+        missingPhotoWallpaperID = nil
     }
 
     // MARK: Images

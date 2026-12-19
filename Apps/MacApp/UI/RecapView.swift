@@ -16,24 +16,53 @@ import SwiftUI
 /// counts and a capped content column keep every card inside the viewport.
 struct RecapView: View {
     let model: RecapScreenModel
-    let onOpenOccurrence: (OccurrenceKey) -> Void
+    @Binding private var favoritePhoto: WallpaperID?
+    let preferredMarket: Market?
+    let navigationVersion: Int
+    @Binding private var annualReturnYear: Int?
+    let selectedPhoto: WallpaperOccurrence?
+    let onOpenPhoto: (MemoryGalleryItem, [MemoryGalleryItem]) -> Void
+    let onSearchYear: (Int) -> Void
+    let onOpenOccurrence: (OccurrenceKey, WallpaperID) -> Void
     let onOpenCalendar: () -> Void
     let onOpenGallery: () -> Void
+    let onDownloadFavorite: (WallpaperID) async -> Void
 
+    @State private var viewedFavorite: MemoryGalleryItem?
+    @State private var viewedFavoriteCollection: [MemoryGalleryItem] = []
+    @State private var viewedFavoriteLastID: String?
+    @State private var returnYear: Int?
+    @State private var returnMonth: Int?
     @State private var viewportWidth: CGFloat = 0
     @State private var viewportHeight: CGFloat?
     @Environment(\.locale) private var locale
 
     init(
         model: RecapScreenModel,
-        onOpenOccurrence: @escaping (OccurrenceKey) -> Void = { _ in },
+        favoritePhoto: Binding<WallpaperID?> = .constant(nil),
+        preferredMarket: Market? = nil,
+        navigationVersion: Int = 0,
+        annualReturnYear: Binding<Int?> = .constant(nil),
+        selectedPhoto: WallpaperOccurrence? = nil,
+        onOpenPhoto: @escaping (MemoryGalleryItem, [MemoryGalleryItem]) -> Void = { _, _ in },
+        onSearchYear: @escaping (Int) -> Void = { _ in },
+        onOpenOccurrence: @escaping (OccurrenceKey, WallpaperID) -> Void = { _, _ in },
         onOpenCalendar: @escaping () -> Void = {},
-        onOpenGallery: @escaping () -> Void = {}
+        onOpenGallery: @escaping () -> Void = {},
+        onDownloadFavorite: @escaping (WallpaperID) async -> Void = { _ in }
     ) {
         self.model = model
+        self._favoritePhoto = favoritePhoto
+        self.preferredMarket = preferredMarket
+        self.navigationVersion = navigationVersion
+        self._annualReturnYear = annualReturnYear
+        self.selectedPhoto = selectedPhoto
+        self.onOpenPhoto = onOpenPhoto
+        self.onSearchYear = onSearchYear
         self.onOpenOccurrence = onOpenOccurrence
         self.onOpenCalendar = onOpenCalendar
         self.onOpenGallery = onOpenGallery
+        self.onDownloadFavorite = onDownloadFavorite
     }
 
     var body: some View {
@@ -43,6 +72,41 @@ struct RecapView: View {
                 Divider()
             }
             content
+        }
+        .task(id: favoritePhoto) {
+            guard let id = favoritePhoto else { return }
+            await model.reload()
+            guard favoritePhoto == id else { return }
+            favoritePhoto = nil
+            guard let entry = model.favoriteEntry(for: id) else {
+                model.reportMissingFavorite()
+                return
+            }
+            let month = model.favoriteRecap?.months.first { $0.imageIDs.contains(entry.wallpaperID) }
+            let entries = model.favoriteRecap?.entries.filter { candidate in
+                month.map { $0.imageIDs.contains(candidate.wallpaperID) } ?? !candidate.isDated
+            } ?? [entry]
+            viewedFavoriteCollection = entries.map(favoriteItem)
+            viewedFavorite = favoriteItem(entry)
+        }
+        .onChange(of: navigationVersion) {
+            viewedFavorite = nil
+            viewedFavoriteCollection = []
+        }
+        .photoViewerOverlay(item: $viewedFavorite) { item, close in
+            FullPhotoViewer(
+                items: viewedFavoriteCollection.isEmpty ? [item] : viewedFavoriteCollection,
+                initial: item,
+                urls: { id in (thumbnail: model.thumbnailURL(for: id), original: model.originalURL(for: id)) },
+                isFavorite: { model.isFavorite($0) },
+                toggleFavorite: { id in
+                    if model.isFavorite(id) { model.requestRemoveFavorite(id) }
+                    else { Task { await model.addFavorite(id) } }
+                },
+                download: item.occurrenceID == nil ? nil : onDownloadFavorite,
+                onSelect: { viewedFavoriteLastID = $0.id },
+                onClose: close
+            )
         }
     }
 
@@ -61,16 +125,24 @@ struct RecapView: View {
         if isLoadingWithoutData {
             loadingState
         } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
-                    sectionContent(width: contentWidth)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 26) {
+                        sectionContent(width: contentWidth)
+                    }
+                    .padding(.vertical, 22)
+                    .frame(maxWidth: .infinity, alignment: .center)
                 }
-                .padding(.vertical, 22)
-                .frame(maxWidth: .infinity, alignment: .center)
-            }
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-                viewportWidth = size.width
-                viewportHeight = size.height
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                    viewportWidth = size.width
+                    viewportHeight = size.height
+                }
+                .task(id: "\(model.section)-\(model.isLoading)-\(model.selectedYear)") {
+                    guard model.section == .yearly, !model.isLoading, let month = returnMonth else { return }
+                    await Task.yield()
+                    proxy.scrollTo(AnnualMonthAnchor(year: model.selectedYear, month: month), anchor: .center)
+                    returnMonth = nil
+                }
             }
         }
     }
@@ -162,6 +234,16 @@ struct RecapView: View {
 
     @ViewBuilder
     private func monthlyContent(width: CGFloat) -> some View {
+        if let year = returnYear ?? annualReturnYear {
+            insetContent(Button {
+                returnMonth = model.selectedMonth
+                returnYear = nil
+                annualReturnYear = nil
+                Task { await model.openYear(year) }
+            } label: {
+                Label("返回年度回顾", systemImage: "chevron.left")
+            })
+        }
         insetContent(monthNavigator)
 
         if let recap = model.monthlyRecap {
@@ -231,10 +313,9 @@ struct RecapView: View {
                     )
                 },
                 onOpen: { item in
-                    if let occurrenceID = item.occurrenceID {
-                        onOpenOccurrence(occurrenceID)
-                    }
-                }
+                    onOpenPhoto(item, items)
+                },
+                requestedItemID: selectedPhoto?.id.description
             )
         }
     }
@@ -368,6 +449,7 @@ struct RecapView: View {
             if recap.summary.hasObservations && !recap.summary.hasComparableObservations {
                 insufficientYearBanner(recap.summary)
             }
+            Button("在本年收藏中查找") { onSearchYear(model.selectedYear) }
             RecapCoverageCard(summary: recap.summary, context: .year)
         } else if model.isLoading {
             inlineLoading("正在计算年度回顾…")
@@ -378,25 +460,15 @@ struct RecapView: View {
 
     @ViewBuilder
     private func annualBentoGallery(_ recap: YearlyRecap) -> some View {
-        if let snapshot = model.snapshot, let asOf = model.asOf {
-            let candidates = OccurrenceIndex.latest(snapshot.occurrences).filter { occurrence in
-                guard occurrence.localDate.year == model.selectedYear,
-                      occurrence.localDate <= asOf
-                else {
-                    return false
-                }
-                return model.marketFilter.map { $0 == occurrence.market } ?? true
-            }
-            let keys = AnnualBentoSelection.representativeKeys(
-                from: candidates.map(\.id),
-                year: model.selectedYear,
-                asOf: asOf,
-                observedMonths: Set(recap.months.map(\.month))
+        if let snapshot = model.snapshot {
+            let candidates = AnnualBentoSelection.candidates(
+                snapshot: snapshot,
+                recap: recap,
+                markets: model.marketFilter.map { Set([$0]) },
+                preferredMarket: preferredMarket
             )
-            let occurrencesByKey = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0) })
-            let items = keys.compactMap { key -> MemoryGalleryItem? in
-                guard let occurrence = occurrencesByKey[key] else { return nil }
-                return MemoryGalleryItem(
+            let items = candidates.map { occurrence in
+                MemoryGalleryItem(
                     id: occurrence.id.description,
                     occurrenceID: occurrence.id,
                     wallpaperID: occurrence.wallpaperID,
@@ -420,10 +492,17 @@ struct RecapView: View {
                     )
                 },
                 onOpenMonth: { year, month in
+                    returnYear = year
+                    returnMonth = month
                     Task {
                         await model.openMonth(year: year, month: month)
                     }
-                }
+                },
+                assetURLs: { id in
+                    [model.thumbnailURL(for: id), model.originalURL(for: id)].compactMap { $0 }
+                },
+                thumbnailURL: { id in model.thumbnailURL(for: id) },
+                assetVersion: snapshot.assets.hashValue ^ snapshot.missingAssets.hashValue
             )
         }
     }
@@ -563,7 +642,7 @@ struct RecapView: View {
 
             if !undatedEntries.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
-                    insetContent(Text("无日期记录").font(.headline).accessibilityAddTraits(.isHeader))
+                    insetContent(Text("已收藏 \(undatedEntries.count) 张，暂无来源日期").font(.headline).accessibilityAddTraits(.isHeader))
                     favoriteMemoryGallery(undatedEntries, monthID: "favorite-undated")
                 }
             }
@@ -614,16 +693,40 @@ struct RecapView: View {
                     )
                 },
                 onOpen: { item in
-                    if let occurrenceID = item.occurrenceID {
-                        onOpenOccurrence(occurrenceID)
+                    if item.occurrenceID != nil {
+                        viewedFavoriteLastID = nil
+                        onOpenPhoto(item, items)
+                    } else {
+                        viewedFavoriteCollection = items
+                        viewedFavorite = item
                     }
                 },
                 onOpenOccurrence: onOpenOccurrence,
                 onToggleFavorite: { item in
                     model.requestRemoveFavorite(item.wallpaperID)
-                }
+                },
+                requestedItemID: viewedFavoriteLastID ?? selectedPhoto?.wallpaperID.description
             )
         }
+    }
+
+    private func favoriteItem(_ entry: FavoriteEntry) -> MemoryGalleryItem {
+        let occurrence = model.latestOccurrence(for: entry)
+        return MemoryGalleryItem(
+            favorite: entry,
+            dateText: RecapCopy.favoriteDateRange(entry),
+            title: occurrence.flatMap { model.title(for: $0) } ?? model.title(for: entry.wallpaperID),
+            sourceText: RecapCopy.marketsLabel(entry.markets, in: locale),
+            isFavorite: model.isFavorite(entry.wallpaperID),
+            occurrences: entry.occurrences.map {
+                MemoryGalleryOccurrence(
+                    id: $0.id,
+                    dateText: $0.localDate.iso8601,
+                    sourceText: RecapCopy.marketLabel($0.market, in: locale),
+                    title: model.title(for: $0)
+                )
+            }
+        )
     }
 
     private func favoriteEntriesByMonth(_ recap: FavoriteRecap) -> [String: [FavoriteEntry]] {
@@ -1137,7 +1240,7 @@ struct FavoriteTile: View {
     let entry: FavoriteEntry
     let model: RecapScreenModel
     var appModel: AppModel? = nil
-    var onOpenOccurrence: ((OccurrenceKey) -> Void)? = nil
+    var onOpenOccurrence: ((OccurrenceKey, WallpaperID) -> Void)? = nil
     @Environment(\.locale) private var locale
 
     private var latestOccurrence: WallpaperOccurrence? {
@@ -1236,7 +1339,7 @@ struct FavoriteTile: View {
 private struct FavoriteEntryControls: View {
     let entry: FavoriteEntry
     let model: RecapScreenModel
-    let onOpenOccurrence: (OccurrenceKey) -> Void
+    let onOpenOccurrence: (OccurrenceKey, WallpaperID) -> Void
     let showsRemoval: Bool
     let showsLatestNavigation: Bool
 
@@ -1306,7 +1409,7 @@ private struct FavoriteEntryControls: View {
             ?? MacLocalizedString.resolve("来源未提供标题", locale: WallpaperInterfaceLocale.current)
 
         return Button {
-            onOpenOccurrence(occurrence.id)
+            onOpenOccurrence(occurrence.id, occurrence.wallpaperID)
         } label: {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {

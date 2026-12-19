@@ -10,6 +10,10 @@ enum MobileDeepLink {
         case recap
         case annualRecap
         case onThisDay(date: LocalDate?, market: Market?)
+        case month(year: Int, month: Int)
+        case year(Int)
+        case photo(key: OccurrenceKey, wallpaperID: WallpaperID, from: DaybreakPhotoOrigin)
+        case favoritePhoto(WallpaperID)
     }
 
     static func destination(for url: URL) -> Destination? {
@@ -27,6 +31,14 @@ enum MobileDeepLink {
             return .annualRecap
         case .onThisDay(let date, let market):
             return .onThisDay(date: date, market: market)
+        case .month(let year, let month):
+            return .month(year: year, month: month)
+        case .year(let year):
+            return .year(year)
+        case .photo(let key, let wallpaperID, let from):
+            return .photo(key: key, wallpaperID: wallpaperID, from: from)
+        case .favoritePhoto(let wallpaperID):
+            return .favoritePhoto(wallpaperID)
         }
     }
 }

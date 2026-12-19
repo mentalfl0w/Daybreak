@@ -490,6 +490,12 @@ private struct WallpaperSettingsPane: View {
                 }
 
                 Section {
+                    DesktopDisplayStatusList(model: model, compact: false)
+                } header: {
+                    Text("各显示器状态")
+                }
+
+                Section {
                     Text("设置壁纸前，请确认目标显示器和图片。")
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)

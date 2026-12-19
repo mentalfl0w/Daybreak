@@ -48,13 +48,18 @@ final class TimelineModel {
     private(set) var display: TimelineCalendarDisplay = .month
     private(set) var section: TimelineSection = .calendar
     private(set) var galleryScope: TimelineGalleryScope = .all
+    private(set) var originalsOnly = false
+    private(set) var isCheckingOriginals = false
     private(set) var recapScope: TimelineRecapScope = .month
+    var annualRecapReturnYear: Int?
     private(set) var recapMarketScope: TimelineRecapMarketScope = .allMarkets
     private(set) var month: TimelineMonth?
     private(set) var yearMonths: [TimelineYearMonthSummary] = []
     private(set) var galleryItems: [TimelineGalleryItem] = []
     private(set) var galleryMonths: [TimelineGalleryMonth] = []
     private(set) var undatedFavoriteCount = 0
+    private(set) var undatedFavoriteIDs: [WallpaperID] = []
+    private(set) var visibleUndatedFavoriteIDs: [WallpaperID] = []
     private(set) var marketRecordedDayCounts: [Market: Int] = [:]
     private(set) var availableMarkets: [Market] = []
     private(set) var selectedDate: LocalDate?
@@ -65,6 +70,7 @@ final class TimelineModel {
         return key.localDate
     }
     private(set) var detail: TimelineDayDetail?
+    private(set) var pastOccurrences: [WallpaperOccurrence] = []
     private(set) var monthRecap: TimelineMonthRecapData?
     private(set) var yearRecap: TimelineYearRecapData?
     private(set) var favoritesRecap: TimelineFavoritesRecapData?
@@ -87,10 +93,22 @@ final class TimelineModel {
 
     @ObservationIgnored private var snapshot: RepositorySnapshot?
     @ObservationIgnored private var detailTarget: TimelineDetailTarget?
+    @ObservationIgnored private var detailWallpaperID: WallpaperID?
+    var changedPhoto: WallpaperOccurrence?
+    var missingPhoto: (key: OccurrenceKey, wallpaperID: WallpaperID?, origin: DaybreakPhotoOrigin?)? {
+        didSet { missingRequestVersion &+= 1 }
+    }
+    @ObservationIgnored private var missingRequestVersion = 0
     @ObservationIgnored private var reloadGeneration = 0
+    @ObservationIgnored private var selectionTask: Task<Void, Never>?
+    @ObservationIgnored private var changedPhotoOrigin: DaybreakPhotoOrigin?
     @ObservationIgnored private var lastObservedRevision = -1
     @ObservationIgnored private var favoriteOverrides: [WallpaperID: Bool] = [:]
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
+    @ObservationIgnored private var originalsTask: Task<Void, Never>?
+    @ObservationIgnored private var galleryCandidates: [TimelineGalleryItem] = []
+    var activeViewerCollection: [MemoryGalleryItem] = []
+    var readingAnchor: String?
     @ObservationIgnored private var searchIndex: TimelineSearchIndex?
     @ObservationIgnored private var searchIndexRevision: Int?
     @ObservationIgnored private var searchIndexTask: Task<TimelineSearchIndex, Never>?
@@ -189,35 +207,26 @@ final class TimelineModel {
             .canonicalTitle
     }
 
-    /// One representative occurrence per observed date in the displayed year,
-    /// newest first. Used for the year recap's image strip; it never invents a
-    /// date and never includes a future occurrence.
-    func yearImageKeys(limit: Int = 12) -> [OccurrenceKey] {
+    func annualItems(recap: YearlyRecap, locale: Locale) -> [MemoryGalleryItem] {
         guard let snapshot else { return [] }
-        let selectedMarkets: Set<Market>? = recapMarketScope == .currentMarket
-            ? [market]
-            : nil
-        let latest = OccurrenceIndex.latest(snapshot.occurrences).filter { occurrence in
-            guard occurrence.localDate.year == displayYear,
-                  occurrence.localDate <= asOf
-            else { return false }
-            if let selectedMarkets, !selectedMarkets.contains(occurrence.market) {
-                return false
-            }
-            return true
+        let lookup = RepositorySnapshotLookup(snapshot: snapshot)
+        return AnnualBentoSelection.candidates(
+            snapshot: snapshot, recap: recap,
+            markets: recapMarketScope == .currentMarket ? [market] : nil,
+            preferredMarket: market
+        ).map { occurrence in
+            let key = occurrence.id
+            let metadata = lookup.metadata(for: key)
+            let title = metadata?.wallpaperID == occurrence.wallpaperID
+                ? metadata?.title : nil
+            return MemoryGalleryItem(
+                id: key.description, occurrenceID: key, wallpaperID: occurrence.wallpaperID,
+                dateText: TimelinePresentation.fullDate(key.localDate, locale: locale, timeZone: timeZone),
+                title: title ?? lookup.firstWallpaper(for: occurrence.wallpaperID)?.canonicalTitle,
+                sourceText: TimelinePresentation.marketShortName(for: key.market, in: locale),
+                isFavorite: isFavorite(occurrence.wallpaperID)
+            )
         }
-        .sorted { lhs, rhs in
-            if lhs.localDate != rhs.localDate { return lhs.localDate > rhs.localDate }
-            if lhs.market != rhs.market { return lhs.market < rhs.market }
-            return lhs.wallpaperID < rhs.wallpaperID
-        }
-        var seenDates: Set<LocalDate> = []
-        var keys: [OccurrenceKey] = []
-        for occurrence in latest where seenDates.insert(occurrence.localDate).inserted {
-            keys.append(occurrence.id)
-            if keys.count >= limit { break }
-        }
-        return keys
     }
 
     // MARK: Loading
@@ -274,7 +283,7 @@ final class TimelineModel {
             )
             hasLoadedOnce = true
             loadState = .ready
-            error = nil
+            if missingPhoto == nil { error = nil }
             isRefreshing = false
         } catch is CancellationError {
             if token == reloadGeneration {
@@ -328,10 +337,11 @@ final class TimelineModel {
             switch previousTarget {
             case .day(let date):
                 detailTarget = .day(date)
+                detailWallpaperID = nil
             case .occurrence:
-                // A market switch shows the same calendar date in the newly
-                // selected market instead of keeping another market's detail.
-                detailTarget = selectedDate.map { .day($0) }
+                // An exact browsing target belongs to this window, even if
+                // another window changes the shared preferred market.
+                break
             case nil:
                 detailTarget = nil
             }
@@ -344,8 +354,13 @@ final class TimelineModel {
             detailTarget = .day(newAsOf)
         }
         if let selectedDate, selectedDate > newAsOf {
-            self.selectedDate = nil
-            detailTarget = nil
+            if case .occurrence = detailTarget {
+                // A stored cross-market occurrence may be later than this
+                // market's current source-local date.
+            } else {
+                self.selectedDate = nil
+                detailTarget = nil
+            }
         }
         rebuildDetail()
         favoriteOverrides = favoriteOverrides.filter { id, _ in
@@ -391,17 +406,16 @@ final class TimelineModel {
             undatedFavoriteCount = 0
             return
         }
-        galleryItems = TimelineGalleryBuilder.items(
+        galleryCandidates = TimelineGalleryBuilder.items(
             snapshot: fresh,
             market: market,
             asOf: asOf,
             scope: galleryScope
         )
-        galleryMonths = TimelineGalleryBuilder.months(in: galleryItems)
-        undatedFavoriteCount = TimelineGalleryBuilder.undatedFavoriteCount(
-            snapshot: fresh,
-            asOf: asOf
-        )
+        let datedIDs = Set(OccurrenceIndex.latest(fresh.occurrences).map(\.wallpaperID))
+        undatedFavoriteIDs = fresh.favoriteWallpaperIDs.subtracting(datedIDs).sorted()
+        undatedFavoriteCount = undatedFavoriteIDs.count
+        updateGalleryFilter()
     }
 
     private func rebuildRecaps() {
@@ -447,14 +461,53 @@ final class TimelineModel {
     private func rebuildDetail() {
         guard let fresh = snapshot, let target = detailTarget else {
             detail = nil
+            pastOccurrences = []
             return
+        }
+        let selectedKey: OccurrenceKey
+        switch target {
+        case .day(let date):
+            selectedKey = OccurrenceKey(source: .bing, market: market, localDate: date)
+        case .occurrence(let key):
+            selectedKey = key
+        }
+        if let detailWallpaperID {
+            let key = selectedKey
+            switch fresh.resolvePhoto(key: key, wallpaperID: detailWallpaperID) {
+            case .found:
+                break
+            case .changed(let replacement):
+                detail = nil
+                pastOccurrences = []
+                changedPhoto = replacement
+                return
+            case .missing:
+                detail = nil
+                pastOccurrences = []
+                if missingPhoto == nil { missingPhoto = (key, detailWallpaperID, nil) }
+                error = TimelineFailure(kind: .dateNotAvailable, detail: key.description)
+                return
+            }
         }
         detail = TimelineDetailBuilder.detail(
             target: target,
             selectedMarket: market,
             snapshot: fresh,
-            asOf: asOf
+            asOf: asOf,
+            wallpaperID: detailWallpaperID
         )
+        if let detail, detail.occurrence != nil {
+            if detailWallpaperID == nil {
+                detailWallpaperID = detail.wallpaperID
+            }
+            pastOccurrences = GalleryOccurrenceSelector.onThisDay(
+                OccurrenceIndex.latest(fresh.occurrences),
+                sourceDate: detail.date,
+                preferredMarket: detail.market
+            )
+        } else {
+            pastOccurrences = []
+        }
     }
     // MARK: Search
 
@@ -523,10 +576,86 @@ final class TimelineModel {
 
     // MARK: Calendar navigation
 
+    func captureNavigation() -> TimelineNavigationState {
+        TimelineNavigationState(
+            section: section, display: display, recapScope: recapScope,
+            recapMarketScope: recapMarketScope, monthKey: monthKey, displayYear: displayYear,
+            galleryScope: galleryScope, originalsOnly: originalsOnly,
+            annualRecapReturnYear: annualRecapReturnYear, selectedDate: selectedDate,
+            detailTarget: detailTarget, detailWallpaperID: detailWallpaperID,
+            readingAnchor: readingAnchor, activeViewerCollection: activeViewerCollection
+        )
+    }
+
+    func restoreNavigation(_ state: TimelineNavigationState) {
+        selectionTask?.cancel()
+        clearPhotoNotice()
+        section = state.section
+        display = state.display
+        recapScope = state.recapScope
+        recapMarketScope = state.recapMarketScope
+        monthKey = state.monthKey
+        displayYear = state.displayYear
+        galleryScope = state.galleryScope
+        originalsOnly = state.originalsOnly
+        annualRecapReturnYear = state.annualRecapReturnYear
+        selectedDate = state.selectedDate
+        detailTarget = state.detailTarget
+        detailWallpaperID = state.detailWallpaperID
+        readingAnchor = state.readingAnchor
+        activeViewerCollection = state.activeViewerCollection
+        rebuildMonth()
+        rebuildGallery()
+        rebuildRecaps()
+        rebuildDetail()
+    }
+
     func setSection(_ newSection: TimelineSection) {
         section = newSection
         if newSection == .recap {
             rebuildRecaps()
+        }
+    }
+
+    func setOriginalsOnly(_ enabled: Bool) {
+        guard originalsOnly != enabled else { return }
+        originalsOnly = enabled
+        updateGalleryFilter()
+    }
+
+    private func updateGalleryFilter() {
+        originalsTask?.cancel()
+        guard originalsOnly else {
+            isCheckingOriginals = false
+            galleryItems = galleryCandidates
+            galleryMonths = TimelineGalleryBuilder.months(in: galleryItems)
+            visibleUndatedFavoriteIDs = galleryScope == .favorites ? undatedFavoriteIDs : []
+            return
+        }
+        galleryItems = []
+        galleryMonths = []
+        visibleUndatedFavoriteIDs = []
+        isCheckingOriginals = true
+        let candidates = galleryCandidates.filter(\.hasOriginal)
+        let undated = galleryScope == .favorites
+            ? undatedFavoriteIDs.filter { snapshot?.availableOriginalIDs.contains($0) == true }
+            : []
+        let ids = Set(candidates.map(\.wallpaperID)).union(undated)
+        originalsTask = Task { [store] in
+            var available: Set<WallpaperID> = []
+            for id in ids {
+                guard !Task.isCancelled else { return }
+                guard let url = await store.timelineAssetURL(kind: .original, wallpaperID: id) else { continue }
+                let readable = await Task.detached(priority: .utility) {
+                    FileManager.default.isReadableFile(atPath: url.path)
+                }.value
+                if readable { available.insert(id) }
+            }
+            guard !Task.isCancelled else { return }
+            isCheckingOriginals = false
+            galleryItems = candidates.filter { available.contains($0.wallpaperID) }
+            galleryMonths = TimelineGalleryBuilder.months(in: galleryItems)
+            visibleUndatedFavoriteIDs = undated.filter { available.contains($0) }
         }
     }
 
@@ -641,9 +770,18 @@ final class TimelineModel {
 
     // MARK: Selection
 
+    private func clearPhotoNotice() {
+        changedPhoto = nil
+        changedPhotoOrigin = nil
+        missingPhoto = nil
+        if error?.kind == .dateNotAvailable { error = nil }
+    }
+
     @discardableResult
     func selectDate(_ date: LocalDate, recordSelection: Bool = true) -> Bool {
+        selectionTask?.cancel()
         guard date <= asOf else { return false }
+        clearPhotoNotice()
         assetError = nil
         display = .month
         let key = TimelineMonthKey(containing: date)
@@ -654,7 +792,10 @@ final class TimelineModel {
             rebuildRecaps()
         }
         selectedDate = date
+        if detailTarget != .day(date) { readingAnchor = nil }
         detailTarget = .day(date)
+        detailWallpaperID = nil
+        activeViewerCollection = []
         rebuildDetail()
         if recordSelection {
             recordSelectionIfObserved(
@@ -665,7 +806,10 @@ final class TimelineModel {
     }
 
     func selectGalleryItem(_ item: TimelineGalleryItem) {
-        guard item.date <= asOf else { return }
+        selectionTask?.cancel()
+        guard let snapshot,
+              case .found = snapshot.resolvePhoto(key: item.key, wallpaperID: item.wallpaperID) else { return }
+        clearPhotoNotice()
         assetError = nil
         section = .gallery
         selectedDate = item.date
@@ -676,16 +820,21 @@ final class TimelineModel {
             rebuildMonth()
             rebuildRecaps()
         }
+        if detailTarget != .occurrence(item.key) || detailWallpaperID != item.wallpaperID {
+            readingAnchor = nil
+        }
         detailTarget = .occurrence(item.key)
+        detailWallpaperID = item.wallpaperID
+        activeViewerCollection = []
         rebuildDetail()
-        recordSelectionIfObserved(item.key)
+        recordSelectionIfObserved(item.key, wallpaperID: item.wallpaperID)
     }
 
     func selectMarketOccurrence(_ occurrence: TimelineMarketOccurrence) {
-        selectTarget(.occurrence(occurrence.key))
+        selectTarget(.occurrence(occurrence.key), wallpaperID: occurrence.wallpaperID)
     }
 
-    func selectTarget(_ target: TimelineDetailTarget) {
+    func selectTarget(_ target: TimelineDetailTarget, recordSelection: Bool = true, wallpaperID: WallpaperID? = nil) {
         let isArchivedFutureOccurrence: Bool
         switch target {
         case .day(_):
@@ -702,6 +851,7 @@ final class TimelineModel {
             }
         }
 
+        selectionTask?.cancel()
         assetError = nil
         if !isArchivedFutureOccurrence {
             let key = TimelineMonthKey(containing: target.date)
@@ -711,17 +861,24 @@ final class TimelineModel {
                 rebuildMonth()
                 rebuildRecaps()
             }
-            selectedDate = target.date
+        }
+        selectedDate = target.date
+        clearPhotoNotice()
+        if detailTarget != target || detailWallpaperID != wallpaperID {
+            readingAnchor = nil
         }
         detailTarget = target
+        detailWallpaperID = wallpaperID
         rebuildDetail()
-        switch target {
-        case .day(let date):
-            recordSelectionIfObserved(
-                OccurrenceKey(source: .bing, market: market, localDate: date)
-            )
-        case .occurrence(let key):
-            recordSelectionIfObserved(key)
+        if recordSelection {
+            switch target {
+            case .day(let date):
+                recordSelectionIfObserved(
+                    OccurrenceKey(source: .bing, market: market, localDate: date)
+                )
+            case .occurrence(let key):
+                recordSelectionIfObserved(key, wallpaperID: wallpaperID)
+            }
         }
     }
 
@@ -733,18 +890,79 @@ final class TimelineModel {
 
     /// Cross-section hand-off from Today. The request is handled once; the
     /// screen clears it afterwards.
-    func open(date: LocalDate, market requestedMarket: Market) async {
-        let resolved = BingMarketProfile.profile(for: requestedMarket)?.market ?? requestedMarket
-        if resolved != market {
-            await setMarket(resolved, preservingTargetDate: date)
+    func open(key: OccurrenceKey, wallpaperID: WallpaperID?, origin: DaybreakPhotoOrigin? = nil) async {
+        if snapshot == nil {
+            await load()
         }
+        guard !Task.isCancelled, let snapshot else { return }
+        selectionTask?.cancel()
+        changedPhoto = nil
+        changedPhotoOrigin = nil
+        missingPhoto = nil
+        error = nil
+        activeViewerCollection = []
+        switch snapshot.resolvePhoto(key: key, wallpaperID: wallpaperID) {
+        case .found(let occurrence):
+            section = .calendar
+            display = .month
+            selectTarget(.occurrence(key), recordSelection: false, wallpaperID: occurrence.wallpaperID)
+            switch origin {
+            case .month, .year:
+                annualRecapReturnYear = origin == .year ? key.localDate.year : nil
+                setRecapMarketScope(.allMarkets)
+                setRecapScope(.month)
+                setSection(.recap)
+            case .favorites:
+                annualRecapReturnYear = nil
+                setRecapScope(.favorites)
+                setSection(.recap)
+            default:
+                break
+            }
+        case .changed(let occurrence):
+            changedPhoto = occurrence
+            changedPhotoOrigin = origin
+            prepareOrigin(origin, key: key)
+        case .missing:
+            missingPhoto = (key, wallpaperID, origin)
+            prepareOrigin(origin, key: key)
+            error = TimelineFailure(kind: .dateNotAvailable, detail: key.description)
+        }
+    }
+
+    func acceptChangedPhoto() {
+        guard let occurrence = changedPhoto else { return }
+        let origin = changedPhotoOrigin
+        changedPhoto = nil
+        changedPhotoOrigin = nil
         section = .calendar
         display = .month
-        if !selectDate(date) {
-            error = TimelineFailure(
-                kind: .dateNotAvailable,
-                detail: "\(resolved.rawValue) \(date.iso8601)"
-            )
+        selectTarget(.occurrence(occurrence.id), recordSelection: false, wallpaperID: occurrence.wallpaperID)
+        prepareOrigin(origin, key: occurrence.id)
+    }
+
+    func retryMissingPhoto(ifCurrent: () -> Bool = { true }) async {
+        guard let missingPhoto else { return }
+        let version = missingRequestVersion
+        await refresh()
+        guard !Task.isCancelled, version == missingRequestVersion, ifCurrent() else { return }
+        await open(key: missingPhoto.key, wallpaperID: missingPhoto.wallpaperID, origin: missingPhoto.origin)
+    }
+
+    private func prepareOrigin(_ origin: DaybreakPhotoOrigin?, key: OccurrenceKey) {
+        switch origin {
+        case .month, .year:
+            goToMonth(year: key.localDate.year, month: key.localDate.month)
+            annualRecapReturnYear = origin == .year ? key.localDate.year : nil
+            setRecapMarketScope(.allMarkets)
+            setRecapScope(.month)
+            setSection(.recap)
+        case .favorites:
+            annualRecapReturnYear = nil
+            setRecapScope(.favorites)
+            setSection(.recap)
+        default:
+            break
         }
     }
 
@@ -759,6 +977,7 @@ final class TimelineModel {
             displayYear = date.year
         }
         detailTarget = (date ?? selectedDate).map { .day($0) }
+        detailWallpaperID = nil
         await store.setSelectedMarket(resolved)
         await reload(pinnedMarket: resolved, initial: false)
         if let date, date <= asOf {
@@ -774,14 +993,14 @@ final class TimelineModel {
 
     /// Only an observed occurrence becomes Shortcuts' current selection; a
     /// blank calendar cell is not evidence that the source published nothing.
-    private func recordSelectionIfObserved(_ key: OccurrenceKey) {
+    private func recordSelectionIfObserved(_ key: OccurrenceKey, wallpaperID: WallpaperID? = nil) {
+        selectionTask?.cancel()
         guard let snapshot,
-              snapshot.occurrences.contains(where: {
-                  $0.id == key && $0.localDate <= asOf
-              })
+              case .found(let occurrence) = snapshot.resolvePhoto(key: key, wallpaperID: wallpaperID)
         else { return }
-        Task { [store] in
-            await store.recordCurrentSelection(key)
+        selectionTask = Task { [store] in
+            guard !Task.isCancelled else { return }
+            await store.recordCurrentSelection(key, wallpaperID: occurrence.wallpaperID)
         }
     }
 
@@ -811,6 +1030,77 @@ final class TimelineModel {
     }
 
     // MARK: Images
+
+    func photoURLs(for id: WallpaperID) async -> (thumbnail: URL?, original: URL?) {
+        (thumbnail: await store.timelineAssetURL(kind: .thumbnail, wallpaperID: id),
+         original: await store.timelineAssetURL(kind: .original, wallpaperID: id))
+    }
+
+    func favoriteItem(_ id: WallpaperID, locale: Locale) -> MemoryGalleryItem? {
+        guard let snapshot, snapshot.favoriteWallpaperIDs.contains(id) else { return nil }
+        let occurrence = OccurrenceIndex.latest(snapshot.occurrences)
+            .filter { $0.wallpaperID == id }
+            .sorted { $0.localDate > $1.localDate }.first
+        return MemoryGalleryItem(
+            id: id.description, occurrenceID: occurrence?.id, wallpaperID: id,
+            dateText: occurrence.map {
+                TimelinePresentation.fullDate($0.localDate, locale: locale, timeZone: timeZone)
+            } ?? MobileLocalizedString.resolve("无日期记录", locale: locale),
+            title: occurrence.flatMap { displayTitle(for: $0.id) } ?? displayTitle(for: id),
+            sourceText: occurrence.map { TimelinePresentation.marketShortName(for: $0.market, in: locale) },
+            isFavorite: true
+        )
+    }
+
+    func onThisDayItems(for detail: TimelineDayDetail, locale: Locale) -> [MemoryGalleryItem] {
+        return pastOccurrences.map { occurrence in
+            MemoryGalleryItem(
+                id: occurrence.id.description,
+                occurrenceID: occurrence.id,
+                wallpaperID: occurrence.wallpaperID,
+                dateText: TimelinePresentation.fullDate(occurrence.localDate, locale: locale, timeZone: timeZone),
+                title: displayTitle(for: occurrence.id),
+                sourceText: TimelinePresentation.marketShortName(for: occurrence.market, in: locale),
+                isFavorite: isFavorite(occurrence.wallpaperID)
+            )
+        }
+    }
+
+    func viewerItems(locale: Locale) -> [MemoryGalleryItem] {
+        guard let detail, let id = detail.wallpaperID else { return [] }
+        if activeViewerCollection.contains(where: {
+            $0.wallpaperID == id && ($0.occurrenceID == detail.key || $0.occurrences.contains { $0.id == detail.key })
+        }) {
+            return activeViewerCollection.map { item in
+                guard item.wallpaperID == id, item.occurrenceID != detail.key,
+                      let alternative = item.occurrences.first(where: { $0.id == detail.key }) else { return item }
+                return MemoryGalleryItem(
+                    id: item.id, occurrenceID: alternative.id, wallpaperID: item.wallpaperID,
+                    dateText: alternative.dateText, title: alternative.title, sourceText: alternative.sourceText,
+                    isFavorite: isFavorite(item.wallpaperID), occurrences: item.occurrences
+                )
+            }
+        }
+        let candidates: [TimelineGalleryItem] = section == .gallery ? galleryItems : []
+        if !candidates.isEmpty, candidates.contains(where: { $0.key == detail.key }) {
+            return candidates.map { item in
+                MemoryGalleryItem(
+                    id: item.key.description, occurrenceID: item.key, wallpaperID: item.wallpaperID,
+                    dateText: TimelinePresentation.fullDate(item.date, locale: locale, timeZone: timeZone),
+                    title: item.title,
+                    sourceText: TimelinePresentation.marketShortName(for: item.market, in: locale),
+                    isFavorite: isFavorite(item.wallpaperID)
+                )
+            }
+        }
+        return [MemoryGalleryItem(
+            id: detail.key.description, occurrenceID: detail.key, wallpaperID: id,
+            dateText: TimelinePresentation.fullDate(detail.date, locale: locale, timeZone: timeZone),
+            title: detail.title,
+            sourceText: TimelinePresentation.marketShortName(for: detail.market, in: locale),
+            isFavorite: isFavorite(id)
+        )]
+    }
 
     /// Returns the best already-cached local image for a photography surface.
     /// Larger presentation requests prefer the cached original, then fall back

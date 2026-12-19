@@ -101,6 +101,45 @@ struct MobileIntentDataTests {
         #expect(current.isOriginal)
         #expect(current.wallpaperID == today.wallpaperID)
         #expect(current.fileURL.path != original.fileURL.path)
+
+        let guidePhoto = try await service.shortcutSelectionSnapshot(
+            for: today.key, wallpaperID: today.wallpaperID
+        )
+        #expect(guidePhoto?.title == "Synthetic owl title")
+        #expect(guidePhoto?.key == today.key)
+        let replacedPhoto = try await service.shortcutSelectionSnapshot(
+            for: today.key, wallpaperID: MobileSyntheticFixture.fernID
+        )
+        #expect(replacedPhoto == nil)
+
+        // Changing the global selection must not redirect an exact handoff.
+        let previousKey = OccurrenceKey(
+            source: .bing, market: .zhCN,
+            localDate: MobileSyntheticFixture.date("2026-11-23")
+        )
+        await service.recordSelection(previousKey)
+        let exact = try await service.prepareIntentImage(
+            .occurrence(today.key, today.wallpaperID),
+            variant: .original,
+            allowNetwork: false
+        )
+        defer { try? FileManager.default.removeItem(at: exact.fileURL) }
+        #expect(exact.wallpaperID == today.wallpaperID)
+        #expect(exact.sourceDate == today.key.localDate)
+        #expect(exact.market == today.key.market)
+        #expect(exact.isOriginal)
+
+        do {
+            _ = try await service.prepareIntentImage(
+                .occurrence(today.key, MobileSyntheticFixture.fernID),
+                variant: .original,
+                allowNetwork: false
+            )
+            Issue.record("A replaced occurrence must not hand off another image")
+        } catch let error as MobileStoreError {
+            #expect(error == .unknownWallpaper(MobileSyntheticFixture.fernID.description))
+        }
+
         let concurrentCopies = try await withThrowingTaskGroup(of: MobileIntentImage.self) { group in
             for _ in 0..<2 {
                 group.addTask {

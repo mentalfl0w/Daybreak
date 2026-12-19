@@ -7,7 +7,6 @@ struct DaybreakMacApp: App {
     @NSApplicationDelegateAdaptor(DaybreakAppDelegate.self) private var appDelegate
     @State private var model = AppModel()
     @State private var loginItem = LoginItemController()
-    @State private var didScheduleLoginItemConsent = false
     @State private var selection: AppSection? = .today
     @State private var pendingAction: AppPendingAction?
     @State private var settingsSection: SettingsSection = .wallpaper
@@ -39,6 +38,9 @@ struct DaybreakMacApp: App {
                 pendingWidgetDestination = destination
             }
             .wallpaperConfirmationDialog(model: model)
+            .onChange(of: model.autoSyncConsentGeneration) {
+                loginItem.considerConsentAtLaunch()
+            }
             .background {
                 MainWindowRegistration()
             }
@@ -47,7 +49,6 @@ struct DaybreakMacApp: App {
                 if !sparkleUpdater.isConfigured {
                     Task { await MacUpdateController.shared.checkAutomaticallyIfDue() }
                 }
-                await scheduleLoginItemConsentIfNeeded()
             }
         }
         .defaultSize(width: 1_140, height: 800)
@@ -66,46 +67,6 @@ struct DaybreakMacApp: App {
         .menuBarExtraStyle(.window)
     }
 
-    /// Offers the login-item choice once, after the notification permission
-    /// request has settled.
-    ///
-    /// Starting at login is opt-in, so this only decides whether the consent
-    /// sheet may be shown; the system registration happens after the user
-    /// clicks Enable. Waiting for `prepareAuthorizationIfNeeded()` and for an
-    /// in-flight notification request keeps the two system dialogs from
-    /// stacking. If the user leaves the notification prompt unanswered, the
-    /// login prompt is skipped for this launch rather than competing with it;
-    /// Settings still exposes the same control.
-    @MainActor
-    private func scheduleLoginItemConsentIfNeeded() async {
-        guard !didScheduleLoginItemConsent else { return }
-        didScheduleLoginItemConsent = true
-
-        await model.dailyNotifications.prepareAuthorizationIfNeeded()
-
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(60))
-        while clock.now < deadline {
-            if Task.isCancelled { return }
-            if model.dailyNotifications.authorization != .unknown,
-               !model.dailyNotifications.isUpdating {
-                break
-            }
-            try? await Task.sleep(for: .milliseconds(200))
-        }
-        guard !Task.isCancelled,
-              model.dailyNotifications.authorization != .unknown,
-              !model.dailyNotifications.isUpdating
-        else {
-            return
-        }
-
-        // Give the system notification alert a moment to leave the screen
-        // before attaching the consent sheet to the main window.
-        try? await Task.sleep(for: .milliseconds(800))
-        guard !Task.isCancelled, !model.dailyNotifications.isUpdating else { return }
-        loginItem.considerConsentAtLaunch()
-    }
 }
 
 /// Attaches the startup login-item consent sheet to the main window. The

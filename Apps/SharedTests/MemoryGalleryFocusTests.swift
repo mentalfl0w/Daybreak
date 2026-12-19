@@ -8,6 +8,18 @@ import Testing
 #endif
 
 struct MemoryGalleryFocusTests {
+    @Test func captionsAvoidCoveringWidePhotosUnlessHeightIsConstrained() {
+        for width: CGFloat in [759, 760, 761] {
+            for height: CGFloat in [499, 500, 501] {
+                let photo = MemoryGalleryLayout.cardWidth(viewportWidth: width, viewportHeight: height * 0.64) * 9 / 16
+                #expect(MemoryGalleryLayout.captionBelow(width: width, height: height, photoHeight: photo,
+                                                        captionHeight: 84, accessibility: false))
+            }
+        }
+        #expect(!MemoryGalleryLayout.captionBelow(width: 920, height: 240, photoHeight: 130, captionHeight: 84, accessibility: false))
+        #expect(MemoryGalleryLayout.captionBelow(width: 920, height: 240, photoHeight: 130, captionHeight: 160, accessibility: true))
+    }
+
     @Test func proposedOffsetsSnapToNearestCardAndClampAtEdges() {
         for count in [1, 2, 3, 5, 17, 31] {
             for stride in [CGFloat(201.15), 432.87, 692] {

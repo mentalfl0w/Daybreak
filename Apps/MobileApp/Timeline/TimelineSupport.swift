@@ -42,7 +42,24 @@ protocol TimelineDataStore: AnyObject {
 
     /// Records a recent explicit selection for Shortcuts' "current selection"
     /// intent. This is a recency context, not shared navigation state.
-    func recordCurrentSelection(_ key: OccurrenceKey?) async
+    func recordCurrentSelection(_ key: OccurrenceKey, wallpaperID: WallpaperID) async
+}
+
+struct TimelineNavigationState {
+    let section: TimelineSection
+    let display: TimelineCalendarDisplay
+    let recapScope: TimelineRecapScope
+    let recapMarketScope: TimelineRecapMarketScope
+    let monthKey: TimelineMonthKey
+    let displayYear: Int
+    let galleryScope: TimelineGalleryScope
+    let originalsOnly: Bool
+    let annualRecapReturnYear: Int?
+    let selectedDate: LocalDate?
+    let detailTarget: TimelineDetailTarget?
+    let detailWallpaperID: WallpaperID?
+    let readingAnchor: String?
+    let activeViewerCollection: [MemoryGalleryItem]
 }
 
 // MARK: - Markets
@@ -292,7 +309,8 @@ enum TimelineDetailBuilder {
         target: TimelineDetailTarget,
         selectedMarket: Market,
         snapshot: RepositorySnapshot,
-        asOf: LocalDate
+        asOf: LocalDate,
+        wallpaperID: WallpaperID? = nil
     ) -> TimelineDayDetail {
         let key: OccurrenceKey
         let detailAsOf: LocalDate
@@ -314,7 +332,8 @@ enum TimelineDetailBuilder {
             market: key.market,
             asOf: detailAsOf,
             source: key.source,
-            snapshot: snapshot
+            snapshot: snapshot,
+            wallpaperID: wallpaperID
         )
         return makeDetail(day: day, key: key, snapshot: snapshot, asOf: detailAsOf)
     }
@@ -325,8 +344,10 @@ enum TimelineDetailBuilder {
         snapshot: RepositorySnapshot,
         asOf: LocalDate
     ) -> TimelineDayDetail {
-        let metadata = snapshot.metadata(for: key)
         let occurrence = day.content?.occurrence
+        let metadata = occurrence.flatMap { selected in
+            snapshot.metadata.first { $0.key == key && $0.wallpaperID == selected.wallpaperID }
+        }
         let wallpaper = occurrence.flatMap { active in
             snapshot.wallpapers.first { $0.wallpaperID == active.wallpaperID }
         }

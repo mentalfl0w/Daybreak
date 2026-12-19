@@ -17,7 +17,8 @@ private func timelineKey(_ market: Market, _ date: LocalDate) -> OccurrenceKey {
 private func timelineSnapshot(
     assets: [CachedImageAsset] = [],
     favorites: Set<WallpaperID> = [],
-    includeNovember24: Bool = true
+    includeNovember24: Bool = true,
+    additionalOccurrences: [WallpaperOccurrence] = []
 ) -> RepositorySnapshot {
     let imageA = WallpaperID(source: .bing, sourceImageID: "A")
     let imageB = WallpaperID(source: .bing, sourceImageID: "B")
@@ -65,6 +66,7 @@ private func timelineSnapshot(
             )
         )
     }
+    occurrences.append(contentsOf: additionalOccurrences)
     let metadata = [
         WallpaperMetadataRecord(
             key: timelineKey(.zhCN, timelineDate(2026, 11, 25)),
@@ -180,8 +182,8 @@ struct TimelineBuilderTests {
             snapshot: snapshot, market: .zhCN, asOf: timelineDate(2026, 11, 25), scope: .favorites
         )
         let groups = TimelineGalleryBuilder.months(in: saved)
-        #expect(groups.map(\.id.id) == ["2026-11"])
-        #expect(Set(groups.flatMap { $0.items.map(\.market) }) == [.zhCN, .enUS, .jaJP])
+        #expect(groups.map(\.id.id) == ["2026-12", "2026-11"])
+        #expect(Set(groups.flatMap { $0.items.map(\.market) }) == [.zhCN, .enUS])
         #expect(TimelineGalleryBuilder.months(in: []).isEmpty)
     }
 
@@ -281,7 +283,7 @@ struct TimelineBuilderTests {
             scope: .favorites
         )
         #expect(favorites.count == 2)
-        #expect(favorites.contains { $0.wallpaperID == imageA && $0.date == asOf })
+        #expect(favorites.contains { $0.wallpaperID == imageA && $0.date == timelineDate(2026, 12, 1) })
         #expect(favorites.contains { $0.wallpaperID == imageC && $0.market == .enUS })
         #expect(TimelineGalleryBuilder.undatedFavoriteCount(snapshot: snapshot, asOf: asOf) == 1)
     }
@@ -440,6 +442,12 @@ struct TimelineBuilderTests {
 struct TimelinePresentationTests {
     @Test("Split layout requires both a wide and sufficiently tall window")
     func splitLayoutThresholds() {
+        for width: CGFloat in [759, 760, 761] {
+            for height: CGFloat in [499, 500, 501] {
+                let size = CGSize(width: width, height: height)
+                #expect(TimelineLayout.isWide(size) == (width >= 760 && height >= 500))
+            }
+        }
         #expect(!TimelineLayout.isWide(CGSize(width: 759, height: 900)))
         #expect(!TimelineLayout.isWide(CGSize(width: 844, height: 390)))
         #expect(!TimelineLayout.isWide(CGSize(width: 1024, height: 499)))
@@ -552,7 +560,10 @@ private final class TimelineFakeStore: TimelineDataStore {
         return url
     }
 
-    func recordCurrentSelection(_ key: OccurrenceKey?) async {}
+    private(set) var recordedSelections: [OccurrenceKey] = []
+    func recordCurrentSelection(_ key: OccurrenceKey, wallpaperID: WallpaperID) async {
+        recordedSelections.append(key)
+    }
 
     func timelineSetFavorite(_ wallpaperID: WallpaperID, isFavorite: Bool) async throws {
         var favorites = snapshot.favoriteWallpaperIDs
@@ -565,12 +576,13 @@ private final class TimelineFakeStore: TimelineDataStore {
         dataRevision += 1
     }
 
-    private func replaceSnapshot(
+    func replaceSnapshot(
+        occurrences: [WallpaperOccurrence]? = nil,
         assets: [CachedImageAsset]? = nil,
         favorites: Set<WallpaperID>? = nil
     ) {
         snapshot = RepositorySnapshot(
-            occurrences: snapshot.occurrences,
+            occurrences: occurrences ?? snapshot.occurrences,
             metadata: snapshot.metadata,
             wallpapers: snapshot.wallpapers,
             stories: snapshot.stories,
@@ -587,6 +599,101 @@ private final class TimelineFakeStore: TimelineDataStore {
 @Suite("Timeline model navigation")
 @MainActor
 struct TimelineModelTests {
+    @Test("Read-only cross-market links keep the preference and exact record")
+    func readOnlyCrossMarket() async throws {
+        let store = TimelineFakeStore(snapshot: timelineSnapshot())
+        let model = TimelineModel(store: store, now: timelineNow)
+        let key = timelineKey(.jaJP, timelineDate(2026, 11, 25))
+        let id = WallpaperID(source: .bing, sourceImageID: "A")
+        await model.open(key: key, wallpaperID: id)
+
+        #expect(store.selectedMarket == .zhCN)
+        #expect(store.dataRevision == 0)
+        #expect(model.market == .zhCN)
+        #expect(model.detail?.key == key)
+        #expect(model.detail?.wallpaperID == id)
+
+        await model.refresh()
+        #expect(model.detail?.key == key)
+        #expect(model.detail?.wallpaperID == id)
+        #expect(store.dataRevision == 0)
+
+        await store.setSelectedMarket(.enUS)
+        await model.refresh()
+        #expect(model.detail?.key == key)
+        #expect(model.detail?.wallpaperID == id)
+        #expect(model.market == .enUS)
+    }
+
+    @Test("Viewer keeps search alternatives grouped under their photo")
+    func groupedViewerAlternatives() async throws {
+        let store = TimelineFakeStore(snapshot: timelineSnapshot())
+        let model = TimelineModel(store: store, now: timelineNow)
+        await model.load()
+        let key = timelineKey(.jaJP, timelineDate(2026, 11, 25))
+        let id = WallpaperID(source: .bing, sourceImageID: "A")
+        let alternative = timelineKey(.zhCN, timelineDate(2026, 11, 24))
+        model.activeViewerCollection = [MemoryGalleryItem(
+            id: id.description, occurrenceID: key, wallpaperID: id, dateText: "25", title: nil,
+            sourceText: nil, isFavorite: false,
+            occurrences: [MemoryGalleryOccurrence(id: alternative, dateText: "24", sourceText: "CN", title: nil)]
+        )]
+        model.selectTarget(.occurrence(alternative), recordSelection: false, wallpaperID: id)
+        let items = model.viewerItems(locale: Locale(identifier: "en"))
+        #expect(items.count == 1)
+        #expect(items.first?.occurrenceID == alternative)
+        #expect(items.first?.occurrences.first?.id == alternative)
+    }
+
+    @Test("Changed or missing links do not silently select a replacement")
+    func changedPhotoRequiresConsent() async throws {
+        let store = TimelineFakeStore(snapshot: timelineSnapshot())
+        let model = TimelineModel(store: store, now: timelineNow)
+        await model.load()
+        let original = try #require(model.detail?.key)
+        let key = timelineKey(.jaJP, timelineDate(2026, 11, 25))
+        await model.open(key: key, wallpaperID: WallpaperID(source: .bing, sourceImageID: "removed"))
+        #expect(model.detail?.key == original)
+        #expect(model.changedPhoto?.id == key)
+        model.acceptChangedPhoto()
+        #expect(model.detail?.key == key)
+        #expect(model.detail?.wallpaperID?.sourceImageID == "A")
+
+        await model.open(key: timelineKey(.jaJP, timelineDate(2025, 11, 25)), wallpaperID: nil)
+        #expect(model.detail?.key == key)
+        #expect(model.error?.kind == .dateNotAvailable)
+        #expect(model.missingPhoto?.key == timelineKey(.jaJP, timelineDate(2025, 11, 25)))
+        #expect(store.dataRevision == 0)
+    }
+
+    @Test("Exact link retains an older revision rather than today's replacement")
+    func oldRevision() async throws {
+        let date = timelineDate(2026, 11, 25)
+        let key = timelineKey(.jaJP, date)
+        let previous = WallpaperID(source: .bing, sourceImageID: "previous")
+        let earlier = WallpaperOccurrence(source: .bing, market: .jaJP, localDate: date,
+                                          wallpaperID: previous, revision: 0)
+        let revised = WallpaperOccurrence(source: .bing, market: .jaJP, localDate: date,
+                                          wallpaperID: WallpaperID(source: .bing, sourceImageID: "A"), revision: 1)
+        let store = TimelineFakeStore(snapshot: timelineSnapshot(additionalOccurrences: [earlier, revised]))
+        let model = TimelineModel(store: store, now: timelineNow)
+        await model.open(key: key, wallpaperID: previous)
+        #expect(model.detail?.wallpaperID == previous)
+        #expect(model.detail?.key == key)
+        #expect(store.dataRevision == 0)
+    }
+
+    @Test("Archived future occurrence remains accessible without changing market")
+    func archivedFuture() async throws {
+        let store = TimelineFakeStore(snapshot: timelineSnapshot())
+        let model = TimelineModel(store: store, now: timelineNow)
+        let key = timelineKey(.zhCN, timelineDate(2026, 12, 1))
+        await model.open(key: key, wallpaperID: WallpaperID(source: .bing, sourceImageID: "A"))
+        #expect(model.detail?.key == key)
+        #expect(model.detail?.wallpaperID?.sourceImageID == "A")
+        #expect(store.dataRevision == 0)
+    }
+
     @Test("Initial load selects market-local today and exposes all markets on that date")
     func initialSelection() async throws {
         let store = TimelineFakeStore(snapshot: timelineSnapshot())
@@ -599,27 +706,27 @@ struct TimelineModelTests {
         #expect(model.selectedDate == model.asOf)
         #expect(model.detail?.title == "ZH B")
         #expect(model.detail?.otherMarkets.count == 2)
-        #expect(model.galleryItems.count == 2)
+        #expect(model.galleryItems.count == 3)
         #expect(model.yearMonths.count == 12)
         #expect(model.monthRecap?.recap.summary.observedDays == 2)
     }
 
     @Test("Choosing another market's gallery item keeps the calendar market")
     func galleryItemDoesNotChangeMarket() async throws {
-        let imageA = WallpaperID(source: .bing, sourceImageID: "A")
-        let store = TimelineFakeStore(snapshot: timelineSnapshot(favorites: [imageA]))
+        let imageC = WallpaperID(source: .bing, sourceImageID: "C")
+        let store = TimelineFakeStore(snapshot: timelineSnapshot(favorites: [imageC]))
         let model = TimelineModel(store: store, now: timelineNow)
         await model.load()
         model.setGalleryScope(.favorites)
 
         let item = try #require(model.galleryItems.first)
-        #expect(item.market == .jaJP)
+        #expect(item.market == .enUS)
         model.selectGalleryItem(item)
 
         #expect(model.market == .zhCN)
-        #expect(model.detail?.market == .jaJP)
-        #expect(model.detail?.date == timelineDate(2026, 11, 25))
-        #expect(model.selectedDate == timelineDate(2026, 11, 25))
+        #expect(model.detail?.market == item.market)
+        #expect(model.detail?.date == item.date)
+        #expect(model.selectedDate == item.date)
     }
 
     @Test("Market switch preserves the inspected date and never invents a thumbnail")
@@ -665,6 +772,104 @@ struct TimelineModelTests {
         #expect(model.selectedDate == nil)
         #expect(model.detail == nil)
         #expect(model.canGoToNextMonth)
+    }
+
+    @Test("Navigation snapshots restore detail and collection without changing preference")
+    func navigationRestore() async throws {
+        let store = TimelineFakeStore(snapshot: timelineSnapshot())
+        let model = TimelineModel(store: store, now: timelineNow)
+        await model.load()
+        model.setSection(.recap)
+        model.setRecapScope(.year)
+        model.setRecapMarketScope(.currentMarket)
+        model.setGalleryScope(.favorites)
+        model.setOriginalsOnly(true)
+        model.readingAnchor = "paragraph-2"
+        let saved = model.captureNavigation()
+        model.setSection(.calendar)
+        model.setRecapScope(.month)
+        model.setRecapMarketScope(.allMarkets)
+        model.setGalleryScope(.all)
+        model.setOriginalsOnly(false)
+        model.selectTarget(.occurrence(timelineKey(.jaJP, timelineDate(2026, 11, 25))))
+        model.restoreNavigation(saved)
+        #expect(model.section == .recap)
+        #expect(model.recapScope == .year)
+        #expect(model.recapMarketScope == .currentMarket)
+        #expect(model.galleryScope == .favorites)
+        #expect(model.originalsOnly)
+        #expect(model.readingAnchor == "paragraph-2")
+        #expect(model.detail?.wallpaperID?.sourceImageID == "B")
+        #expect(store.dataRevision == 0)
+        #expect(store.recordedSelections.isEmpty)
+    }
+
+    @Test("Refresh reports a removed exact photo instead of showing a blank day")
+    func refreshMissingExactPhoto() async {
+        let store = TimelineFakeStore(snapshot: timelineSnapshot())
+        let model = TimelineModel(store: store, now: timelineNow)
+        let key = timelineKey(.zhCN, timelineDate(2026, 11, 24))
+        let image = WallpaperID(source: .bing, sourceImageID: "A")
+        await model.open(key: key, wallpaperID: image)
+        store.snapshot = timelineSnapshot(includeNovember24: false)
+        await model.refresh()
+        #expect(model.detail == nil)
+        #expect(model.missingPhoto?.key == key)
+        #expect(model.missingPhoto?.wallpaperID == image)
+        #expect(model.error?.kind == .dateNotAvailable)
+        store.snapshot = timelineSnapshot()
+        await model.retryMissingPhoto()
+        #expect(model.detail?.wallpaperID == image)
+        #expect(model.missingPhoto == nil)
+    }
+
+    @Test("Refresh requires consent when an exact image was replaced")
+    func refreshChangedExactPhoto() async throws {
+        let store = TimelineFakeStore(snapshot: timelineSnapshot())
+        let model = TimelineModel(store: store, now: timelineNow)
+        let key = timelineKey(.jaJP, timelineDate(2026, 11, 25))
+        let original = WallpaperID(source: .bing, sourceImageID: "A")
+        let replacement = WallpaperID(source: .bing, sourceImageID: "replacement")
+        await model.open(key: key, wallpaperID: original)
+        let revised = WallpaperOccurrence(source: key.source, market: key.market,
+                                          localDate: key.localDate, wallpaperID: replacement, revision: 2)
+        store.replaceSnapshot(occurrences: store.snapshot.occurrences.filter { $0.id != key } + [revised])
+        await model.refresh()
+        #expect(model.detail == nil)
+        #expect(model.changedPhoto?.wallpaperID == replacement)
+        model.acceptChangedPhoto()
+        #expect(model.detail?.wallpaperID == replacement)
+    }
+
+    @Test("Other-market selection retains its exact image through a newer revision")
+    func marketSelectionKeepsImage() async throws {
+        let store = TimelineFakeStore(snapshot: timelineSnapshot())
+        let model = TimelineModel(store: store, now: timelineNow)
+        await model.load()
+        let other = try #require(model.detail?.otherMarkets.first { $0.market == .jaJP })
+        let key = other.key
+        model.selectMarketOccurrence(other)
+        let revised = WallpaperOccurrence(source: key.source, market: key.market,
+                                          localDate: key.localDate,
+                                          wallpaperID: WallpaperID(source: .bing, sourceImageID: "new"),
+                                          revision: 2)
+        store.replaceSnapshot(occurrences: store.snapshot.occurrences + [revised])
+        await model.refresh()
+        #expect(model.detail?.wallpaperID == other.wallpaperID)
+        #expect(model.changedPhoto == nil)
+    }
+
+    @Test("Missing recap photos return to their requested collection")
+    func missingRecapOrigin() async {
+        let store = TimelineFakeStore(snapshot: timelineSnapshot())
+        let model = TimelineModel(store: store, now: timelineNow)
+        let key = timelineKey(.jaJP, timelineDate(2025, 10, 2))
+        await model.open(key: key, wallpaperID: nil, origin: .year)
+        #expect(model.section == .recap)
+        #expect(model.recapScope == .month)
+        #expect(model.monthKey == TimelineMonthKey(year: 2025, month: 10))
+        #expect(model.annualRecapReturnYear == 2025)
+        #expect(store.dataRevision == 0)
     }
 
     @Test("Offline original download reports failure without creating an asset")

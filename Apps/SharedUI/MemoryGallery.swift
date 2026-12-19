@@ -144,8 +144,12 @@ struct MemoryGalleryView: View {
     var viewportHeight: CGFloat? = nil
     let artwork: (MemoryGalleryItem, CGFloat) -> AnyView
     let onOpen: (MemoryGalleryItem) -> Void
-    var onOpenOccurrence: ((OccurrenceKey) -> Void)? = nil
+    var onOpenOccurrence: ((OccurrenceKey, WallpaperID) -> Void)? = nil
     var onToggleFavorite: ((MemoryGalleryItem) -> Void)? = nil
+    var requestedItemID: String? = nil
+    @FocusState private var focusedCard: String?
+    @AccessibilityFocusState private var spokenCard: String?
+    @State private var openedCard: String?
     @State private var selectedID: String?
     @State private var lastSelectedID: String?
     @State private var selectedMonthID: String?
@@ -208,6 +212,11 @@ struct MemoryGalleryView: View {
     private var stride: CGFloat { max(1, cardWidth + cardSpacing) }
     private var requestedIndex: Int { items.firstIndex { $0.id == selectedID } ?? 0 }
     private var imageHeight: CGFloat { cardWidth * 9 / 16 }
+    private var captionBelow: Bool {
+        MemoryGalleryLayout.captionBelow(width: safeContentWidth, height: viewportHeight,
+                                         photoHeight: imageHeight, captionHeight: captionHeight,
+                                         accessibility: dynamicTypeSize.isAccessibilitySize)
+    }
 
     private var focusedIndex: Int {
         guard let selectedID = visibleID ?? selectedID,
@@ -267,7 +276,7 @@ struct MemoryGalleryView: View {
                     scrollRequest += 1
                 }
 
-                if compactMobile || dynamicTypeSize.isAccessibilitySize {
+                if captionBelow {
                     let focusedItem = items[focusedIndex]
                     let reserveLines = compactMobile && !dynamicTypeSize.isAccessibilitySize
                     VStack(alignment: .leading, spacing: 4) {
@@ -281,11 +290,16 @@ struct MemoryGalleryView: View {
                     }
                     .frame(minHeight: reserveLines ? captionHeight : nil, alignment: .topLeading)
                     .fixedSize(horizontal: false, vertical: true)
+                    #if os(macOS)
+                    .frame(width: cardWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    #else
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, contentMargin + (compactMobile ? viewportGeometry.leadingInset : 0))
                     .padding(.trailing, contentMargin + (compactMobile ? viewportGeometry.trailingInset : 0))
+                    #endif
                     .padding(.top, compactMobile ? -MemoryGalleryLayout.verticalInset : 0)
-                    .accessibilityHidden(compactMobile)
+                    .accessibilityHidden(true)
                 }
             }
             .onAppear {
@@ -298,6 +312,25 @@ struct MemoryGalleryView: View {
                 )
                 lastSelectedID = selectedID
                 selectedMonthID = monthID
+                if let requestedItemID, items.contains(where: { $0.id == requestedItemID }) {
+                    selectedID = requestedItemID
+                    visibleID = nil
+                }
+                if openedCard != nil {
+                    focusedCard = selectedID
+                    spokenCard = selectedID
+                    openedCard = nil
+                }
+                scrollRequest += 1
+            }
+            .onChange(of: requestedItemID) { _, id in
+                guard let id, items.contains(where: { $0.id == id }) else { return }
+                selectedID = id
+                visibleID = nil
+                if openedCard != nil {
+                    focusedCard = id
+                    spokenCard = id
+                }
                 scrollRequest += 1
             }
             .onChange(of: monthID) { _, newMonthID in
@@ -321,6 +354,11 @@ struct MemoryGalleryView: View {
                     updatedItems: updatedItems,
                     monthChanged: monthChanged
                 )
+                if let openedCard, !updatedItems.contains(where: { $0.id == openedCard }) {
+                    self.openedCard = selectedID
+                    focusedCard = selectedID
+                    spokenCard = selectedID
+                }
                 lastSelectedID = selectedID
                 selectedMonthID = monthID
                 visibleID = nil
@@ -411,10 +449,15 @@ struct MemoryGalleryView: View {
                         imageHeight: imageHeight,
                         artwork: artwork,
                         focus: focus,
-                        showsOverlay: !compactMobile,
+                        showsOverlay: !captionBelow,
                         position: index + 1,
                         count: items.count,
-                        onOpen: item.occurrenceID.map { _ in { onOpen(item) } },
+                        focusedCard: $focusedCard,
+                        spokenCard: $spokenCard,
+                        onOpen: {
+                            openedCard = item.id
+                            onOpen(item)
+                        },
                         onOpenOccurrence: onOpenOccurrence,
                         onToggleFavorite: onToggleFavorite.map { toggle in { toggle(item) } }
                     )
@@ -509,8 +552,10 @@ private struct MemoryGalleryCard: View {
     let showsOverlay: Bool
     let position: Int
     let count: Int
-    let onOpen: (() -> Void)?
-    let onOpenOccurrence: ((OccurrenceKey) -> Void)?
+    let focusedCard: FocusState<String?>.Binding
+    let spokenCard: AccessibilityFocusState<String?>.Binding
+    let onOpen: () -> Void
+    let onOpenOccurrence: ((OccurrenceKey, WallpaperID) -> Void)?
     let onToggleFavorite: (() -> Void)?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -518,21 +563,16 @@ private struct MemoryGalleryCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topTrailing) {
-                if let onOpen {
-                    Button(action: onOpen) {
-                        cardArtwork
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(item.spokenTitle)
-                    .accessibilityValue(item.isFavorite ? Text("\(position) / \(count), 已收藏") : Text("\(position) / \(count)"))
-                    .accessibilityHint(Text("打开这张图片的详情"))
-                } else {
+                Button(action: onOpen) {
                     cardArtwork
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(item.spokenTitle)
-                        .accessibilityValue(item.isFavorite ? Text("\(position) / \(count), 已收藏") : Text("\(position) / \(count)"))
                 }
+                .buttonStyle(.plain)
+                .focused(focusedCard, equals: item.id)
+                .accessibilityElement(children: .ignore)
+                .accessibilityFocused(spokenCard, equals: item.id)
+                .accessibilityLabel(item.spokenTitle)
+                .accessibilityValue(item.isFavorite ? Text("\(position) / \(count), 已收藏") : Text("\(position) / \(count)"))
+                .accessibilityHint(Text("打开这张图片的详情"))
 
                 if let onOpenOccurrence, item.occurrences.count > 1 {
                     VStack(spacing: 0) {
@@ -610,12 +650,12 @@ private struct MemoryGalleryCard: View {
     }
 
     private func occurrenceMenu(
-        _ onOpenOccurrence: @escaping (OccurrenceKey) -> Void
+        _ onOpenOccurrence: @escaping (OccurrenceKey, WallpaperID) -> Void
     ) -> some View {
         Menu {
             ForEach(item.occurrences) { occurrence in
                 Button {
-                    onOpenOccurrence(occurrence.id)
+                    onOpenOccurrence(occurrence.id, item.wallpaperID)
                 } label: {
                     Text(verbatim: occurrence.displayText)
                 }
@@ -959,7 +999,7 @@ private struct MemoryStackPreviewMatrix: View {
 
     private func previewArtwork(_ item: MemoryGalleryItem, _ size: CGFloat) -> AnyView {
         let filename = item.occurrenceID.map { "memory-\($0.localDate.year).jpg" } ?? "memory-undated.jpg"
-        let path = "/tmp/daybreak-memory-stack-preview/\\(filename)"
+        let path = "/tmp/daybreak-memory-stack-preview/\(filename)"
 #if os(macOS)
         if let image = NSImage(contentsOfFile: path) {
             return AnyView(

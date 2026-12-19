@@ -45,6 +45,7 @@ struct MobileRootView: View {
     @State private var timelineModel: TimelineModel
     @State private var timelineWindowSize: CGSize = .zero
     @State private var timelinePath: [TimelineDetailRoute] = []
+    @State private var showsSelectedTimelineDetail = false
     @State private var settingsPath: [SettingsCategory] = []
     @State private var settingsSelection: SettingsCategory? = .language
     @State private var shortcutHandoff = WallpaperShortcutHandoff()
@@ -52,7 +53,30 @@ struct MobileRootView: View {
     @Environment(\.openURL) private var openURL
     @AppStorage(DaybreakShortcutGuideStorage.applyConfigured) private var applyShortcutConfigured = false
     @State private var isTimelineSearchPresented = false
+    @State private var searchQuery = ""
+    @State private var searchAllMarkets = true
+    @State private var searchFavoritesOnly = false
+    @State private var searchYear: Int?
+    @State private var searchHitID: WallpaperID?
+    @State private var searchOrigin: MobileNavigationState.Section = .timeline
+    @State private var searchReturnState: TimelineNavigationState?
+    @State private var searchReturnPath: [TimelineDetailRoute] = []
+    @State private var searchReturnShowsDetail = false
+    private struct PreviousSearch {
+        let query: String
+        let allMarkets: Bool
+        let favorites: Bool
+        let year: Int?
+        let hit: WallpaperID?
+        let origin: MobileNavigationState.Section
+        let state: TimelineNavigationState?
+        let path: [TimelineDetailRoute]
+        let showsDetail: Bool
+    }
+    @State private var previousSearches: [PreviousSearch] = []
+    @State private var missingFavoritePhoto = false
     @State private var isTodayDrawerExpanded = false
+    @State private var todayReadingAnchor: String?
 
     init(store: MobileStore, navigation: MobileNavigationState) {
         self.store = store
@@ -78,14 +102,29 @@ struct MobileRootView: View {
             }
         }
         .environment(shortcutHandoff)
+        .daybreakActivity(
+            occurrence: activeOccurrence,
+            active: activeOccurrence != nil && !navigation.isPhotoViewerPresented,
+            fullPhoto: false
+        )
+        .environment(\.daybreakActivitySuppressed, preview.presentation != nil || preview.isPreparing || preview.alert != nil || isTimelineSearchPresented || navigation.isBlockingModalPresented || navigation.viewerActionFailed || timelineModel.missingPhoto != nil || timelineModel.changedPhoto != nil)
         .sourceBrowserHost()
-        .sheet(isPresented: $isTimelineSearchPresented) {
+        .sheet(isPresented: $isTimelineSearchPresented, onDismiss: restorePreviousSearch) {
             NavigationStack {
-                TimelineSearchView(model: timelineModel) { key in
-                    openTimelineSearchOccurrence(key)
-                }
+                TimelineSearchView(
+                    model: timelineModel,
+                    onOpenOccurrence: { key, id in openTimelineSearchOccurrence(key, wallpaperID: id) },
+                    query: $searchQuery,
+                    searchesAllMarkets: $searchAllMarkets,
+                    favoritesOnly: $searchFavoritesOnly,
+                    year: $searchYear,
+                    selectedHitID: $searchHitID
+                )
             }
             .environment(timelineModel)
+            .task {
+                if !timelineModel.hasLoadedOnce { await timelineModel.load() }
+            }
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
@@ -106,6 +145,33 @@ struct MobileRootView: View {
             }
         }
 
+        .fullScreenCover(item: Binding(
+            get: { navigation.viewerPresentation },
+            set: { navigation.viewerPresentation = $0 }
+        ), onDismiss: {
+            navigation.viewerFocusRestoreToken += 1
+        }) { presentation in
+            FullPhotoViewer(
+                items: presentation.items, initial: presentation.initial,
+                urls: presentation.urls,
+                isFavorite: presentation.isFavorite,
+                toggleFavorite: presentation.toggleFavorite,
+                download: presentation.download,
+                onSelect: { selected in
+                    if navigation.returnToSearch { searchHitID = selected.wallpaperID }
+                    presentation.onSelect(selected)
+                }
+            )
+        }
+        .alert("操作未能完成，请稍后重试。", isPresented: Binding(
+            get: { navigation.viewerActionFailed },
+            set: { navigation.viewerActionFailed = $0 }
+        )) {
+            Button("好", role: .cancel) {}
+        }
+        .alert("这台设备还没有这张收藏", isPresented: $missingFavoritePhoto) {
+            Button("好", role: .cancel) {}
+        }
         .wallpaperShortcutHandoffHost(shortcutHandoff)
         .onDisappear { preview.cancel() }
         .alert(item: $preview.alert) { alert in
@@ -129,20 +195,94 @@ struct MobileRootView: View {
                 )
             }
         }
-        .onChange(of: navigation.widgetTimelineRequest) { _, request in
-            guard let request else { return }
+        .task(id: "\(navigation.externalRequest?.id.uuidString ?? "")-\(navigation.isPhotoViewerPresented)-\(isTimelineSearchPresented)-\(navigation.isBlockingModalPresented)-\(preview.presentation != nil)-\(preview.isPreparing)-\(preview.alert != nil)") {
+            guard let request = navigation.externalRequest,
+                  !navigation.isPhotoViewerPresented, !isTimelineSearchPresented, !navigation.isBlockingModalPresented,
+                  preview.presentation == nil, !preview.isPreparing, preview.alert == nil
+            else { return }
+            navigation.externalRequest = nil
+            previousSearches.removeAll()
+            navigation.pastPhotoStack.removeAll()
+            navigation.open(request.destination, fullPhoto: request.fullPhoto)
+        }
+        .onChange(of: navigation.selectedSection) { _, newSection in
+            if newSection == .timeline {
+                navigation.preservingMissingForSync = false
+            } else if !(navigation.preservingMissingForSync && newSection == .settings) {
+                navigation.cancelPendingNavigation()
+                timelineModel.missingPhoto = nil
+                timelineModel.changedPhoto = nil
+            }
+        }
+        .onChange(of: navigation.openSyncSettings) { _, requested in
+            guard requested else { return }
+            settingsSelection = .sync
+            settingsPath = [.sync]
+            navigation.openSyncSettings = false
+            navigation.selectedSection = .settings
+        }
+        .task(id: "\(navigation.widgetTimelineRequest?.id.uuidString ?? "")-\(preview.presentation != nil)-\(preview.isPreparing)-\(navigation.isPhotoViewerPresented)-\(isTimelineSearchPresented)") {
+            guard preview.presentation == nil, !preview.isPreparing, preview.alert == nil,
+                  !navigation.isPhotoViewerPresented, !isTimelineSearchPresented,
+                  let request = navigation.widgetTimelineRequest else { return }
+            if !timelineModel.hasLoadedOnce {
+                await timelineModel.load()
+            }
+            guard !Task.isCancelled, timelineModel.hasLoadedOnce,
+                  navigation.widgetTimelineRequest?.id == request.id else { return }
+            timelinePath.removeAll()
+            showsSelectedTimelineDetail = false
             switch request.focus {
             case .favorites:
-                timelineModel.setGalleryScope(.favorites)
-                timelineModel.setSection(.gallery)
+                timelineModel.setRecapScope(.favorites)
+                timelineModel.setSection(.recap)
             case .recap:
                 timelineModel.setRecapScope(.month)
                 timelineModel.setSection(.recap)
             case .annualRecap:
                 timelineModel.setRecapScope(.year)
                 timelineModel.setSection(.recap)
+            case .month(let year, let month):
+                timelineModel.setRecapMarketScope(.allMarkets)
+                timelineModel.goToMonth(year: year, month: month)
+                timelineModel.setRecapScope(.month)
+                timelineModel.setSection(.recap)
+            case .year(let year):
+                timelineModel.setRecapMarketScope(.allMarkets)
+                timelineModel.goToYear(year)
+                timelineModel.setRecapScope(.year)
+                timelineModel.setSection(.recap)
+            case .favoritePhoto(let id):
+                timelineModel.setRecapScope(.favorites)
+                timelineModel.setSection(.recap)
+                if let item = timelineModel.favoriteItem(id, locale: locale) {
+                    if let key = item.occurrenceID {
+                        navigation.openTimeline(key: key, wallpaperID: id, origin: .favorites)
+                    } else {
+                        navigation.viewerPresentation = .init(
+                            items: [item], initial: item,
+                            urls: { await timelineModel.photoURLs(for: $0) },
+                            isFavorite: { timelineModel.isFavorite($0) },
+                            toggleFavorite: { id in Task { await timelineModel.toggleFavorite(id) } },
+                            download: nil, onSelect: { _ in }
+                        )
+                    }
+                } else {
+                    missingFavoritePhoto = true
+                }
             }
             navigation.widgetTimelineRequest = nil
+        }
+    }
+
+    private var activeOccurrence: WallpaperOccurrence? {
+        switch navigation.selectedSection {
+        case .today:
+            return store.todayDisplayContent?.occurrence
+        case .timeline:
+            return showsSelectedTimelineDetail ? timelineModel.detail?.occurrence : nil
+        case .settings:
+            return nil
         }
     }
 
@@ -152,29 +292,104 @@ struct MobileRootView: View {
         case .today:
             TodayScreen(
                 store: store, navigation: navigation, preview: preview,
-                isDetailsExpanded: $isTodayDrawerExpanded
+                isDetailsExpanded: $isTodayDrawerExpanded,
+                readingAnchor: $todayReadingAnchor,
+                onSearch: { query in
+                    previousSearches.removeAll()
+                    navigation.returnToSearch = false
+                    searchOrigin = .today
+                    searchReturnState = nil
+                    searchQuery = query
+                    searchHitID = nil
+                    searchAllMarkets = true
+                    searchFavoritesOnly = false
+                    searchYear = nil
+                    isTimelineSearchPresented = true
+                }
             )
         case .timeline:
             TimelineScreen(
                 store: store, navigation: navigation, model: timelineModel,
                 currentWindowSize: $timelineWindowSize, path: $timelinePath,
-                preview: preview, isTimelineSearchPresented: $isTimelineSearchPresented
+                preview: preview, isTimelineSearchPresented: $isTimelineSearchPresented,
+                showsSelectedDetail: $showsSelectedTimelineDetail,
+                onShowSearch: {
+                    captureSearchOrigin()
+                    isTimelineSearchPresented = true
+                },
+                onReturnSearch: {
+                    navigation.selectedSection = searchOrigin
+                    restoreSearchOrigin()
+                    isTimelineSearchPresented = true
+                },
+                onSearch: { query, year, favorites in
+                    captureSearchOrigin()
+                    searchQuery = query
+                    searchHitID = nil
+                    searchYear = year
+                    searchFavoritesOnly = favorites
+                    searchAllMarkets = year == nil || timelineModel.recapMarketScope == .allMarkets
+                    isTimelineSearchPresented = true
+                }
             )
         case .settings:
             SettingsScreen(store: store, navigation: navigation, path: $settingsPath, selectedCategory: $settingsSelection)
         }
     }
 
-    private func openTimelineSearchOccurrence(_ key: OccurrenceKey) {
-        timelineModel.selectTarget(.occurrence(key))
-        if timelineModel.section == .recap {
-            timelineModel.setSection(.calendar)
+    private func captureSearchOrigin() {
+        if navigation.returnToSearch {
+            previousSearches.append(PreviousSearch(
+                query: searchQuery, allMarkets: searchAllMarkets, favorites: searchFavoritesOnly,
+                year: searchYear, hit: searchHitID, origin: searchOrigin, state: searchReturnState,
+                path: searchReturnPath, showsDetail: searchReturnShowsDetail
+            ))
+            navigation.returnToSearch = false
         }
+        searchOrigin = .timeline
+        searchReturnState = timelineModel.captureNavigation()
+        searchReturnPath = timelinePath
+        searchReturnShowsDetail = showsSelectedTimelineDetail
+    }
+
+    private func restorePreviousSearch() {
+        // Choosing a hit also dismisses the sheet; only cancellation ends a search level.
+        guard !navigation.returnToSearch, let previous = previousSearches.popLast() else { return }
+        searchQuery = previous.query
+        searchAllMarkets = previous.allMarkets
+        searchFavoritesOnly = previous.favorites
+        searchYear = previous.year
+        searchHitID = previous.hit
+        searchOrigin = previous.origin
+        searchReturnState = previous.state
+        searchReturnPath = previous.path
+        searchReturnShowsDetail = previous.showsDetail
+        navigation.returnToSearch = true
+    }
+
+    private func restoreSearchOrigin() {
+        guard let state = searchReturnState else { return }
+        timelineModel.restoreNavigation(state)
+        showsSelectedTimelineDetail = searchReturnShowsDetail
+        if !TimelineLayout.isWide(timelineWindowSize), searchReturnShowsDetail,
+           searchReturnPath.isEmpty, let detail = timelineModel.detail {
+            timelinePath = [.occurrence(detail.key)]
+        } else if TimelineLayout.isWide(timelineWindowSize), state.section != .recap,
+                  navigation.pastPhotoStack.isEmpty {
+            timelinePath = []
+        } else {
+            timelinePath = searchReturnPath
+        }
+    }
+
+    private func openTimelineSearchOccurrence(_ key: OccurrenceKey, wallpaperID: WallpaperID) {
+        timelineModel.selectTarget(.occurrence(key), wallpaperID: wallpaperID)
+        showsSelectedTimelineDetail = true
+        navigation.returnToSearch = true
         navigation.selectedSection = .timeline
-        timelinePath = TimelineLayout.detailNavigationPath(
-            for: .occurrence(key),
-            in: timelineWindowSize
-        )
+        timelinePath = timelineModel.section == .recap
+            ? [.occurrence(key)]
+            : TimelineLayout.detailNavigationPath(for: .occurrence(key), in: timelineWindowSize)
         isTimelineSearchPresented = false
     }
 }

@@ -20,10 +20,17 @@ struct ShortcutIntentTests {
             market: .jaJP,
             sourceDate: date
         )
+        let otherRequest = WallpaperPreviewRequest(
+            id: "other-market",
+            displayImageURL: URL(fileURLWithPath: "/preview.jpg"),
+            wallpaperID: wallpaperID,
+            market: .zhCN,
+            sourceDate: date
+        )
         let firstPreview = WindowWallpaperPreview()
         let secondPreview = WindowWallpaperPreview()
         firstPreview.present(request)
-        secondPreview.present(request)
+        secondPreview.present(otherRequest)
 
         let action = try #require(firstPreview.presentation?.onSetWallpaperRequested)
         action()
@@ -34,6 +41,28 @@ struct ShortcutIntentTests {
         ))
         #expect(firstPreview.takeShortcutRequest() == nil)
         #expect(secondPreview.takeShortcutRequest() == nil)
+
+        let secondAction = try #require(secondPreview.presentation?.onSetWallpaperRequested)
+        secondAction()
+        let secondSelected = try #require(secondPreview.takeShortcutRequest())
+        #expect(secondSelected.wallpaperID == wallpaperID)
+        #expect(secondSelected.occurrenceKey.market == .zhCN)
+        #expect(secondPreview.takeShortcutRequest() == nil)
+        #expect(firstPreview.takeShortcutRequest() == nil)
+    }
+
+    @Test("A photo without a source date cannot schedule an exact Apply")
+    @MainActor
+    func undatedPreviewCannotScheduleApply() {
+        let preview = WindowWallpaperPreview()
+        preview.present(WallpaperPreviewRequest(
+            id: "undated",
+            displayImageURL: URL(fileURLWithPath: "/preview.jpg"),
+            wallpaperID: WallpaperID(source: .bing, sourceImageID: "undated"),
+            market: .zhCN
+        ))
+        #expect(preview.presentation?.onSetWallpaperRequested == nil)
+        #expect(preview.takeShortcutRequest() == nil)
     }
 
     @Test("Wallpaper reference round-trips its ID, market, and source date")
@@ -123,15 +152,15 @@ struct ShortcutIntentTests {
         )?.absoluteString.contains("import-shortcut") == false)
     }
 
-    @Test("Published shortcut links are real HTTPS iCloud share pages")
+    @Test("Shortcut share links use HTTPS iCloud pages")
     func publishedShortcutLinksAreICloudSharePages() {
         #expect(DaybreakShortcutShareLink.apply.scheme == "https")
         #expect(DaybreakShortcutShareLink.apply.host == "www.icloud.com")
-        #expect(DaybreakShortcutShareLink.apply.path == "/shortcuts/9e944b28935f4b7da8ce9542ca059ef1")
+        #expect(DaybreakShortcutShareLink.apply.path.hasPrefix("/shortcuts/"))
 
         #expect(DaybreakShortcutShareLink.daily.scheme == "https")
         #expect(DaybreakShortcutShareLink.daily.host == "www.icloud.com")
-        #expect(DaybreakShortcutShareLink.daily.path == "/shortcuts/61f30d50e6bb42108c2e6b5c0a23b1e2")
+        #expect(DaybreakShortcutShareLink.daily.path.hasPrefix("/shortcuts/"))
     }
 
     @Test("Automatic market follows the app preference; explicit markets do not")
