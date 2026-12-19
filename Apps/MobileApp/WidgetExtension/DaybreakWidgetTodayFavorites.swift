@@ -86,7 +86,7 @@ struct TodayWidgetView: View {
             .clipped()
         }
         .containerBackground(.clear, for: .widget)
-        .widgetURL(DaybreakWidgetLink.today)
+        .widgetURL(WidgetPhotoTarget.today(entry.snapshot?.today))
         .environment(\.locale, entry.locale)
         .accessibilityElement(children: .combine)
     }
@@ -150,7 +150,10 @@ struct FavoritesWidgetView: View {
         .containerBackground(for: .widget) {
             WidgetTheme.background
         }
-        .widgetURL(DaybreakWidgetLink.favorites)
+        .widgetURL(WidgetPhotoTarget.favorites(
+            entry.snapshot?.favorites ?? [],
+            singlePhoto: family == .systemSmall
+        ))
         .environment(\.locale, entry.locale)
         .accessibilityElement(children: .contain)
     }
@@ -284,6 +287,10 @@ struct FavoritesWidgetView: View {
                     .zIndex(Double(images.count - index))
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(favoriteAccessibilityLabel(image, locale: locale))
+                    .widgetPhotoLink(
+                        WidgetPhotoTarget.favorite(image),
+                        enabled: family != .systemSmall && index == 0
+                    )
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)

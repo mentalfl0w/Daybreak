@@ -9,6 +9,7 @@ import SwiftUI
 struct TodayStoryView: View {
     let content: TodayDisplayContent
     let showsQuickFact: Bool
+    var onSearch: (String) -> Void = { _ in }
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -43,10 +44,7 @@ struct TodayStoryView: View {
     private func availableStory(_ story: DailyStoryRecord) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if let title = storyTitle(story) {
-                Text(verbatim: title)
-                    .font(.title3.weight(.semibold))
-                    .lineSpacing(2)
-                    .textSelection(.enabled)
+                TimelineSearchText(title, style: .title3, weight: .semibold, search: onSearch)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -56,11 +54,14 @@ struct TodayStoryView: View {
             }
 
             if let body = story.body, !body.isEmpty {
-                Text(verbatim: body)
-                    .font(.body)
-                    .lineSpacing(dynamicTypeSize.isAccessibilitySize ? 4 : 3)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(body.components(separatedBy: "\n\n").enumerated()), id: \.offset) { index, paragraph in
+                        TimelineSearchText(paragraph, search: onSearch)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .id("today-story-\(content.key.description)-\(index)")
+                    }
+                }
+                .scrollTargetLayout()
             }
 
             if let copyright = story.copyright,

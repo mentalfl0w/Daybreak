@@ -15,6 +15,8 @@
 
 ## See Daybreak
 
+The screenshots below show Daybreak 1.x. Controls and layouts have changed in 2.0.
+
 Daybreak is a modern Bing client for Apple platforms. Browse the daily image and its source-provided introduction, revisit previous days, save favorites, and move images into the system wallpaper workflow.
 
 ### Mac
@@ -97,6 +99,11 @@ Daybreak is a modern Bing client for Apple platforms. Browse the daily image and
 </table>
 
 ## Features
+
+- **View the full photo** — tap a photo in Today or a dated detail to see the entire frame, even with only a cached thumbnail. Zooming does not change the crop you save or share.
+- **Explore your archive** — revisit the same date in earlier years, search a year’s favorites or filter the gallery to originals on this device. Viewing another market does not change your daily source.
+- **Continue on another device** — copy a Daybreak link from a dated photo and open it in Timeline on the other device. The link identifies a local record; it does not transfer the photo. Native Handoff requires compatible signing with the same Apple developer team.
+- **Choose displays independently** — keep a photo on one Mac display and resume daily updates on another. The menu bar reports each display’s status.
 
 - **Daily wallpapers and stories** — enjoy Bing's daily image, read its story and explore photo credits and sources.
 - **Calendar and recaps** — revisit saved wallpapers and stories by date, collect favorites and look back on your discoveries.

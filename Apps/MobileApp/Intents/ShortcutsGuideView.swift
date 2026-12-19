@@ -28,7 +28,12 @@ struct ShortcutsGuideView: View {
     @State private var notificationAuthorizationStatus: UNAuthorizationStatus = .notDetermined
     @State private var isRequestingNotificationAuthorization = false
     @State private var notificationPermissionMessage: String?
-
+    @State private var selectedSnapshot: MobileDaySnapshot?
+    @State private var selectedThumbnail: UIImage?
+    @State private var selectionUnavailable = false
+    @State private var selectionReload = 0
+    @State private var runRequested = false
+    @State private var runID: UUID?
     private var effectiveWallpaperReference: DaybreakWallpaperReference? {
         selectedWallpaperReference ?? fetchedWallpaperReference
     }
@@ -51,8 +56,10 @@ struct ShortcutsGuideView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             applyCard
-            dailyCard
-            notificationCard
+            if selectedWallpaperReference == nil {
+                dailyCard
+                notificationCard
+            }
         }
         .frame(maxWidth: 640, alignment: .leading)
         .accessibilityElement(children: .contain)
@@ -68,12 +75,48 @@ struct ShortcutsGuideView: View {
                 occurrenceKey: selection.occurrenceKey
             )
         }
+        .task(id: selectionReload) {
+            guard let reference = selectedWallpaperReference else { return }
+            await loadSelectedSnapshot(reference)
+        }
         .task {
-            await refreshNotificationAuthorization()
+            if selectedWallpaperReference == nil {
+                await refreshNotificationAuthorization()
+            }
         }
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
+            guard phase == .active, selectedWallpaperReference == nil else { return }
             Task { await refreshNotificationAuthorization() }
+        }
+    }
+
+    private func loadSelectedSnapshot(_ reference: DaybreakWallpaperReference) async {
+        isLoadingSelection = true
+        selectionUnavailable = false
+        selectedSnapshot = nil
+        selectedThumbnail = nil
+        defer {
+            if !Task.isCancelled { isLoadingSelection = false }
+        }
+        do {
+            guard let snapshot = try await MobileIntentService.shared.shortcutSelectionSnapshot(
+                for: reference.occurrenceKey,
+                wallpaperID: reference.wallpaperID
+            ) else {
+                guard !Task.isCancelled else { return }
+                selectionUnavailable = true
+                return
+            }
+            if let url = snapshot.thumbnailURL ?? snapshot.originalURL {
+                let image = await TodayImageDecoder.downsample(at: url, maxPixelSize: 480)
+                guard !Task.isCancelled else { return }
+                selectedThumbnail = TodayImageDecoder.image(from: image)
+            }
+            guard !Task.isCancelled else { return }
+            selectedSnapshot = snapshot
+        } catch {
+            guard !Task.isCancelled else { return }
+            selectionUnavailable = true
         }
     }
 
@@ -191,6 +234,10 @@ struct ShortcutsGuideView: View {
     private var applyCard: some View {
         card(title: "Daybreak Apply：设置所选壁纸", systemImage: "wand.and.stars") {
             VStack(alignment: .leading, spacing: 12) {
+                if selectedWallpaperReference != nil {
+                    currentSelection
+                    Divider()
+                }
                 installButton(
                     title: "从 iCloud 添加 Daybreak Apply",
                     url: DaybreakShortcutShareLink.apply
@@ -203,20 +250,21 @@ struct ShortcutsGuideView: View {
                     .accessibilityHint("此选项仅用于启用运行按钮；请确认已添加名称为 Daybreak Apply 的快捷指令。")
 
                 Divider()
-
-                currentSelection
-
+                if selectedWallpaperReference == nil {
+                    currentSelection
+                }
                 Button {
                     runShortcut(
                         name: DaybreakShortcutName.apply,
                         input: effectiveWallpaperReference?.text
                     )
                 } label: {
-                    Label("运行 Daybreak Apply", systemImage: "photo.badge.arrow.down")
+                    Label(selectedWallpaperReference == nil ? LocalizedStringKey("运行 Daybreak Apply") : LocalizedStringKey("用这张照片运行"), systemImage: "photo.badge.arrow.down")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!applyConfigured || effectiveWallpaperReference == nil)
+                .disabled(!applyConfigured || effectiveWallpaperReference == nil ||
+                    (selectedWallpaperReference != nil && (isLoadingSelection || selectedSnapshot == nil)))
                 .accessibilityHint("打开 Daybreak Apply 并传入所选图片、地区和日期。请按系统提示预览并设置壁纸。")
                 if !applyConfigured {
                     Text("先添加并确认 Daybreak Apply，运行按钮才会启用。")
@@ -224,7 +272,14 @@ struct ShortcutsGuideView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                lastHandoffStatus
+                if selectedWallpaperReference == nil {
+                    lastHandoffStatus
+                }
+                if runRequested {
+                    Text("已请求运行。运行结果未知，Daybreak 无法确认系统壁纸是否更换。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
 
                 Text("运行后会打开系统快捷指令并传入所选图片。请按系统提示预览并设置壁纸。")
                     .font(.footnote)
@@ -241,8 +296,12 @@ struct ShortcutsGuideView: View {
                 step(2, "在快捷指令的详细信息中开启接收文本输入（快捷操作或分享表单），否则“快捷指令输入”可能为空。")
                 step(3, "添加“按图片引用获取 Daybreak 壁纸”动作，把“壁纸引用”设为“快捷指令输入”，并在“输出”中选择原图或目标屏幕比例。")
                 step(4, "添加系统“设置墙纸照片”动作，把上一步返回的图片交给它，并在系统预览中确认。")
-                step(5, notificationActionStep)
-                step(6, "回到这里打开“我已添加 Daybreak Apply”。这只是解锁运行按钮，不代表 Daybreak 检测到了快捷指令。")
+                if selectedWallpaperReference == nil {
+                    step(5, notificationActionStep)
+                    step(6, "回到这里打开“我已添加 Daybreak Apply”。这只是解锁运行按钮，不代表 Daybreak 检测到了快捷指令。")
+                } else {
+                    step(5, "回到这里打开“我已添加 Daybreak Apply”。这只是解锁运行按钮，不代表 Daybreak 检测到了快捷指令。")
+                }
 
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
@@ -264,7 +323,43 @@ struct ShortcutsGuideView: View {
 
     @ViewBuilder
     private var currentSelection: some View {
-        if let effectiveWallpaperID {
+        if selectedWallpaperReference != nil {
+            if isLoadingSelection {
+                ProgressView("正在读取所选照片…")
+                    .font(.footnote)
+            } else if let snapshot = selectedSnapshot {
+                HStack(alignment: .top, spacing: 12) {
+                    if let selectedThumbnail {
+                        Image(uiImage: selectedThumbnail)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 88, height: 66)
+                            .clipped()
+                            .accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(snapshot.title ?? MobileLocalizedString.resolve("无标题", locale: DaybreakShortcutLocale.current))
+                            .font(.subheadline.weight(.medium))
+                        Text(verbatim: "\(snapshot.date.iso8601) · \(snapshot.market.rawValue)")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if !snapshot.hasOriginal {
+                    Text("本机没有原图。运行时会尝试获取原图；无法获取时请重试，缩略图不会代替原图。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Button("重试") { selectionReload += 1 }
+                        .buttonStyle(.bordered)
+                }
+            } else if selectionUnavailable {
+                Text("这台设备没有所选照片的对应记录，或暂时无法读取。请重试或返回原照片。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button("重试") { selectionReload += 1 }
+                    .buttonStyle(.bordered)
+            }
+        } else if let effectiveWallpaperID {
             Text("已选择图片，可在快捷指令中继续。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -428,17 +523,23 @@ struct ShortcutsGuideView: View {
     }
 
     private func runShortcut(name: String, input: String?) {
+        let request = UUID()
+        runID = request
         urlError = nil
+        runRequested = false
         guard let url = DaybreakShortcutURL.runShortcutURL(name: name, textInput: input) else {
             urlError = MobileLocalizedString.resolve("无法构造运行快捷指令的链接。", locale: DaybreakShortcutLocale.current)
             return
         }
         openURL(url) { accepted in
+            guard runID == request else { return }
+            runID = nil
             guard accepted else {
                 urlError = MobileLocalizedString.resolve("无法运行快捷指令。请确认名称完全一致，并且已安装“快捷指令”App。", locale: DaybreakShortcutLocale.current)
                 return
             }
             DaybreakShortcutGuideStorage.recordHandoff(name: name, wallpaperID: input)
+            runRequested = true
             lastHandoffDate = Date().timeIntervalSince1970
             lastHandoffShortcut = name
             lastHandoffWallpaperID = input ?? ""

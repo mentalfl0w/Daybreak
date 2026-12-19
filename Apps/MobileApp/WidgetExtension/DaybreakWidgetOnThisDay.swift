@@ -12,13 +12,7 @@ struct OnThisDayWidgetView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var primaryDestination: URL {
-        guard let recap = entry.snapshot?.onThisDay else {
-            return DaybreakWidgetLink.onThisDay
-        }
-        if let occurrence = recap.images.first?.occurrence {
-            return DaybreakWidgetLink.onThisDay(for: occurrence)
-        }
-        return DaybreakWidgetLink.onThisDay(date: recap.asOf, market: recap.market)
+        WidgetPhotoTarget.onThisDay(entry.snapshot?.onThisDay)
     }
 
     var body: some View {
@@ -84,7 +78,8 @@ struct OnThisDayWidgetView: View {
         let gridLayout = DaybreakWidgetPresentation.photoGridLayout(
             in: contentSize,
             preferredColumnCount: family.favoriteColumns,
-            maximumImageCount: min(recap.images.count, family.maximumOnThisDayImages),
+            maximumImageCount: family == .systemSmall
+                ? 0 : min(recap.images.count, family.maximumOnThisDayImages),
             reservedHeight: DaybreakWidgetPresentation.onThisDayGridReservedHeight(
                 isCompact: compact,
                 showsCoverageProgress: hasCoverageProgress,
@@ -174,6 +169,7 @@ struct OnThisDayWidgetView: View {
                         images: visibleImages,
                         thumbnailDataByID: entry.thumbnailDataByID,
                         locale: entry.locale,
+                        fallback: DaybreakWidgetLink.onThisDay(date: recap.asOf, market: recap.market),
                         isLandscape: true,
                         isCompact: layout.isCompact
                     )
@@ -195,6 +191,7 @@ struct OnThisDayWidgetView: View {
                         images: visibleImages,
                         thumbnailDataByID: entry.thumbnailDataByID,
                         locale: entry.locale,
+                        fallback: DaybreakWidgetLink.onThisDay(date: recap.asOf, market: recap.market),
                         isLandscape: false,
                         isCompact: layout.isCompact
                     )
@@ -242,7 +239,12 @@ struct OnThisDayWidgetView: View {
                     spacing: 7
                 ) {
                     ForEach(visibleImages) { image in
-                        Link(destination: DaybreakWidgetLink.onThisDay(for: image.occurrence)) {
+                        Link(destination: WidgetPhotoTarget.photo(
+                            occurrence: image.occurrence,
+                            wallpaperID: image.wallpaperID,
+                            origin: .onThisDay,
+                            fallback: DaybreakWidgetLink.onThisDay(date: recap.asOf, market: recap.market)
+                        )) {
                             WidgetImageTile(
                                 data: entry.thumbnailDataByID[image.wallpaperID],
                                 symbol: "clock.arrow.circlepath"
@@ -521,6 +523,7 @@ private struct OnThisDayEditorialTimeline: View {
     let images: [DaybreakWidgetOnThisDayImageSnapshot]
     let thumbnailDataByID: [WallpaperID: Data]
     let locale: Locale
+    let fallback: URL
     let isLandscape: Bool
     let isCompact: Bool
 
@@ -570,7 +573,12 @@ private struct OnThisDayEditorialTimeline: View {
         _ image: DaybreakWidgetOnThisDayImageSnapshot,
         isHero: Bool
     ) -> some View {
-        Link(destination: DaybreakWidgetLink.onThisDay(for: image.occurrence)) {
+        Link(destination: WidgetPhotoTarget.photo(
+            occurrence: image.occurrence,
+            wallpaperID: image.wallpaperID,
+            origin: .onThisDay,
+            fallback: fallback
+        )) {
             WidgetEditorialPhotoTile(
                 data: thumbnailDataByID[image.wallpaperID],
                 title: image.title,
@@ -584,7 +592,12 @@ private struct OnThisDayEditorialTimeline: View {
     }
 
     private func timelineRow(_ image: DaybreakWidgetOnThisDayImageSnapshot) -> some View {
-        Link(destination: DaybreakWidgetLink.onThisDay(for: image.occurrence)) {
+        Link(destination: WidgetPhotoTarget.photo(
+            occurrence: image.occurrence,
+            wallpaperID: image.wallpaperID,
+            origin: .onThisDay,
+            fallback: fallback
+        )) {
             OnThisDayEditorialRow(
                 image: image,
                 thumbnailData: thumbnailDataByID[image.wallpaperID],

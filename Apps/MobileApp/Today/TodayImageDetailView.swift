@@ -21,10 +21,16 @@ struct TodayImageDetailView: View {
     let onOpenHistory: (MemoryGalleryItem) -> Void
     @Binding var isDetailsExpanded: Bool
     let historyArtwork: (MemoryGalleryItem, CGFloat) -> AnyView
+    var onViewFullPhoto: () -> Void = {}
+    var onSearchTimeline: (String) -> Void = { _ in }
+    var readingAnchor: Binding<String?> = .constant(nil)
+    var focusRestoreToken = 0
 
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.wideShellTabBarClearance) private var tabBarClearance
+    @AccessibilityFocusState private var heroFocused: Bool
+    @FocusState private var heroKeyboardFocused: Bool
 
     var body: some View {
         GeometryReader { geometry in
@@ -44,7 +50,9 @@ struct TodayImageDetailView: View {
                 onRequestOriginal: onRequestOriginal,
                 onOpenTimeline: onOpenTimeline,
                 onOpenHistory: onOpenHistory,
+                onSearchTimeline: onSearchTimeline,
                 historyArtwork: historyArtwork,
+                readingAnchor: readingAnchor,
                 isExpanded: $isDetailsExpanded,
                 availableSize: geometry.size,
                 wideShellTabBarClearance: tabBarClearance,
@@ -57,17 +65,22 @@ struct TodayImageDetailView: View {
                         Color(uiColor: .systemBackground)
 
                         if let image {
-                            Image(uiImage: image)
-                                .resizable()
-                                .interpolation(.high)
-                                .scaledToFill()
-                                .frame(
-                                    width: backgroundGeometry.size.width,
-                                    height: backgroundGeometry.size.height
-                                )
-                                .clipped()
-                                .accessibilityLabel(Text(verbatim: imageAccessibilityLabel))
-                                .accessibilityAddTraits(.isImage)
+                            Button(action: onViewFullPhoto) {
+                                Image(uiImage: image)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .scaledToFill()
+                                    .frame(
+                                        width: backgroundGeometry.size.width,
+                                        height: backgroundGeometry.size.height
+                                    )
+                                    .clipped()
+                            }
+                            .buttonStyle(.plain)
+                            .focused($heroKeyboardFocused)
+                            .accessibilityLabel(Text(verbatim: imageAccessibilityLabel))
+                            .accessibilityAddTraits(.isImage)
+                            .accessibilityFocused($heroFocused)
                         }
                     }
                 }
@@ -83,6 +96,10 @@ struct TodayImageDetailView: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, bottomClearance + floatingBottomInset)
             }
+        }
+        .onChange(of: focusRestoreToken) { _, _ in
+            heroFocused = true
+            heroKeyboardFocused = true
         }
     }
 
@@ -153,7 +170,9 @@ private struct TodayImageDetailDrawer: View {
     let onRequestOriginal: () -> Void
     let onOpenTimeline: () -> Void
     let onOpenHistory: (MemoryGalleryItem) -> Void
+    let onSearchTimeline: (String) -> Void
     let historyArtwork: (MemoryGalleryItem, CGFloat) -> AnyView
+    @Binding var readingAnchor: String?
     @Binding var isExpanded: Bool
     let availableSize: CGSize
     let wideShellTabBarClearance: CGFloat
@@ -245,7 +264,13 @@ private struct TodayImageDetailDrawer: View {
                         .textSelection(.enabled)
                 }
                 Divider()
-                TodayStoryView(content: content, showsQuickFact: isExpanded)
+                TodayStoryView(content: content, showsQuickFact: isExpanded, onSearch: onSearchTimeline)
+                Button {
+                    onSearchTimeline(content.title ?? "")
+                } label: {
+                    Label("在时光中查找", systemImage: "magnifyingglass")
+                }
+                CopyDaybreakLinkButton(occurrence: content.occurrence)
                 Button(action: onOpenTimeline) {
                     Label("查看时光", systemImage: "calendar")
                         .frame(minHeight: 44)
@@ -270,6 +295,7 @@ private struct TodayImageDetailDrawer: View {
         }
         .refreshable { await onRefresh() }
         .scrollIndicators(.visible)
+        .scrollPosition(id: $readingAnchor, anchor: .top)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .contentMargins(.trailing, 4, for: .scrollIndicators)
         .frame(width: panelWidth)
@@ -277,9 +303,11 @@ private struct TodayImageDetailDrawer: View {
 
     private var summary: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: content.title ?? MobileLocalizedString.resolve("来源未提供标题", locale: locale))
-                .font(.headline)
-                .lineLimit(2)
+            if let title = content.title {
+                TimelineSearchText(title, style: .headline, weight: .semibold, search: onSearchTimeline)
+            } else {
+                Text("来源未提供标题").font(.headline)
+            }
             let date = TodayFormatting.sourceDate(content.sourceDate, locale: locale)
             let market = TimelinePresentation.marketShortName(for: content.market, in: locale)
             Text(verbatim: "\(date) · \(market)")

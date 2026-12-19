@@ -12,6 +12,8 @@ struct TodayScreen: View {
     let navigation: MobileNavigationState
     let preview: WindowWallpaperPreview
     @Binding var isDetailsExpanded: Bool
+    @Binding var readingAnchor: String?
+    var onSearch: (String) -> Void = { _ in }
 
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
@@ -48,7 +50,7 @@ struct TodayScreen: View {
                             onPreview: { preview.start(store: store, locale: locale) },
                             onRequestOriginal: requestImage,
                             onOpenTimeline: {
-                                navigation.openTimeline(date: content.sourceDate, market: content.market)
+                                navigation.openTimeline(date: content.sourceDate, market: content.market, wallpaperID: content.wallpaperID)
                             },
                             onOpenHistory: openHistoryItem,
                             isDetailsExpanded: $isDetailsExpanded,
@@ -60,7 +62,48 @@ struct TodayScreen: View {
                                         maxPixelSize: maxPixelSize
                                     )
                                 )
-                            }
+                            },
+                            onViewFullPhoto: {
+                                let item = MemoryGalleryItem(
+                                    id: content.key.description,
+                                    occurrenceID: content.key,
+                                    wallpaperID: content.wallpaperID,
+                                    dateText: TodayFormatting.sourceDate(content.sourceDate, locale: locale),
+                                    title: content.title,
+                                    sourceText: TodayFormatting.marketName(content.market, locale: locale),
+                                    isFavorite: content.isFavorite
+                                )
+                                let occurrence = content.occurrence
+                                navigation.viewerPresentation = .init(
+                                    items: [item], initial: item,
+                                    urls: { id in
+                                        (thumbnail: await store.timelineAssetURL(kind: .thumbnail, wallpaperID: id),
+                                         original: await store.timelineAssetURL(kind: .original, wallpaperID: id))
+                                    },
+                                    isFavorite: { store.favoriteWallpaperIDs.contains($0) },
+                                    toggleFavorite: { id in
+                                        Task {
+                                            do {
+                                                try await store.timelineSetFavorite(id, isFavorite: !store.favoriteWallpaperIDs.contains(id))
+                                            } catch {
+                                                navigation.viewerActionFailed = true
+                                            }
+                                        }
+                                    },
+                                    download: { id in
+                                        guard occurrence.wallpaperID == id else { return }
+                                        do {
+                                            _ = try await store.timelineEnsureAsset(kind: .original, for: occurrence, allowNetwork: true)
+                                        } catch {
+                                            navigation.viewerActionFailed = true
+                                        }
+                                    },
+                                    onSelect: { _ in }
+                                )
+                            },
+                            onSearchTimeline: onSearch,
+                            readingAnchor: $readingAnchor,
+                            focusRestoreToken: navigation.selectedSection == .today ? navigation.viewerFocusRestoreToken : 0
                         )
                     } else {
                         unavailableContent
@@ -86,12 +129,18 @@ struct TodayScreen: View {
         .task(id: imageTaskIdentity) {
             await loadHeroImage()
         }
+        .onChange(of: store.todayDisplayContent?.key) { _, _ in
+            readingAnchor = nil
+        }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             Task { await store.refreshIfNeeded() }
         }
         .sheet(isPresented: $isShowingStatus) {
             TodayStatusSheet(store: store)
+        }
+        .onChange(of: isShowingStatus) { _, presented in
+            navigation.isBlockingModalPresented = presented
         }
     }
 
@@ -180,7 +229,9 @@ struct TodayScreen: View {
 
     private func openHistoryItem(_ item: MemoryGalleryItem) {
         guard let occurrenceID = item.occurrenceID else { return }
-        navigation.openTimeline(date: occurrenceID.localDate, market: occurrenceID.market)
+        navigation.openTimeline(
+            date: occurrenceID.localDate, market: occurrenceID.market, wallpaperID: item.wallpaperID
+        )
     }
 
     // MARK: States

@@ -5,14 +5,16 @@ import SwiftUI
 @MainActor
 struct TimelineSearchView: View {
     let model: TimelineModel
-    let onOpenOccurrence: (OccurrenceKey) -> Void
+    let onOpenOccurrence: (OccurrenceKey, WallpaperID) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @FocusState private var searchFieldFocused: Bool
-    @State private var query = ""
-    @State private var searchesAllMarkets = true
-    @State private var favoritesOnly = false
+    @Binding var query: String
+    @Binding var searchesAllMarkets: Bool
+    @Binding var favoritesOnly: Bool
+    @Binding var year: Int?
+    @Binding var selectedHitID: WallpaperID?
     @State private var retryToken = 0
     @State private var groups: [TimelineSearchGroup] = []
     @State private var resultsRequest: TimelineSearchRequest?
@@ -24,6 +26,7 @@ struct TimelineSearchView: View {
             market: model.market,
             isAllMarkets: searchesAllMarkets,
             favoritesOnly: favoritesOnly,
+            year: year,
             snapshotRevision: model.searchSnapshotRevision,
             isReady: model.hasLoadedOnce,
             retryToken: retryToken
@@ -50,7 +53,7 @@ struct TimelineSearchView: View {
             await search(request)
         }
         .onAppear {
-            searchFieldFocused = true
+            searchFieldFocused = selectedHitID == nil
         }
     }
 
@@ -61,6 +64,7 @@ struct TimelineSearchView: View {
                 .accessibilityHidden(true)
 
             TextField("搜索标题、故事和日期", text: $query)
+                .onChange(of: query) { _, _ in selectedHitID = nil }
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
@@ -96,11 +100,13 @@ struct TimelineSearchView: View {
                 marketScopeMenu
                 Spacer(minLength: 8)
                 favoritesToggle
+                yearScope
             }
 
             VStack(alignment: .leading, spacing: 8) {
                 marketScopeMenu
                 favoritesToggle
+                yearScope
             }
         }
         .padding(.horizontal, 16)
@@ -136,6 +142,18 @@ struct TimelineSearchView: View {
             .font(.subheadline.weight(.medium))
         }
         .accessibilityIdentifier("timeline.search.marketScope")
+    }
+
+    private var yearScope: some View {
+        Menu {
+            Button("所有年份") { year = nil }
+            ForEach(Array(model.browsableYears.reversed()), id: \.self) { value in
+                Button(String(value)) { year = value }
+            }
+        } label: {
+            Label(year.map(String.init) ?? MobileLocalizedString.resolve("所有年份", locale: locale), systemImage: "calendar")
+        }
+        .accessibilityLabel(Text("来源年份"))
     }
 
     private var favoritesToggle: some View {
@@ -233,14 +251,43 @@ struct TimelineSearchView: View {
                     TimelineSearchWallpaperGroupView(
                         group: group,
                         query: request.query,
-                        onOpenOccurrence: onOpenOccurrence
+                        onOpenOccurrence: { key, wallpaperID in
+                            selectedHitID = wallpaperID
+                            model.activeViewerCollection = groups.compactMap { group in
+                                let result = group.results.first { $0.occurrence.id == key && $0.occurrence.wallpaperID == wallpaperID }
+                                    ?? group.results.first
+                                guard let result else { return nil }
+                                let occurrence = result.occurrence
+                                let alternatives = group.results.map { result in
+                                    MemoryGalleryOccurrence(
+                                        id: result.occurrence.id,
+                                        dateText: TimelinePresentation.fullDate(result.occurrence.localDate, locale: locale, timeZone: model.timeZone),
+                                        sourceText: TimelinePresentation.marketShortName(for: result.occurrence.market, in: locale),
+                                        title: result.metadata?.title ?? result.wallpaper?.canonicalTitle
+                                    )
+                                }
+                                return MemoryGalleryItem(
+                                    id: group.wallpaperID.description,
+                                    occurrenceID: occurrence.id,
+                                    wallpaperID: occurrence.wallpaperID,
+                                    dateText: TimelinePresentation.fullDate(occurrence.localDate, locale: locale, timeZone: model.timeZone),
+                                    title: result.metadata?.title ?? result.wallpaper?.canonicalTitle,
+                                    sourceText: TimelinePresentation.marketShortName(for: occurrence.market, in: locale),
+                                    isFavorite: model.isFavorite(occurrence.wallpaperID),
+                                    occurrences: alternatives
+                                )
+                            }
+                            onOpenOccurrence(key, wallpaperID)
+                        }
                     )
                 }
             }
+            .scrollTargetLayout()
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 24)
         }
+        .scrollPosition(id: $selectedHitID, anchor: .top)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -261,6 +308,9 @@ struct TimelineSearchView: View {
             try Task.checkCancellation()
             guard request == self.request else { return }
             groups = Self.group(found)
+            if let selectedHitID, !groups.contains(where: { $0.id == selectedHitID }) {
+                self.selectedHitID = nil
+            }
             resultsRequest = request
         } catch is CancellationError {
             return
@@ -293,6 +343,7 @@ private struct TimelineSearchRequest: Hashable {
     let market: Market
     let isAllMarkets: Bool
     let favoritesOnly: Bool
+    let year: Int?
     let snapshotRevision: Int
     let isReady: Bool
     let retryToken: Int
@@ -300,7 +351,8 @@ private struct TimelineSearchRequest: Hashable {
     var scope: TimelineSearchScope {
         TimelineSearchScope(
             markets: isAllMarkets ? [] : [market],
-            favoritesOnly: favoritesOnly
+            favoritesOnly: favoritesOnly,
+            year: year
         )
     }
 }
@@ -316,7 +368,7 @@ private struct TimelineSearchGroup: Identifiable {
 private struct TimelineSearchWallpaperGroupView: View {
     let group: TimelineSearchGroup
     let query: String
-    let onOpenOccurrence: (OccurrenceKey) -> Void
+    let onOpenOccurrence: (OccurrenceKey, WallpaperID) -> Void
 
     @Environment(\.locale) private var locale
 
@@ -360,7 +412,7 @@ private struct TimelineSearchWallpaperGroupView: View {
                     result: result,
                     query: query,
                     onOpen: {
-                        onOpenOccurrence(result.occurrence.id)
+                        onOpenOccurrence(result.occurrence.id, result.occurrence.wallpaperID)
                     }
                 )
             }

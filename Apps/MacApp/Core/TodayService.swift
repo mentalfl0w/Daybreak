@@ -106,9 +106,9 @@ actor TodayService {
         )
     }
 
-    func cachedPayload(for key: OccurrenceKey) async -> TodayPayload? {
+    func cachedPayload(for key: OccurrenceKey, wallpaperID: WallpaperID? = nil) async -> TodayPayload? {
         let snapshot = await repository.snapshot()
-        guard let occurrence = snapshot.occurrences.first(where: { $0.id == key }) else {
+        guard case let .found(occurrence) = snapshot.resolvePhoto(key: key, wallpaperID: wallpaperID) else {
             return nil
         }
         let marketToday = BingMarketProfile.profile(for: key.market)
@@ -270,7 +270,9 @@ actor TodayService {
             throw TodayServiceError.unsupportedMarket(payload.market.rawValue)
         }
 
-        guard let metadata = await repository.metadata(for: payload.key) ?? payload.metadata else {
+        let current = await repository.metadata(for: payload.key)
+        guard let metadata = current?.wallpaperID == payload.wallpaperID ? current : payload.metadata,
+              metadata.wallpaperID == payload.wallpaperID else {
             throw TodayServiceError.imageUnavailable(
                 MacLocalizedString.resolve("缺少这张图片的信息，无法安全下载原图", locale: WallpaperInterfaceLocale.current)
             )
@@ -390,9 +392,9 @@ actor TodayService {
         snapshot: RepositorySnapshot
     ) async -> TodayPayload {
         let key = occurrence.id
-        let metadata = snapshot.metadata(for: key)
+        let metadata = snapshot.metadata.first { $0.key == key && $0.wallpaperID == occurrence.wallpaperID }
         let wallpaper = snapshot.wallpapers.first { $0.wallpaperID == occurrence.wallpaperID }
-        let match = snapshot.storyMatch(for: key)
+        let match = StoryMatcher.match(occurrence: occurrence, metadata: metadata, stories: snapshot.stories)
         let thumbnailURL = await existingAssetURL(
             kind: .thumbnail,
             for: occurrence.wallpaperID,

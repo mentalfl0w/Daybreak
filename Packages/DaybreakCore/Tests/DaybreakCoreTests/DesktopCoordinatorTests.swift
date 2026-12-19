@@ -609,6 +609,45 @@ struct DesktopCoordinatorTests {
         #expect(calls.count == 1)
     }
 
+    @Test("Changing B's automatic assignment retains A's detected scaling protection")
+    func scopedAutomaticAssignmentPreservesOtherProtection() async {
+        let backend = FakeBackend(displayIDs: [displayA, displayB])
+        let coordinator = makeCoordinator(
+            backend: backend, scheduler: ManualRetryScheduler(), clock: TestClock(Self.fixedNow)
+        )
+        let a = wallpaper("a", scaling: .fill)
+        _ = await coordinator.assign([displayA: a, displayB: wallpaper("old-b")])
+        await backend.setCurrentScaling(.fit, for: displayA)
+        _ = await coordinator.handle(.spaceDidChange)
+        #expect((await coordinator.state()).displayState(for: displayA)?.manualProtection != nil)
+
+        await coordinator.updateAutomaticAssignment(wallpaper("new-b"), for: displayB)
+        _ = await coordinator.reconcileAutomatically(displayID: displayB)
+        _ = await coordinator.handle(.systemWake)
+        #expect((await coordinator.state()).displayState(for: displayA)?.manualProtection != nil)
+        #expect((await backend.applyCalls).filter { $0.displayID == displayA }.count == 1)
+    }
+
+    @Test("A retry after scoped restore cannot write another eligible display")
+    func scopedAutomaticRetryDoesNotWiden() async {
+        let backend = FakeBackend(displayIDs: [displayA, displayB])
+        await backend.enqueueFailure(
+            DesktopFailure(stage: .applyingWallpaper, kind: .timedOut), for: displayB
+        )
+        let scheduler = ManualRetryScheduler()
+        let coordinator = makeCoordinator(
+            backend: backend, scheduler: scheduler, clock: TestClock(Self.fixedNow),
+            initialAssignments: [displayA: wallpaper("a"), displayB: wallpaper("b")],
+            manualSelectionPolicy: .replaceManualSelections
+        )
+        let first = await coordinator.reconcileAutomatically(displayID: displayB)
+        #expect(first.outcomes.first?.status == .retrying)
+        #expect(await scheduler.fireNext())
+        let state = await coordinator.state()
+        #expect(state.lastReport?.outcomes.map(\.displayID) == [displayB])
+        #expect((await backend.applyCalls).allSatisfy { $0.displayID == displayB })
+    }
+
     // MARK: - Retry and backoff
 
     @Test

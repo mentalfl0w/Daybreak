@@ -87,14 +87,20 @@ final class MobileNavigationState {
     /// request for the same date from a request it already handled.
     struct TimelineRequest: Hashable, Identifiable {
         let id = UUID()
-        let date: LocalDate
-        let market: Market
+        let key: OccurrenceKey
+        let wallpaperID: WallpaperID?
+        let origin: DaybreakPhotoOrigin?
+        var date: LocalDate { key.localDate }
+        var market: Market { key.market }
     }
 
     enum WidgetTimelineFocus: Hashable {
         case favorites
         case recap
         case annualRecap
+        case month(year: Int, month: Int)
+        case year(Int)
+        case favoritePhoto(WallpaperID)
     }
 
     struct WidgetTimelineRequest: Hashable, Identifiable {
@@ -102,8 +108,72 @@ final class MobileNavigationState {
         let focus: WidgetTimelineFocus
     }
 
+    struct FullPhotoRequest: Identifiable {
+        let id = UUID()
+        let key: OccurrenceKey
+        let wallpaperID: WallpaperID
+    }
+
+    struct ViewerPresentation: Identifiable {
+        let id = UUID()
+        let items: [MemoryGalleryItem]
+        let initial: MemoryGalleryItem
+        let urls: (WallpaperID) async -> (thumbnail: URL?, original: URL?)
+        let isFavorite: (WallpaperID) -> Bool
+        let toggleFavorite: (WallpaperID) -> Void
+        let download: ((WallpaperID) async -> Void)?
+        let onSelect: (MemoryGalleryItem) -> Void
+    }
+
+    struct ExternalRequest: Identifiable {
+        let id = UUID()
+        let destination: DaybreakWidgetDestination
+        let fullPhoto: Bool
+    }
+
     var selectedSection: Section = .today
     var widgetTimelineRequest: WidgetTimelineRequest?
+    var fullPhotoRequest: FullPhotoRequest?
+    var pendingFullPhoto: FullPhotoRequest?
+    var openSyncSettings = false
+    var returnToToday = false
+    var returnToSearch = false
+    var offersLatestToday = false
+    var viewerPresentation: ViewerPresentation?
+    var viewerFocusRestoreToken = 0
+    var viewerActionFailed = false
+    var isBlockingModalPresented = false
+    var pastPhotoStack: [TimelineNavigationState] = []
+    var annualReturnMonth: (year: Int, month: Int)?
+    var galleryScrollAnchor: String?
+    var galleryUnfilteredAnchor: String?
+    var missingRequestID: UUID?
+    var preservingMissingForSync = false
+    var isPhotoViewerPresented: Bool { viewerPresentation != nil }
+    var externalRequest: ExternalRequest?
+
+    func enqueue(_ destination: DaybreakWidgetDestination, fullPhoto: Bool = false) {
+        cancelPendingNavigation()
+        externalRequest = ExternalRequest(destination: destination, fullPhoto: fullPhoto)
+    }
+
+    func cancelPendingNavigation() {
+        externalRequest = nil
+        timelineRequest = nil
+        widgetTimelineRequest = nil
+        pendingFullPhoto = nil
+        fullPhotoRequest = nil
+        missingRequestID = nil
+        preservingMissingForSync = false
+        offersLatestToday = false
+    }
+
+    func confirmResolvedPhoto(key: OccurrenceKey, wallpaperID: WallpaperID?) {
+        guard let pending = pendingFullPhoto,
+              pending.key == key, pending.wallpaperID == wallpaperID else { return }
+        pendingFullPhoto = nil
+        fullPhotoRequest = pending
+    }
 
     /// Pending hand-off from Today to Timeline. Timeline consumes it (sets its
     /// own selected date/market and clears it) and remains the owner of all
@@ -111,14 +181,70 @@ final class MobileNavigationState {
     var timelineRequest: TimelineRequest?
 
     /// Shows Timeline, optionally selecting a real stored date and market.
-    func openTimeline(date: LocalDate? = nil, market: Market? = nil) {
+    func openTimeline(date: LocalDate? = nil, market: Market? = nil, wallpaperID: WallpaperID? = nil) {
+        fullPhotoRequest = nil
+        pendingFullPhoto = nil
+        externalRequest = nil
+        returnToToday = selectedSection == .today && date != nil && market != nil
+        widgetTimelineRequest = nil
         if let date, let market {
-            timelineRequest = TimelineRequest(date: date, market: market)
+            timelineRequest = TimelineRequest(
+                key: OccurrenceKey(source: wallpaperID?.source ?? .bing, market: market, localDate: date),
+                wallpaperID: wallpaperID,
+                origin: nil
+            )
+        } else {
+            timelineRequest = nil
         }
         selectedSection = .timeline
     }
 
+    func openTimeline(key: OccurrenceKey, wallpaperID: WallpaperID, origin: DaybreakPhotoOrigin? = nil) {
+        if origin == nil {
+            fullPhotoRequest = nil
+            pendingFullPhoto = nil
+            externalRequest = nil
+        }
+        returnToToday = false
+        widgetTimelineRequest = nil
+        timelineRequest = TimelineRequest(key: key, wallpaperID: wallpaperID, origin: origin)
+        selectedSection = .timeline
+    }
+
+    func open(_ destination: DaybreakWidgetDestination, fullPhoto: Bool = false) {
+        returnToSearch = false
+        returnToToday = false
+        offersLatestToday = false
+        if case .photo(_, _, .today) = destination { offersLatestToday = true }
+        fullPhotoRequest = nil
+        pendingFullPhoto = nil
+        if fullPhoto, case .photo(let key, let wallpaperID, _) = destination {
+            pendingFullPhoto = FullPhotoRequest(key: key, wallpaperID: wallpaperID)
+        }
+        switch destination {
+        case .today:
+            timelineRequest = nil
+            widgetTimelineRequest = nil
+            selectedSection = .today
+        case .favorites: openTimeline(forWidget: .favorites)
+        case .recap: openTimeline(forWidget: .recap)
+        case .annualRecap: openTimeline(forWidget: .annualRecap)
+        case .onThisDay(let date, let market):
+            openTimeline(date: date, market: market)
+            returnToToday = false
+        case .month(let year, let month): openTimeline(forWidget: .month(year: year, month: month))
+        case .year(let year): openTimeline(forWidget: .year(year))
+        case .photo(let key, let wallpaperID, let origin): openTimeline(key: key, wallpaperID: wallpaperID, origin: origin)
+        case .favoritePhoto(let id): openTimeline(forWidget: .favoritePhoto(id))
+        }
+    }
+
     func openTimeline(forWidget focus: WidgetTimelineFocus) {
+        fullPhotoRequest = nil
+        pendingFullPhoto = nil
+        externalRequest = nil
+        returnToToday = false
+        timelineRequest = nil
         widgetTimelineRequest = WidgetTimelineRequest(focus: focus)
         selectedSection = .timeline
     }

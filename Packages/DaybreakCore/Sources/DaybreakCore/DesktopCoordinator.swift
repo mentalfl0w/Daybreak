@@ -679,6 +679,7 @@ public actor DesktopCoordinator {
     private let configuration: DesktopCoordinatorConfiguration
     private let retryScheduler: any DesktopRetryScheduling
     private let now: @Sendable () -> Date
+    private let onRetryReport: (@Sendable (DesktopReconcileReport, [DesktopDisplayID: DesktopWallpaper]) async -> Void)?
 
     private var assignments: [DesktopDisplayID: DesktopWallpaper]
     private var runtimeByDisplay: [DesktopDisplayID: DisplayRuntime] = [:]
@@ -708,7 +709,8 @@ public actor DesktopCoordinator {
         initialAssignments: [DesktopDisplayID: DesktopWallpaper] = [:],
         managedImageURLs: Set<URL> = [],
         retryScheduler: any DesktopRetryScheduling = TaskDesktopRetryScheduler(),
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        onRetryReport: (@Sendable (DesktopReconcileReport, [DesktopDisplayID: DesktopWallpaper]) async -> Void)? = nil
     ) {
         self.backend = backend
         self.configuration = configuration
@@ -716,6 +718,7 @@ public actor DesktopCoordinator {
         self.managedImageURLs = managedImageURLs
         self.retryScheduler = retryScheduler
         self.now = now
+        self.onRetryReport = onRetryReport
     }
 
     // MARK: Observation
@@ -840,6 +843,28 @@ public actor DesktopCoordinator {
     @discardableResult
     public func handle(_ event: DesktopEvent) async -> DesktopReconcileReport {
         await run(event, reconcilingOnly: nil, explicitAdoptionScope: [])
+    }
+
+    /// Changes one automatic target without resetting protection or the
+    /// runtime state of this or any other display.
+    public func updateAutomaticAssignment(_ wallpaper: DesktopWallpaper, for displayID: DesktopDisplayID) async {
+        await waitForIdleReconciliation()
+        if assignments[displayID] != wallpaper, var runtime = runtimeByDisplay[displayID] {
+            clearFailureState(&runtime)
+            runtimeByDisplay[displayID] = runtime
+        }
+        assignments[displayID] = wallpaper
+    }
+
+    /// Reconciles a single display under the normal automatic overwrite policy.
+    @discardableResult
+    public func reconcileAutomatically(displayID: DesktopDisplayID) async -> DesktopReconcileReport {
+        await reconcileAutomatically(displayIDs: [displayID])
+    }
+
+    @discardableResult
+    public func reconcileAutomatically(displayIDs: Set<DesktopDisplayID>) async -> DesktopReconcileReport {
+        await run(.manualRequest, reconcilingOnly: displayIDs, explicitAdoptionScope: [])
     }
 
     /// Shared event loop. A scoped run keeps its scope for coalesced passes so
@@ -1297,14 +1322,15 @@ public actor DesktopCoordinator {
         runtime.nextRetryAt = now()
         runtimeByDisplay[displayID] = runtime
 
-        guard assignments[displayID] != nil,
+        guard let wallpaper = assignments[displayID],
               runtime.isConnected,
               runtime.manualProtection == nil
         else {
             return
         }
 
-        _ = await handle(.retry(displayID: displayID))
+        let report = await run(.retry(displayID: displayID), reconcilingOnly: [displayID], explicitAdoptionScope: [])
+        await onRetryReport?(report, [displayID: wallpaper])
     }
 
     private func cancelPendingRetry(for displayID: DesktopDisplayID) {

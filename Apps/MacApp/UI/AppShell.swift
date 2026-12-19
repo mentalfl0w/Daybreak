@@ -41,25 +41,63 @@ struct AppShell: View {
     @State private var library: LibraryModel?
     @State private var recap: RecapScreenModel?
     @State private var storage: StorageScreenModel?
-    @State private var pendingHistoryKey: OccurrenceKey?
+    @State private var pendingHistoryPhoto: MemoryGalleryItem?
+    @State private var pendingFavoritePhoto: WallpaperID?
+    @State private var pendingFullPhoto: DaybreakWidgetDestination?
+    @State private var pendingRecapDetail = false
+    @State private var annualReturnYear: Int?
+    @State private var showingLinkedTodayPhoto = false
+    @State private var destinationVersion = 0
     @State private var isTodayDrawerExpanded = false
+    @State private var todayReadingAnchor: String?
+    @State private var libraryReadingAnchor: String?
+    @State private var librarySearchPresented = false
+    @State private var searchFromToday = false
+    @State private var libraryCompactDetail = false
+    @State private var libraryReturnToDetail = false
+    @State private var libraryReturnToRecap = false
+    @State private var librarySearchOrigin: WallpaperOccurrence?
+    @State private var libraryRecapDetailPresented = false
+    @State private var libraryRecapItems: [MemoryGalleryItem]?
+    @State private var returnsToToday = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
 
     private var currentSection: AppSection { selection ?? .today }
 
+    private var defersNavigation: Bool {
+        model.isPreparingConsent || model.pendingWallpaperConfirmation != nil || model.isApplyingWallpaper
+    }
+
     private func openWidgetDestination(_ destination: DaybreakWidgetDestination) {
-        guard destination == .today || (library != nil && recap != nil) else {
+        guard !defersNavigation, destination == .today || (library != nil && recap != nil) else {
+            pendingWidgetDestination = destination
             return
         }
 
+        returnsToToday = false
+        searchFromToday = false
+        librarySearchPresented = false
+        libraryReturnToDetail = false
+        libraryReturnToRecap = false
+        librarySearchOrigin = nil
+        libraryRecapDetailPresented = false
+        libraryRecapItems = nil
+        pendingRecapDetail = false
+        pendingFavoritePhoto = nil
+        pendingHistoryPhoto = nil
+        if pendingFullPhoto != destination { pendingFullPhoto = nil }
+        destinationVersion += 1
+        annualReturnYear = nil
+        showingLinkedTodayPhoto = false
+        let version = destinationVersion
         switch destination {
         case .today:
             selection = .today
         case .favorites:
             selection = .library
-            libraryMode = .gallery
-            library?.setScope(.favorites)
+            libraryMode = .recap
+            recap?.selectSection(.favorites)
         case .recap:
             selection = .library
             libraryMode = .recap
@@ -74,12 +112,62 @@ struct AppShell: View {
             if let recap {
                 Task { await recap.goToCurrentYear() }
             }
+        case .month(let year, let month):
+            selection = .library
+            libraryMode = .recap
+            if let recap {
+                Task {
+                    await recap.selectMarket(nil)
+                    guard version == destinationVersion else { return }
+                    await recap.openMonth(year: year, month: month)
+                }
+            }
+        case .year(let year):
+            selection = .library
+            libraryMode = .recap
+            if let recap {
+                Task {
+                    await recap.selectMarket(nil)
+                    guard version == destinationVersion else { return }
+                    await recap.openYear(year)
+                }
+            }
+        case .photo(let key, let wallpaperID, let origin):
+            selection = .library
+            let usesRecap = origin == .month || origin == .year || origin == .favorites
+            showingLinkedTodayPhoto = origin == .today
+            if origin == .year { annualReturnYear = key.localDate.year }
+            libraryMode = usesRecap ? .recap : .gallery
+            if let library, let recap {
+                Task {
+                    if origin == .favorites {
+                        recap.selectSection(.favorites)
+                    } else if usesRecap {
+                        await recap.selectMarket(nil)
+                        guard version == destinationVersion else { return }
+                        await recap.openMonth(year: key.localDate.year, month: key.localDate.month)
+                    }
+                    guard version == destinationVersion else { return }
+                    await library.reveal(key: key, wallpaperID: wallpaperID)
+                    guard version == destinationVersion else { return }
+                    if usesRecap, library.selection?.payload?.key == key,
+                       library.selection?.payload?.wallpaperID == wallpaperID {
+                        pendingRecapDetail = true
+                    }
+                }
+            }
+        case .favoritePhoto(let wallpaperID):
+            selection = .library
+            libraryMode = .recap
+            recap?.selectSection(.favorites)
+            pendingFavoritePhoto = wallpaperID
         case .onThisDay(let date, let market):
             selection = .library
             libraryMode = .calendar
             library?.setScope(.all)
             if let library, let date, let market {
-                Task { await library.reveal(date: date, market: market) }
+                let key = OccurrenceKey(source: .bing, market: market, localDate: date)
+                Task { await library.reveal(key: key) }
             } else if let library, let date {
                 Task { await library.reveal(date: date) }
             }
@@ -115,17 +203,38 @@ struct AppShell: View {
     private var todayPage: some View {
         TodayView(
             model: model,
+            library: library,
+            recap: recap,
             isInformationPanelExpanded: $isTodayDrawerExpanded,
-            onOpenHistory: { key in
+            readingAnchor: $todayReadingAnchor,
+            onOpenHistory: { item in
+                guard let key = item.occurrenceID else { return }
+                returnsToToday = true
                 selection = .library
                 libraryMode = .gallery
                 if let library {
                     Task {
-                        await library.reveal(date: key.localDate, market: key.market)
+                        await library.reveal(key: key, wallpaperID: item.wallpaperID)
                     }
                 } else {
-                    pendingHistoryKey = key
+                    pendingHistoryPhoto = item
                 }
+            },
+            onSearchTimeline: { query in
+                guard let library else { return }
+                library.setSearchMarket(nil)
+                library.setSearchFilter(.allMarkets)
+                library.setSearchYear(nil)
+                library.setSearchFavoritesOnly(false)
+                library.setSearchQuery(query)
+                librarySearchOrigin = nil
+                libraryReturnToRecap = false
+                libraryReturnToDetail = false
+                libraryRecapDetailPresented = false
+                libraryCompactDetail = false
+                searchFromToday = true
+                librarySearchPresented = true
+                selection = .library
             }
         )
             .task(id: pendingAction) {
@@ -144,11 +253,24 @@ struct AppShell: View {
                 .modifier(WindowToolbarBackdrop(isToday: currentSection == .today))
         }
         .toolbar {
+            if currentSection == .library && returnsToToday {
+                ToolbarItem(placement: .navigation) {
+                    Button {
+                        returnsToToday = false
+                        selection = .today
+                    } label: {
+                        Label("返回今日", systemImage: "chevron.left")
+                    }
+                }
+            }
             ToolbarItem(placement: .principal) {
                 IconSegmentedControl(
                     selection: Binding(
                         get: { selection ?? .today },
-                        set: { selection = $0 }
+                        set: {
+                            returnsToToday = false
+                            selection = $0
+                        }
                     ),
                     segments: AppSection.allCases.map {
                         IconSegmentedControl<AppSection>.Segment(
@@ -163,6 +285,7 @@ struct AppShell: View {
             }
         }
         .daybreakWindowFrosting()
+        .environment(\.daybreakActivitySuppressed, defersNavigation)
         .task(id: model.service != nil) {
             model.start()
             guard let service = model.service, library == nil else { return }
@@ -171,6 +294,7 @@ struct AppShell: View {
                 noteSyncActivity: model.noteSyncActivity
             )
             recap = archive
+            await archive.load()
             library = LibraryModel(
                 service: service,
                 market: model.market,
@@ -190,16 +314,26 @@ struct AppShell: View {
                     await recap?.reload()
                 }
             )
-            if let key = pendingHistoryKey {
-                pendingHistoryKey = nil
-                await library?.reveal(date: key.localDate, market: key.market)
+            if let item = pendingHistoryPhoto, let key = item.occurrenceID {
+                pendingHistoryPhoto = nil
+                await library?.reveal(key: key, wallpaperID: item.wallpaperID)
             }
             if let destination = pendingWidgetDestination {
                 openWidgetDestination(destination)
             }
         }
+        .onChange(of: defersNavigation) { _, deferred in
+            if !deferred, let destination = pendingWidgetDestination {
+                openWidgetDestination(destination)
+            }
+        }
         .onChange(of: pendingWidgetDestination) { _, destination in
             guard let destination else { return }
+            openWidgetDestination(destination)
+        }
+        .receiveDaybreakActivity { destination, fullPhoto in
+            pendingFullPhoto = fullPhoto ? destination : nil
+            pendingWidgetDestination = destination
             openWidgetDestination(destination)
         }
         .onChange(of: model.market) { _, market in
@@ -279,6 +413,38 @@ struct AppShell: View {
                 model: library,
                 recap: recap,
                 appModel: model,
+                favoritePhoto: $pendingFavoritePhoto,
+                pendingFullPhoto: $pendingFullPhoto,
+                pendingRecapDetail: $pendingRecapDetail,
+                annualReturnYear: $annualReturnYear,
+                navigationVersion: destinationVersion,
+                readingAnchor: $libraryReadingAnchor,
+                searchPresented: Binding(
+                    get: { librarySearchPresented },
+                    set: { presented in
+                        librarySearchPresented = presented
+                        if !presented && searchFromToday {
+                            searchFromToday = false
+                            selection = .today
+                        }
+                    }
+                ),
+                compactDetail: $libraryCompactDetail,
+                returnToDetail: $libraryReturnToDetail,
+                returnToRecap: $libraryReturnToRecap,
+                searchOrigin: $librarySearchOrigin,
+                recapDetailPresented: $libraryRecapDetailPresented,
+                recapItems: $libraryRecapItems,
+                showingLinkedTodayPhoto: $showingLinkedTodayPhoto,
+                onGoToLatestToday: {
+                    showingLinkedTodayPhoto = false
+                    selection = .today
+                },
+                onOpenDestination: openWidgetDestination,
+                onOpenSyncSettings: {
+                    settingsSection = .sync
+                    selection = .settings
+                },
                 mode: Binding(
                     get: { libraryMode },
                     set: { libraryMode = $0 }

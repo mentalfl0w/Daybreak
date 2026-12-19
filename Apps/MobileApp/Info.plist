@@ -31,5 +31,9 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>DaybreakWidgetAppGroupIdentifier</key>
 	<string>$(DAYBREAK_WIDGET_APP_GROUP_IDENTIFIER)</string>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>dev.daybreak.view-photo</string>
+	</array>
 </dict>
 </plist>

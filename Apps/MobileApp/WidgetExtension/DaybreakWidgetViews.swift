@@ -205,6 +205,12 @@ struct AnnualRecapPhotoMosaic: View {
                             width: photos.count > 1 ? geometry.size.width * 0.56 : geometry.size.width,
                             height: geometry.size.height
                         )
+                        .widgetPhotoLink(WidgetPhotoTarget.photo(
+                            occurrence: occurrence,
+                            wallpaperID: hero.wallpaperID,
+                            origin: .year,
+                            fallback: DaybreakWidgetLink.year(occurrence.localDate.year)
+                        ))
 
                         if photos.count > 1 {
                             LazyVGrid(
@@ -222,6 +228,12 @@ struct AnnualRecapPhotoMosaic: View {
                                             isHero: false
                                         )
                                         .aspectRatio(2.7, contentMode: .fit)
+                                        .widgetPhotoLink(WidgetPhotoTarget.photo(
+                                            occurrence: occurrence,
+                                            wallpaperID: image.wallpaperID,
+                                            origin: .year,
+                                            fallback: DaybreakWidgetLink.year(occurrence.localDate.year)
+                                        ))
                                     }
                                 }
                             }
@@ -239,6 +251,12 @@ struct AnnualRecapPhotoMosaic: View {
                             isHero: true
                         )
                         .frame(height: geometry.size.height * 0.4)
+                        .widgetPhotoLink(WidgetPhotoTarget.photo(
+                            occurrence: occurrence,
+                            wallpaperID: hero.wallpaperID,
+                            origin: .year,
+                            fallback: DaybreakWidgetLink.year(occurrence.localDate.year)
+                        ))
 
                         if photos.count > 1 {
                             LazyVGrid(
@@ -256,6 +274,12 @@ struct AnnualRecapPhotoMosaic: View {
                                             isHero: false
                                         )
                                         .aspectRatio(2.45, contentMode: .fit)
+                                        .widgetPhotoLink(WidgetPhotoTarget.photo(
+                                            occurrence: occurrence,
+                                            wallpaperID: image.wallpaperID,
+                                            origin: .year,
+                                            fallback: DaybreakWidgetLink.year(occurrence.localDate.year)
+                                        ))
                                     }
                                 }
                             }

@@ -4,6 +4,7 @@ import SwiftUI
 
 struct LibrarySearchResultsView: View {
     let model: LibraryModel
+    let onSelect: () -> Void
 
     @Environment(\.locale) private var locale
 
@@ -37,7 +38,8 @@ struct LibrarySearchResultsView: View {
                         LibrarySearchResultGroupView(
                             model: model,
                             group: group,
-                            query: query
+                            query: query,
+                            onSelect: onSelect
                         )
                     }
                 }
@@ -76,6 +78,7 @@ private struct LibrarySearchResultGroupView: View {
     let model: LibraryModel
     let group: LibrarySearchResultGroup
     let query: String
+    let onSelect: () -> Void
 
     @State private var image: NSImage?
 
@@ -115,7 +118,8 @@ private struct LibrarySearchResultGroupView: View {
                 LibrarySearchOccurrenceRow(
                     model: model,
                     result: result,
-                    query: query
+                    query: query,
+                    onSelect: onSelect
                 )
             }
         }
@@ -154,6 +158,7 @@ private struct LibrarySearchOccurrenceRow: View {
     let model: LibraryModel
     let result: TimelineSearchResult
     let query: String
+    let onSelect: () -> Void
 
     @Environment(\.locale) private var locale
 
@@ -222,8 +227,12 @@ private struct LibrarySearchOccurrenceRow: View {
 
     var body: some View {
         Button {
+            onSelect()
             Task {
-                await model.reveal(occurrence: result.occurrence)
+                await model.reveal(
+                    key: result.occurrence.id,
+                    wallpaperID: result.occurrence.wallpaperID
+                )
             }
         } label: {
             VStack(alignment: .leading, spacing: 7) {

@@ -126,6 +126,18 @@ private struct DaybreakWidgetProvider: TimelineProvider {
     }
 }
 
+extension View {
+     @ViewBuilder
+     func widgetPhotoLink(_ destination: URL, enabled: Bool = true) -> some View {
+         if enabled {
+             Link(destination: destination) { self }
+                 .buttonStyle(.plain)
+         } else {
+             self
+         }
+     }
+ }
+
 extension WidgetFamily {
     private var isExtraLargePortrait: Bool {
 #if os(iOS)

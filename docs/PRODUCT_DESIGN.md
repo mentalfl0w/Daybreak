@@ -1,5 +1,17 @@
 # Daybreak product design and copy
 
+## Viewing and returning in 2.0
+
+Select text in a title or story and choose Search Timeline from the system menu. You can edit or clear the selected words in the search field. The separate search button starts with the title. Annual favorites search keeps the recap’s region filter and uses the source year, without changing coverage statistics.
+
+On Mac, the Timeline region menu changes only the browsing scope. Use Set Current Region as Daily Source to change the daily feed. Settings and the menu bar show connected displays only. Disconnecting a display preserves its assignment. A single healthy display gets a one-line summary. For paused updates, distinguish manual protection, another wallpaper and an unreadable wallpaper.
+
+Use aspect fill on Today and aspect fit in the viewer. Keep the original colors and the whole frame. A tap toggles controls; a drag pans a zoomed photo and changes photos only at fit. Keep the close control accessible and the information panel scrollable. Reserve glass for controls, not story text. When space permits, put the title and source date/market below a gallery photo even in a wide window. In a shallow window, keep a compact caption over the photo rather than reducing it to a strip.
+
+Keep each window’s reading position, selection and search separate. A change in available space is not a selection. A recap photo returns to its collection, not automatically to the calendar. Show an explicit action to switch the daily market. For an outdated link, ask before opening a replacement. Explain missing local content without suggesting a link transfers a file.
+
+Group Save Current Crop and Share Current Crop. Set Wallpaper uses the shortcut’s framing. “Run Requested” means the system accepted a request, not that it ran or changed the wallpaper. On Mac, name the affected displays before changing manual assignments. Distinguish the daily policy from the last observed result.
+
 
 ## Content and visual hierarchy
 

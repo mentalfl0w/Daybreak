@@ -211,6 +211,13 @@ public actor MobileDataStore: RepositorySnapshotProviding {
         selectionStore.saveCurrentSelection(key)
     }
 
+    public func recordCurrentSelection(_ key: OccurrenceKey, wallpaperID: WallpaperID) async {
+        guard let repository = try? await repositoryOrThrow() else { return }
+        guard await repository.occurrence(for: key)?.wallpaperID == wallpaperID,
+              !Task.isCancelled else { return }
+        selectionStore.saveCurrentSelection(key)
+    }
+
     public func recordCurrentSelectionIfAbsent(_ key: OccurrenceKey) async {
         guard await currentSelection() == nil else { return }
         await recordCurrentSelection(key)

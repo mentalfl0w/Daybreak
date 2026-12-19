@@ -9,12 +9,19 @@ final class WallpaperShortcutHandoff {
     var guide: WallpaperShortcutGuide?
     var errorMessage: String?
     var showsFailure = false
+    var showsRequested = false
     var pendingReference: DaybreakWallpaperReference?
+    private var currentRequest: UUID?
 
     func run(_ reference: DaybreakWallpaperReference?, configured: Bool, openURL: OpenURLAction) {
+        let request = UUID()
+        currentRequest = request
         pendingReference = reference
         errorMessage = nil
+        showsRequested = false
+        showsFailure = false
         guard let reference else {
+            errorMessage = MobileLocalizedString.resolve("这张照片缺少来源日期，无法准确交给快捷指令。", locale: DaybreakShortcutLocale.current)
             showsFailure = true
             return
         }
@@ -32,11 +39,14 @@ final class WallpaperShortcutHandoff {
         }
         openURL(url) { accepted in
             Task { @MainActor in
+                guard self.currentRequest == request else { return }
+                self.currentRequest = nil
                 if accepted {
                     DaybreakShortcutGuideStorage.recordHandoff(
                         name: DaybreakShortcutName.apply,
                         wallpaperID: reference.text
                     )
+                    self.showsRequested = true
                 } else {
                     self.errorMessage = MobileLocalizedString.resolve("无法运行快捷指令。请确认名称完全一致，并且已安装“快捷指令”App。", locale: DaybreakShortcutLocale.current)
                     self.showsFailure = true
@@ -54,6 +64,7 @@ struct WallpaperShortcutGuide: Identifiable {
 private struct WallpaperShortcutHandoffHost: ViewModifier {
     @Bindable var handoff: WallpaperShortcutHandoff
     @Environment(\.locale) private var locale
+    @Environment(\.openURL) private var openURL
 
     func body(content: Content) -> some View {
         content
@@ -73,8 +84,15 @@ private struct WallpaperShortcutHandoffHost: ViewModifier {
                 }
             }
             .alert("无法打开快捷指令", isPresented: $handoff.showsFailure) {
-                Button("打开设置指南") {
-                    handoff.guide = WallpaperShortcutGuide(reference: handoff.pendingReference)
+                if handoff.pendingReference != nil {
+                    Button("重试") {
+                        handoff.run(handoff.pendingReference, configured: true, openURL: openURL)
+                    }
+                }
+                if handoff.pendingReference != nil {
+                    Button("打开设置指南") {
+                        handoff.guide = WallpaperShortcutGuide(reference: handoff.pendingReference)
+                    }
                 }
                 Button("取消", role: .cancel) {}
             } message: {
@@ -83,6 +101,11 @@ private struct WallpaperShortcutHandoffHost: ViewModifier {
                 } else {
                     Text("请确认已安装并命名为“Daybreak Apply”的快捷指令。Daybreak 不会直接修改系统壁纸。")
                 }
+            }
+            .alert("已请求运行", isPresented: $handoff.showsRequested) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text("已请求运行 Daybreak Apply。运行结果未知，Daybreak 无法确认系统壁纸是否更换。")
             }
     }
 }

@@ -34,6 +34,13 @@ struct MemoryGallerySelectionTests {
         #expect(MemoryGallerySelection.reconcile(selectedID: entries[1].id, previousItems: entries, updatedItems: []) == nil)
     }
 
+    @Test func removingLastFavoriteChoosesNearestSurvivingPredecessor() {
+        let previous = [item(4), item(3), item(2), item(1)]
+        let refreshed = [item(5), item(4), item(3)]
+        #expect(MemoryGallerySelection.reconcile(selectedID: item(1).id, previousItems: previous,
+                                                  updatedItems: refreshed) == item(3).id)
+    }
+
     @Test func favoriteItemsKeepStableIdentityAndAllObservationsWithoutInventingDates() throws {
         let firstDate = LocalDate(year: 2026, month: 12, day: 1)!
         let lastDate = LocalDate(year: 2026, month: 12, day: 2)!

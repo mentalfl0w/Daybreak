@@ -39,6 +39,10 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>Source code MIT licensed. Bing content remains with its owners.</string>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>dev.daybreak.view-photo</string>
+	</array>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>SUFeedURL</key>

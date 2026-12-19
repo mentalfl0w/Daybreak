@@ -897,6 +897,10 @@ public final class MobileStore {
         await dataStore.recordCurrentSelection(key)
     }
 
+    public func recordCurrentSelection(_ key: OccurrenceKey, wallpaperID: WallpaperID) async {
+        await dataStore.recordCurrentSelection(key, wallpaperID: wallpaperID)
+    }
+
     public func currentSelection() async -> OccurrenceKey? {
         await dataStore.currentSelection()
     }

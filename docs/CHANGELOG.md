@@ -4,6 +4,15 @@
 
 This changelog consolidates development records. Test and build entries reflect evidence recorded on the dates shown; they do not establish that later edits or every device scenario were verified.
 
+## 2.0.0 — Unreleased (2026-12-19)
+
+- View full photos in the Mac window at a resolution suited to the window, display scale and zoom. Monthly and favorite captions align with the photo. Annual month cards are visible again. Search selected words from titles and stories, or search a year’s favorites in the recap region. Settings and the menu bar list connected displays only.
+
+- Browse a photo from another market without changing the daily source. Open a full photo separately from the crop editor, explore earlier years, filter by local originals, and search favorites by source year. Annual covers use readable local photos from the observation period.
+- Widget links identify the displayed period or photo. Copy and paste a Daybreak link to open a matching local record. Native Handoff requires compatible signing by the same team. Neither method transfers the photo.
+- Mac confirms the affected displays and lets you resume daily updates on one display. Notification and login choices are separate. On mobile, Apply keeps the selected record through setup and retry. A run request does not confirm a wallpaper change or reproduce the preview crop.
+- No repository migration. DaybreakCore (337 tests), MacIntegration (86), Sparkle checks (10) and import boundaries passed. Both hosts and their tests compiled unsigned with Xcode 27.3. Hosted tests, device layouts, real wallpaper writes, external Shortcuts templates, folder propagation and cross-device Handoff: **Not tested**.
+
 ## 1.9.2 — 2026-12-17
 
 - On Mac, the Today heading and region have a backdrop over the photo. Calendar thumbnails keep their original brightness outside the date and status labels.

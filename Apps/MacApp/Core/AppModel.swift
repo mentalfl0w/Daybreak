@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import DaybreakCore
 import Foundation
+import MacIntegration
 import Observation
 
 // MARK: - Load state
@@ -396,7 +397,14 @@ final class AppModel {
     private(set) var marketSelection: MarketSelection
     /// The concrete catalog market currently in effect.
     private(set) var marketChoice: MarketChoice
-    private(set) var payload: TodayPayload?
+    private let photoConsentGeneration = MacConsentGeneration()
+    private(set) var payload: TodayPayload? {
+        didSet {
+            if oldValue?.key != payload?.key || oldValue?.wallpaperID != payload?.wallpaperID {
+                photoConsentGeneration.invalidate()
+            }
+        }
+    }
     private(set) var previewImage: NSImage?
     private(set) var originalImage: NSImage?
     private(set) var loadState: TodayLoadState = .idle
@@ -407,6 +415,7 @@ final class AppModel {
     private(set) var errorMessage: String?
     private(set) var lastUpdated: Date?
     private(set) var autoSyncEnabled = false
+    private(set) var autoSyncConsentGeneration = 0
     /// Separate, default-off consent to replace unverified wallpapers during
     /// automatic events. Never inferred from `autoSyncEnabled`.
     private(set) var autoOverwriteEnabled = false
@@ -420,12 +429,22 @@ final class AppModel {
     var selectedDisplayID: DesktopDisplayID? { displayCoordinator.selectedDisplayID }
     private(set) var wallpaperStatusMessage: String?
     private(set) var wallpaperError: String?
+    private var displayErrors = DisplayWallpaperErrors()
+    var displayWallpaperErrors: [DesktopDisplayID: String] { displayErrors.messages }
     /// The single compact confirmation currently awaiting the user.
-    private(set) var pendingWallpaperConfirmation: WallpaperConfirmation?
+    private(set) var pendingWallpaperConfirmation: WallpaperConfirmation? {
+        didSet {
+            if let confirmation = pendingWallpaperConfirmation {
+                activeWallpaperConfirmationID = confirmation.id
+            }
+        }
+    }
+    private var activeWallpaperConfirmationID: UUID?
     /// History payload currently being prepared, confirmed, or written. Used by
     /// Library/Recap for per-item progress without replacing Today's payload.
     private(set) var applyingPayloadKey: OccurrenceKey?
     private(set) var guardBlocks: [WallpaperGuardInfo] = []
+    private(set) var desktopSnapshot: MacDesktopSnapshot?
     private(set) var isPreparingConsent = false
     private(set) var isUpdatingAutomation = false
     private(set) var requiresDisableRetry = false
@@ -500,6 +519,7 @@ final class AppModel {
     private var originalDownloadToken = 0
     private struct PreparedAutoSyncTarget {
         let key: OccurrenceKey
+        let wallpaperID: WallpaperID
         let sourceDate: LocalDate
     }
     /// One requested automatic target update. `generation` is monotonic across
@@ -510,6 +530,7 @@ final class AppModel {
         let generation: Int
     }
     private var preparedAutoSyncTarget: PreparedAutoSyncTarget?
+    private var preparedAutoSyncConfirmation: AutoSyncConfirmation?
     /// Market-local day whose automatic refresh produced current content and a
     /// settled target. Nil forces a catch-up attempt when automation is on.
     private var lastDailyAutoRefreshDay: LocalDate?
@@ -595,6 +616,9 @@ final class AppModel {
                 // A screen event already refreshed the integration snapshot;
                 // consume it without publishing another snapshot.
                 self.displayCoordinator.applyConnectedDisplays(await self.wallpaper.snapshotDisplays())
+                let snapshot = await self.wallpaper.desktopSnapshot()
+                self.desktopSnapshot = snapshot
+                self.displayErrors.observe(snapshot?.coordinatorState?.lastReport)
                 // Deliver the notification decision before the slower
                 // protection/repository refresh so a confirmed write is not
                 // missed if the app quits or the UI work takes long.
@@ -1223,9 +1247,10 @@ final class AppModel {
                 // The original is stored locally; an enabled sync may now
                 // publish it when the user opted into originals.
                 self.noteSyncActivity()
-                guard let updated = await service.cachedPayload(for: payload.key) else { return }
+                guard let updated = await service.cachedPayload(for: payload.key, wallpaperID: payload.wallpaperID) else { return }
                 guard token == self.originalDownloadToken,
-                      self.payload?.key == payload.key
+                      self.payload?.key == payload.key,
+                      self.payload?.wallpaperID == payload.wallpaperID
                 else {
                     return
                 }
@@ -1242,7 +1267,8 @@ final class AppModel {
                 return
             } catch {
                 guard token == self.originalDownloadToken,
-                      self.payload?.key == payload.key
+                      self.payload?.key == payload.key,
+                      self.payload?.wallpaperID == payload.wallpaperID
                 else {
                     return
                 }
@@ -1260,8 +1286,9 @@ final class AppModel {
         }
         let url = try await service.downloadOriginal(for: payload)
         noteSyncActivity()
-        if let updated = await service.cachedPayload(for: payload.key),
-           self.payload?.key == payload.key {
+        if let updated = await service.cachedPayload(for: payload.key, wallpaperID: payload.wallpaperID),
+           self.payload?.key == payload.key,
+           self.payload?.wallpaperID == payload.wallpaperID {
             self.payload = updated
             await loadImages(for: updated)
             await enforceAutomaticCacheLimits()
@@ -1299,12 +1326,12 @@ final class AppModel {
             wallpaperStatusMessage = automation.message
         }
         displayCoordinator.applyConnectedDisplays(await wallpaper.connectedDisplays())
+        desktopSnapshot = await wallpaper.desktopSnapshot()
         guardBlocks = await wallpaper.guardBlocks()
-        // Start the first-run authorization request without blocking content
-        // loading. The controller de-duplicates and can be awaited by startup
-        // code that needs to sequence another system prompt after it.
+        // Launch only reads the current authorization; the settings toggle
+        // owns the explicit request.
         Task { [weak self] in
-            await self?.dailyNotifications.prepareAuthorizationIfNeeded()
+            await self?.dailyNotifications.refreshPermission()
         }
         synchronizeDailyAutoRefreshLoop()
     }
@@ -1440,6 +1467,9 @@ final class AppModel {
                 : WallpaperIntegrationError.selectedDisplayUnavailable.localizedDescription
             return
         }
+        let retention = autoSyncEnabled
+            ? String(format: String(appModelLocalized: "%@将保留这张照片，不再跟随每日更新。"), display.label)
+            : String(format: String(appModelLocalized: "%@将保留这张照片。"), display.label)
         let targetName = imageURL.lastPathComponent.isEmpty
             ? String(appModelLocalized: "所选图片")
             : imageURL.lastPathComponent
@@ -1447,9 +1477,10 @@ final class AppModel {
             action: .manualApply(imageURL: imageURL, displayID: resolvedID),
             title: String(appModelLocalized: "更新当前桌面壁纸？"),
             message: String(
-                format: String(appModelLocalized: "显示器：%@\n仅修改当前可访问的桌面；其他 Space 和显示器不会立即更新。\n目标图片：%@"),
+                format: String(appModelLocalized: "显示器：%@\n仅修改当前可访问的桌面；其他 Space 和显示器不会立即更新。\n目标图片：%@\n%@"),
                 display.label,
-                targetName
+                targetName,
+                retention
             ),
             confirmLabel: String(appModelLocalized: "应用")
         )
@@ -1466,7 +1497,7 @@ final class AppModel {
         // The archived original is now local; sync may publish it only when
         // the user enabled originals. Wallpaper behavior is unchanged.
         noteSyncActivity()
-        guard let updated = await service.cachedPayload(for: payload.key),
+        guard let updated = await service.cachedPayload(for: payload.key, wallpaperID: payload.wallpaperID),
               let url = updated.originalURL else {
             throw TodayServiceError.imageUnavailable(String(appModelLocalized: "原图尚未准备好，请稍后重试"))
         }
@@ -1502,6 +1533,15 @@ final class AppModel {
                 else {
                     return
                 }
+                var confirmation = try await self.wallpaper.prepareAutoSyncConfirmation()
+                guard token == self.consentPreparationToken,
+                      self.payload?.key == payload.key,
+                      self.payload?.wallpaperID == payload.wallpaperID,
+                      self.payload?.sourceDate == payload.sourceDate
+                else { return }
+                confirmation?.photoGeneration = self.photoConsentGeneration
+                confirmation?.expectedPhotoGeneration = self.photoConsentGeneration.snapshot()
+                self.preparedAutoSyncConfirmation = confirmation
                 self.presentAutoSyncConfirmation(imageURL: url)
                 guard token == self.consentPreparationToken,
                       self.pendingWallpaperConfirmation != nil
@@ -1510,6 +1550,7 @@ final class AppModel {
                 }
                 self.preparedAutoSyncTarget = PreparedAutoSyncTarget(
                     key: payload.key,
+                    wallpaperID: payload.wallpaperID,
                     sourceDate: payload.sourceDate
                 )
             } catch is CancellationError {
@@ -1522,15 +1563,27 @@ final class AppModel {
     }
 
     private func presentAutoSyncConfirmation(imageURL: URL) {
-        let displayNames = displays.map(\.label).joined(separator: String(appModelLocalized: "、"))
+        let confirmedDisplays = preparedAutoSyncConfirmation?.preflight.observation.displays
+        let displayNames = (confirmedDisplays?.map(\.localizedName) ?? displays.map(\.label))
+            .joined(separator: String(appModelLocalized: "、"))
+        let count = confirmedDisplays?.count ?? displays.count
+        let connectedIDs = Set(confirmedDisplays?.map(\.displayID) ?? displays.map(\.id))
+        let changedNames = preparedAutoSyncConfirmation?.assignments.compactMap { assignment -> String? in
+            guard assignment.source != .automatic, connectedIDs.contains(assignment.displayID) else { return nil }
+            return confirmedDisplays?.first(where: { $0.displayID == assignment.displayID })?.localizedName
+        } ?? []
+        let changedDescription = changedNames.isEmpty ? "" : "\n" + String(
+            format: String(appModelLocalized: "以下手动或旧式目标将改为每日更新：%@"),
+            changedNames.joined(separator: String(appModelLocalized: "、"))
+        )
         pendingWallpaperConfirmation = WallpaperConfirmation(
             action: .autoSync(imageURL: imageURL),
             title: String(appModelLocalized: "开启自动同步？"),
             message: String(
                 format: String(appModelLocalized: "Daybreak 会为全部 %d 台已连接显示器保存今日目标，并在重新启动后继续。启用后会立即检查当前可访问的桌面；之后的内容更新、Space 切换、显示器变化、唤醒，或鼠标进入另一台显示器时会继续检查。\n未激活的 Space 不会立即更新；遇到未知壁纸时默认暂停并等待确认。\n显示器：%@"),
-                displays.count,
+                count,
                 displayNames
-            ),
+            ) + changedDescription,
             confirmLabel: String(appModelLocalized: "开启自动同步")
         )
     }
@@ -1576,7 +1629,10 @@ final class AppModel {
     /// pending value) before invoking the button action cannot turn the
     /// confirmation into a no-op.
     func confirmWallpaperAction(_ confirmation: WallpaperConfirmation) {
-        guard !isApplyingWallpaper else { return }
+        guard !isApplyingWallpaper,
+              activeWallpaperConfirmationID == confirmation.id
+        else { return }
+        activeWallpaperConfirmationID = nil
         confirmationDismissalTask?.cancel()
         confirmationDismissalTask = nil
         pendingWallpaperConfirmation = nil
@@ -1607,14 +1663,22 @@ final class AppModel {
                     )
 
                 case .autoSync(let imageURL):
-                    let outcome = try await self.wallpaper.enableAutoSync(imageURL: imageURL)
+                    guard let prepared = self.preparedAutoSyncTarget,
+                          self.payload?.key == prepared.key,
+                          self.payload?.wallpaperID == prepared.wallpaperID,
+                          self.payload?.sourceDate == prepared.sourceDate
+                    else { throw WallpaperIntegrationError.consentExpired }
+                    let outcome = try await self.wallpaper.enableAutoSync(
+                        imageURL: imageURL,
+                        confirmation: self.preparedAutoSyncConfirmation
+                    )
                     self.applyApplyOutcome(outcome)
                     let state = await self.wallpaper.automationStatus()
                     self.applyAutoOutcome(state)
-                    let prepared = self.preparedAutoSyncTarget
                     self.preparedAutoSyncTarget = nil
-                    if state.enabled, let prepared {
+                    if state.enabled {
                         self.adoptAutoSyncConsentBaseline(prepared)
+                        self.autoSyncConsentGeneration &+= 1
                     }
 
                 case .automaticOverwrite:
@@ -1654,7 +1718,9 @@ final class AppModel {
         consentPreparationTask = nil
         isPreparingConsent = false
         pendingWallpaperConfirmation = nil
+        activeWallpaperConfirmationID = nil
         preparedAutoSyncTarget = nil
+        preparedAutoSyncConfirmation = nil
         applyingPayloadKey = nil
     }
 
@@ -1682,6 +1748,20 @@ final class AppModel {
         if !outcome.failures.isEmpty {
             wallpaperError = outcome.failures.joined(separator: "\n")
         }
+        for id in outcome.appliedDisplayIDs + outcome.synchronizedDisplayIDs {
+            clearDisplayError(for: id)
+        }
+        for (id, error) in outcome.failuresByDisplay {
+            recordDisplayError(error, for: id)
+        }
+    }
+
+    private func recordDisplayError(_ message: String, for id: DesktopDisplayID) {
+        displayErrors.record(message, for: id)
+    }
+
+    private func clearDisplayError(for id: DesktopDisplayID) {
+        displayErrors.clear(for: id)
     }
 
     private func applyAutoOutcome(
@@ -1693,14 +1773,48 @@ final class AppModel {
         if overwriteMessage || !state.message.isEmpty {
             wallpaperStatusMessage = state.message
         }
-        wallpaperError = state.error
+        if let error = state.error {
+            wallpaperError = error
+        }
         requiresDisableRetry = state.requiresDisableRetry
+    }
+
+    func resumeDailyUpdates(displayID: DesktopDisplayID) {
+        guard autoSyncEnabled else {
+            recordDisplayError(String(appModelLocalized: "请先在设置中开启自动同步。"), for: displayID)
+            return
+        }
+        guard !isApplyingWallpaper else { return }
+        guard let payload, let imageURL = payload.originalURL,
+              displays.contains(where: { $0.id == displayID }) else {
+            recordDisplayError(String(appModelLocalized: "今日原图或所选显示器不可用。"), for: displayID)
+            return
+        }
+        isApplyingWallpaper = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.isApplyingWallpaper = false }
+            do {
+                let previousReport = await self.wallpaper.desktopSnapshot()?.coordinatorState?.lastReport
+                try await self.wallpaper.resumeAutomaticUpdates(displayID: displayID, imageURL: imageURL)
+                let snapshot = await self.wallpaper.desktopSnapshot()
+                self.desktopSnapshot = snapshot
+                if let report = snapshot?.coordinatorState?.lastReport, report != previousReport,
+                   report.outcomes.contains(where: {
+                       $0.displayID == displayID && ($0.action == .applied || $0.action == .alreadySynchronized)
+                   }) {
+                    self.clearDisplayError(for: displayID)
+                }
+                self.guardBlocks = await self.wallpaper.guardBlocks()
+            } catch {
+                self.recordDisplayError(Self.describe(error), for: displayID)
+            }
+        }
     }
 
     func confirmGuardOverwrite(displayID: DesktopDisplayID, observedImageURL: URL?) {
         guard !isApplyingWallpaper else { return }
         isApplyingWallpaper = true
-        wallpaperError = nil
         Task { [weak self] in
             guard let self else { return }
             defer { self.isApplyingWallpaper = false }
@@ -1713,7 +1827,7 @@ final class AppModel {
                 self.guardBlocks = await self.wallpaper.guardBlocks()
                 await self.refreshAppliedProtection()
             } catch {
-                self.wallpaperError = Self.describe(error)
+                self.recordDisplayError(Self.describe(error), for: displayID)
             }
         }
     }

@@ -397,7 +397,7 @@ public struct WallpaperPreviewView: View {
         Button {
             startExport(.photos)
         } label: {
-            Label("保存到照片", systemImage: "square.and.arrow.down")
+            Label("保存当前构图", systemImage: "square.and.arrow.down")
                 .frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.borderedProminent)
@@ -408,7 +408,7 @@ public struct WallpaperPreviewView: View {
         Button {
             startExport(.share)
         } label: {
-            Label("分享", systemImage: "square.and.arrow.up")
+            Label("分享当前构图", systemImage: "square.and.arrow.up")
                 .frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.bordered)
@@ -473,7 +473,7 @@ public struct WallpaperPreviewView: View {
             }
 
             if let onSetWallpaperRequested {
-                Text("保存和分享会保留当前裁切。快捷指令使用自己的构图设置。")
+                Text("按快捷指令中的设置裁切，可能与预览不同。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)

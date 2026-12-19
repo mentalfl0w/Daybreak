@@ -235,7 +235,7 @@ struct TimelineErrorBanner: View {
         case .favoriteFailed:
             return "收藏状态未能保存，请稍后重试。"
         case .dateNotAvailable:
-            return "该日期晚于所选地区当前的来源日期，不能作为历史记录打开。"
+            return "这台设备还没有这条记录。"
         case .actionFailed:
             return "操作未能完成，请稍后重试。"
         }

@@ -24,9 +24,14 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
     /// Presented by the window shell so a chrome swap cannot dismiss it.
     private let preview: WindowWallpaperPreview
     @Binding private var currentWindowSize: CGSize
+    @Binding private var showsSelectedDetail: Bool
+    private let onShowSearch: () -> Void
+    private let onReturnSearch: () -> Void
+    private let onSearch: (String, Int?, Bool) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
+    @State private var isLinkSheetPresented = false
     /// Clearance kept by the wide shell's floating tab bar; zero in the
     /// compact shell, where the system tab bar reserves its own space.
     @Environment(\.wideShellTabBarClearance) private var tabBarClearance
@@ -38,7 +43,11 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
         currentWindowSize: Binding<CGSize>,
         path: Binding<[TimelineDetailRoute]>,
         preview: WindowWallpaperPreview,
-        isTimelineSearchPresented: Binding<Bool>
+        isTimelineSearchPresented: Binding<Bool>,
+        showsSelectedDetail: Binding<Bool>,
+        onShowSearch: @escaping () -> Void,
+        onReturnSearch: @escaping () -> Void,
+        onSearch: @escaping (String, Int?, Bool) -> Void
     ) {
         self.store = store
         self.navigation = navigation
@@ -47,6 +56,10 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
         _path = path
         self.preview = preview
         _isTimelineSearchPresented = isTimelineSearchPresented
+        _showsSelectedDetail = showsSelectedDetail
+        self.onShowSearch = onShowSearch
+        self.onReturnSearch = onReturnSearch
+        self.onSearch = onSearch
     }
 
     var body: some View {
@@ -65,19 +78,37 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
             } action: { size in
                 currentWindowSize = size
             }
-            .onChange(of: isWide) { _, _ in
-                // The split layout shows the selection inline; a route pushed
-                // while compact would otherwise reappear when collapsing back
-                // with a different selected day. The model keeps the date and
-                // prepared detail across both layouts.
-                path.removeAll()
-            }
-            .onAppear {
-                // A chrome swap recreates this screen, so `onChange` above
-                // cannot observe the layout change that already happened.
-                // Start a wide layout with no pending compact route.
-                if isWide, !path.isEmpty {
+            .onChange(of: isWide) { _, wide in
+                if !navigation.pastPhotoStack.isEmpty {
+                    showsSelectedDetail = true
+                    return
+                }
+                if wide {
+                    showsSelectedDetail = !path.isEmpty
+                    if model.section != .recap {
+                        path.removeAll()
+                    }
+                } else if showsSelectedDetail, let detail = model.detail {
+                    path = [.occurrence(detail.key)]
+                } else {
                     path.removeAll()
+                }
+            }
+            .onChange(of: path) { oldPath, newPath in
+                if newPath.count < oldPath.count, let previous = navigation.pastPhotoStack.popLast() {
+                    model.restoreNavigation(previous)
+                    showsSelectedDetail = true
+                    return
+                }
+                if !isWide, !oldPath.isEmpty, newPath.isEmpty {
+                    showsSelectedDetail = false
+                    if navigation.returnToSearch {
+                        navigation.returnToSearch = false
+                        onReturnSearch()
+                    } else if navigation.returnToToday {
+                        navigation.returnToToday = false
+                        navigation.selectedSection = .today
+                    }
                 }
             }
         }
@@ -86,11 +117,89 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
                 .ignoresSafeArea(edges: .top)
         }
         .environment(model)
-        .task {
-            await model.load()
+        .onChange(of: isLinkSheetPresented) { _, presented in
+            navigation.isBlockingModalPresented = presented
         }
-        .task(id: navigation.timelineRequest?.id) {
-            await consumeTimelineRequest()
+        .sheet(isPresented: $isLinkSheetPresented) {
+            OpenDaybreakLinkSheet { destination in
+                isLinkSheetPresented = false
+                navigation.enqueue(destination)
+            }
+        }
+        .alert("这台设备还没有这条记录", isPresented: Binding(
+            get: { model.missingPhoto != nil && navigation.selectedSection == .timeline && navigation.externalRequest == nil },
+            set: { _ in }
+        )) {
+            Button("取消", role: .cancel) {
+                model.missingPhoto = nil
+                navigation.cancelPendingNavigation()
+            }
+            Button("重试") {
+                guard let request = model.missingPhoto else { return }
+                let requestID = navigation.missingRequestID
+                Task {
+                    await model.retryMissingPhoto {
+                        navigation.timelineRequest?.id == requestID
+                    }
+                    guard !Task.isCancelled, navigation.timelineRequest?.id == requestID else { return }
+                    if let detail = model.detail, detail.key == request.key,
+                       request.wallpaperID == nil || detail.wallpaperID == request.wallpaperID {
+                        navigation.timelineRequest = nil
+                        navigation.missingRequestID = nil
+                        activatePendingFullPhoto(for: detail)
+                        showsSelectedDetail = true
+                        if !TimelineLayout.isWide(currentWindowSize) || model.section == .recap {
+                            path = [.occurrence(detail.key)]
+                        }
+                    }
+                }
+            }
+            Button("文件夹同步设置") {
+                navigation.preservingMissingForSync = true
+                navigation.openSyncSettings = true
+            }
+            if navigation.offersLatestToday {
+                Button("查看最新") {
+                    model.missingPhoto = nil
+                    navigation.cancelPendingNavigation()
+                    navigation.selectedSection = .today
+                }
+            }
+        }
+        .alert("这张照片的记录已变更", isPresented: Binding(
+            get: { model.changedPhoto != nil && navigation.externalRequest == nil },
+            set: { _ in }
+        )) {
+            Button("取消", role: .cancel) {
+                model.changedPhoto = nil
+                navigation.cancelPendingNavigation()
+            }
+            Button("查看新版") {
+                navigation.pendingFullPhoto = nil
+                navigation.fullPhotoRequest = nil
+                model.acceptChangedPhoto()
+                showsSelectedDetail = true
+                if (!TimelineLayout.isWide(currentWindowSize) || model.section == .recap), let detail = model.detail {
+                    path = [.occurrence(detail.key)]
+                }
+            }
+            if navigation.offersLatestToday {
+                Button("查看最新") {
+                    model.changedPhoto = nil
+                    navigation.cancelPendingNavigation()
+                    navigation.selectedSection = .today
+                }
+            }
+        }
+        .task(id: "\(navigation.timelineRequest?.id.uuidString ?? "")-\(navigation.widgetTimelineRequest?.id.uuidString ?? "")-\(preview.presentation != nil)-\(preview.isPreparing)-\(navigation.isPhotoViewerPresented)-\(isTimelineSearchPresented)-\(isLinkSheetPresented)") {
+            guard preview.presentation == nil, !preview.isPreparing, preview.alert == nil,
+                  !navigation.isPhotoViewerPresented, !isTimelineSearchPresented, !isLinkSheetPresented else { return }
+            if navigation.widgetTimelineRequest != nil { return }
+            if let request = navigation.timelineRequest, request.id != navigation.missingRequestID {
+                await consumeTimelineRequest()
+            } else if !model.hasLoadedOnce {
+                await model.load()
+            }
         }
         .onChange(of: store.dataRevision) { _, revision in
             Task {
@@ -135,14 +244,14 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
             .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar { timelineToolbar }
             .navigationDestination(for: TimelineDetailRoute.self) { _ in
-                TimelineDetailScreen(onPreview: handlePreview)
+                TimelineDetailScreen(onPreview: handlePreview, onSearch: onSearch, onOpenPast: openPast, onOpenCalendar: openDetailCalendar)
             }
         }
     }
 
     /// Keep the section picker directly below the inline navigation bar.
     private func wideLayout(availableWidth: CGFloat) -> some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 wideHeader
                 Divider()
@@ -151,14 +260,65 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
             .navigationTitle("时光", locale: locale)
             .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar { timelineToolbar }
+            .navigationDestination(for: TimelineDetailRoute.self) { _ in
+                TimelineDetailScreen(onPreview: handlePreview, onSearch: onSearch, onOpenPast: openPast, onOpenCalendar: openDetailCalendar)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var returnButton: some View {
+        if navigation.offersLatestToday {
+            Button("查看最新") {
+                navigation.cancelPendingNavigation()
+                navigation.selectedSection = .today
+            }
+        } else if navigation.returnToSearch {
+            Button {
+                navigation.returnToSearch = false
+                path.removeAll()
+                onReturnSearch()
+            } label: {
+                Label("返回搜索结果", systemImage: "chevron.backward")
+            }
+        } else if model.section == .recap, model.recapScope == .month,
+                  let year = model.annualRecapReturnYear {
+            Button {
+                model.annualRecapReturnYear = nil
+                model.goToYear(year)
+                model.setRecapScope(.year)
+            } label: {
+                Label("返回年度回顾", systemImage: "chevron.backward")
+            }
+        } else if navigation.returnToToday {
+            Button {
+                navigation.returnToToday = false
+                showsSelectedDetail = false
+                path.removeAll()
+                navigation.selectedSection = .today
+            } label: {
+                Label("返回今日", systemImage: "chevron.backward")
+            }
         }
     }
 
     @ToolbarContentBuilder
     private var timelineToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) { returnButton }
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                Button {
+                    isLinkSheetPresented = true
+                } label: {
+                    Label("打开 Daybreak 链接…", systemImage: "link")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+        }
         ToolbarItem(placement: .topBarTrailing) {
             Button {
-                isTimelineSearchPresented = true
+                onShowSearch()
             } label: {
                 Image(systemName: "magnifyingglass")
             }
@@ -267,6 +427,8 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
     /// toolbar nests a second capsule in the system glass background.
     private var todayButton: some View {
         Button {
+            navigation.cancelPendingNavigation()
+            navigation.pastPhotoStack.removeAll()
             path.removeAll()
             model.selectToday()
         } label: {
@@ -352,7 +514,7 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
                         .frame(width: TimelineLayout.listColumnWidth(for: max(availableWidth, 760)))
                         .clipped()
                     Divider()
-                    TimelineDetailView(isWide: true, onPreview: handlePreview)
+                    TimelineDetailView(isWide: true, onPreview: handlePreview, onSearch: onSearch, onOpenPast: openPast)
                         .frame(maxWidth: .infinity)
                 }
             } else {
@@ -382,12 +544,18 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
             }
         case .recap:
             TimelineRecapView(
-                onOpenOccurrence: { key in
-                    openOccurrence(key, isWide: isWide)
+                onOpenOccurrence: { key, id in
+                    openOccurrence(key, wallpaperID: id, isWide: isWide)
                 },
                 onOpenMonth: { year, month in
+                    model.annualRecapReturnYear = year
+                    navigation.annualReturnMonth = (year, month)
                     model.goToMonth(year: year, month: month)
-                    model.setSection(.calendar)
+                    model.setRecapScope(.month)
+                    model.setSection(.recap)
+                },
+                onSearchYear: {
+                    onSearch("", model.displayYear, true)
                 }
             )
         }
@@ -395,8 +563,30 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
 
     // MARK: Selection
 
+    private func openDetailCalendar() {
+        guard let date = model.detail?.date else { return }
+        navigation.pastPhotoStack.removeAll()
+        model.setSection(.calendar)
+        model.goToMonth(year: date.year, month: date.month)
+        _ = model.selectDate(date)
+        showsSelectedDetail = false
+        path.removeAll()
+    }
+
+    private func openPast(_ item: MemoryGalleryItem, _ items: [MemoryGalleryItem]) {
+        guard let key = item.occurrenceID else { return }
+        navigation.pastPhotoStack.append(model.captureNavigation())
+        model.activeViewerCollection = items
+        model.selectTarget(.occurrence(key), wallpaperID: item.wallpaperID)
+        path.append(.occurrence(key))
+    }
+
     private func openDay(_ date: LocalDate, isWide: Bool) {
+        navigation.cancelPendingNavigation()
+        navigation.pastPhotoStack.removeAll()
         let selected = model.selectDate(date)
+        guard selected else { return }
+        showsSelectedDetail = true
         if model.section == .recap {
             model.setSection(.calendar)
         }
@@ -404,50 +594,68 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
             path.removeAll()
             return
         }
-        guard selected else { return }
-        path.append(.day(date))
+        path = [.day(date)]
     }
 
     private func openGalleryItem(_ item: TimelineGalleryItem, isWide: Bool) {
+        navigation.cancelPendingNavigation()
+        navigation.pastPhotoStack.removeAll()
         model.selectGalleryItem(item)
+        showsSelectedDetail = true
         if isWide {
             path.removeAll()
             return
         }
-        path.append(.occurrence(item.key))
+        path = [.occurrence(item.key)]
     }
 
-    private func openOccurrence(_ key: OccurrenceKey, isWide: Bool) {
-        model.selectTarget(.occurrence(key))
-        if model.section == .recap {
-            model.setSection(.calendar)
-        }
-        if isWide {
+    private func openOccurrence(_ key: OccurrenceKey, wallpaperID: WallpaperID, isWide: Bool) {
+        navigation.cancelPendingNavigation()
+        navigation.pastPhotoStack.removeAll()
+        model.selectTarget(.occurrence(key), wallpaperID: wallpaperID)
+        showsSelectedDetail = true
+        if isWide && model.section != .recap {
             path.removeAll()
             return
         }
-        path.append(.occurrence(key))
+        path = [.occurrence(key)]
     }
 
     // MARK: Hand-off
 
     private func consumeTimelineRequest() async {
         guard let request = navigation.timelineRequest else { return }
-        await model.open(date: request.date, market: request.market)
+        await model.open(key: request.key, wallpaperID: request.wallpaperID, origin: request.origin)
         guard !Task.isCancelled,
               navigation.timelineRequest?.id == request.id
         else { return }
-        navigation.timelineRequest = nil
+        if request.origin == .year {
+            navigation.annualReturnMonth = (request.key.localDate.year, request.key.localDate.month)
+        }
+        if model.missingPhoto != nil {
+            navigation.missingRequestID = request.id
+        } else {
+            navigation.timelineRequest = nil
+            navigation.missingRequestID = nil
+        }
         path.removeAll()
-        guard !TimelineLayout.isWide(currentWindowSize),
-              model.detail?.date == request.date
+        guard let detail = model.detail,
+              detail.key == request.key,
+              request.wallpaperID == nil || detail.wallpaperID == request.wallpaperID
         else { return }
-        path.append(.day(request.date))
+        activatePendingFullPhoto(for: detail)
+        showsSelectedDetail = true
+        guard !TimelineLayout.isWide(currentWindowSize) || model.section == .recap else { return }
+        path = [.occurrence(detail.key)]
+    }
+
+    private func activatePendingFullPhoto(for detail: TimelineDayDetail) {
+        navigation.confirmResolvedPhoto(key: detail.key, wallpaperID: detail.wallpaperID)
     }
 
     private func handlePreview(_ content: TimelinePreviewContent) {
         let request = WallpaperPreviewRequest(
-            id: "\(content.wallpaperID)-\(content.date.iso8601)",
+            id: "\(content.wallpaperID)-\(content.market.rawValue)-\(content.date.iso8601)",
             displayImageURL: content.displayImageURL,
             originalImageURL: content.originalImageURL,
             wallpaperID: content.wallpaperID,

@@ -275,6 +275,7 @@ public final class MacDesktopIntegration {
     private let applier: MacWallpaperApplier
 
     private var coordinator: DesktopCoordinator?
+    private var coordinatorGeneration: UInt64 = 0
     private var eventObservation: MacSystemEventObservation?
     private var pointerObservation: MacSystemEventObservation?
     private var settings = MacDesktopSettings.default
@@ -298,8 +299,11 @@ public final class MacDesktopIntegration {
     private var pendingPointerTrigger = false
     private var debounceTask: Task<Void, Never>?
     private var pendingPreflight: MacWallpaperWritePreflight?
+    private var automaticPreflightID: UUID?
+    private var pendingScreenValidation: Task<Void, Never>?
     private var preflightInvalidated = false
     private var eventGeneration: UInt64 = 0
+    private let consentGeneration = MacConsentGeneration()
     /// Guards against an older `publish()` that started earlier (and awaited
     /// several actors) overwriting a newer snapshot.
     private var publishGeneration: UInt64 = 0
@@ -466,6 +470,14 @@ public final class MacDesktopIntegration {
     // MARK: Explicit manual apply
 
     public func prepareWallpaperWrite() async throws -> MacWallpaperWritePreflight {
+        try await prepareWallpaperWrite(automatic: false)
+    }
+
+    public func prepareAutomaticWallpaperWrite() async throws -> MacWallpaperWritePreflight {
+        try await prepareWallpaperWrite(automatic: true)
+    }
+
+    private func prepareWallpaperWrite(automatic: Bool) async throws -> MacWallpaperWritePreflight {
         guard isRunning else { throw MacDesktopApplyError.notRunning }
         // A new confirmation supersedes any previous token. If a manual pass
         // is still running, its write-side scope is invalidated so it fails
@@ -473,6 +485,10 @@ public final class MacDesktopIntegration {
         invalidatePreflight()
         let generation = eventGeneration
         let observation = await captureAccessibleDesktopObservation()
+        guard Set(observation.displays.map(\.displayID)).count == observation.displays.count else {
+            await publish()
+            throw MacDesktopApplyError.preflightMismatch
+        }
         guard generation == eventGeneration else {
             await publish()
             throw MacDesktopApplyError.preflightExpired
@@ -485,6 +501,7 @@ public final class MacDesktopIntegration {
             observation: observation
         )
         pendingPreflight = preflight
+        automaticPreflightID = automatic ? preflight.id : nil
         preflightInvalidated = false
         await publish()
         MacIntegrationLog.logger.notice(
@@ -768,6 +785,74 @@ public final class MacDesktopIntegration {
         )
     }
 
+    /// Revalidates the exact topology, desktop observations and assignments
+    /// shown in an automatic-sync confirmation before changing settings.
+    public func validateAutomaticConfirmation(
+        preflight: MacWallpaperWritePreflight,
+        assignments: [DesktopDisplayAssignment]
+    ) async throws {
+        _ = try validatedPreflight(for: MacWallpaperWriteConsent(preflight: preflight))
+        let screens = await system.screens()
+        try await ensurePreflightStillValid(preflight)
+        _ = try validatedPreflight(for: MacWallpaperWriteConsent(preflight: preflight))
+        let expected = preflight.observation.displays
+        guard Set(screens.map(\.displayID)).count == screens.count,
+              Set(expected.map(\.displayID)).count == expected.count,
+              Set(screens.map(\.displayID)) == Set(expected.map(\.displayID)),
+              Set(settings.assignments) == Set(assignments),
+              screens.allSatisfy({ screen in
+                  expected.contains {
+                      $0.displayID == screen.displayID
+                          && $0.imageURL == screen.imageURL
+                          && $0.options == screen.options
+                  }
+              })
+        else {
+            await invalidatePreflightAndPublish()
+            throw MacDesktopApplyError.preflightMismatch
+        }
+    }
+
+    /// Commits automation and targets together, only after the captured
+    /// confirmation has survived a fresh preflight and any in-flight pass.
+    public func enableAutomaticUpdates(
+        wallpaper: DesktopWallpaper,
+        preflight: MacWallpaperWritePreflight,
+        assignments: [DesktopDisplayAssignment],
+        photoGeneration: MacConsentGeneration? = nil,
+        expectedPhotoGeneration: UInt64? = nil
+    ) async throws {
+        await beginPass()
+        defer { endPass() }
+        let ids = Set(preflight.observation.displays.map(\.displayID))
+        guard !ids.isEmpty else { throw MacDesktopApplyError.preflightMismatch }
+        while true {
+            await pendingScreenValidation?.value
+            let generation = consentGeneration.snapshot()
+            try await validateAutomaticConfirmation(preflight: preflight, assignments: assignments)
+            do {
+                settings = try await store.enableAutomaticTarget(
+                    wallpaper, confirmedDisplayIDs: ids, expectedAssignments: assignments,
+                    generation: consentGeneration, expectedGeneration: generation,
+                    photoGeneration: photoGeneration, expectedPhotoGeneration: expectedPhotoGeneration
+                )
+                break
+            } catch MacDesktopApplyError.preflightExpired {
+                // A screen notification can arrive while the read or save is
+                // in flight. Revalidate it; only a reorder can keep this token.
+                guard generation != consentGeneration.snapshot(),
+                      pendingPreflight?.id == preflight.id else {
+                    throw MacDesktopApplyError.preflightExpired
+                }
+            }
+        }
+        // The atomic save is the authorization's linearization point. Events
+        // observed after it are normal subsequent reconciliation events.
+        await gate.grant()
+        refreshCoordinatorAfterAssignmentChange()
+        await publish()
+    }
+
     // MARK: Desired assignments (never write)
 
     /// Explicitly installs the given targets as automatic assignments. Used by
@@ -879,7 +964,7 @@ public final class MacDesktopIntegration {
 
     /// Explicit reconciliation request. Only forwarded in automatic mode and
     /// still subject to the overwrite guard.
-    public func requestReconciliation() async {
+    public func requestReconciliation(displayIDs: Set<DesktopDisplayID>? = nil) async {
         guard isRunning,
               settings.automationMode == .automatic,
               coordinator != nil
@@ -891,9 +976,40 @@ public final class MacDesktopIntegration {
         guard isRunning, settings.automationMode == .automatic else { return }
         prepareCoordinatorForNextPass()
         guard let coordinator else { return }
-        let report = await coordinator.handle(.manualRequest)
+        let report: DesktopReconcileReport
+        if let displayIDs {
+            report = await coordinator.reconcileAutomatically(displayIDs: displayIDs)
+        } else {
+            report = await coordinator.handle(.manualRequest)
+        }
         noteAppliedWrites(report, targets: settings.assignmentMap)
         // The pass may have left the accessible desktop in a new state.
+        displays = await refreshDisplayObservation()
+        await publish()
+    }
+
+    /// Resume one connected display without granting permission to overwrite
+    /// an unknown wallpaper or clearing independent system-wallpaper protection.
+    public func resumeAutomaticUpdates(
+        for displayID: DesktopDisplayID,
+        wallpaper: DesktopWallpaper
+    ) async throws {
+        guard isRunning, settings.automationMode == .automatic,
+              coordinator != nil else { throw MacDesktopApplyError.notRunning }
+        await beginPass()
+        defer { endPass() }
+        guard isRunning, settings.automationMode == .automatic else { return }
+        let generation = eventGeneration
+        let screens = await system.screens()
+        guard generation == eventGeneration else { throw MacDesktopApplyError.preflightExpired }
+        guard screens.filter({ $0.displayID == displayID }).count == 1
+        else { throw MacDesktopApplyError.unknownDisplay(displayID) }
+        prepareCoordinatorForNextPass()
+        guard let coordinator else { return }
+        settings = try await store.mergeAssignments([displayID: wallpaper], source: .automatic)
+        await coordinator.updateAutomaticAssignment(wallpaper, for: displayID)
+        let report = await coordinator.reconcileAutomatically(displayID: displayID)
+        noteAppliedWrites(report, targets: [displayID: wallpaper])
         displays = await refreshDisplayObservation()
         await publish()
     }
@@ -1032,6 +1148,7 @@ public final class MacDesktopIntegration {
     private func receive(_ event: MacSystemEvent) {
         guard isRunning else { return }
         eventGeneration &+= 1
+        consentGeneration.invalidate()
         MacIntegrationLog.logger.debug(
             "Desktop event=\(Self.eventName(event), privacy: .public) mode=\(self.settings.automationMode.rawValue, privacy: .public)"
         )
@@ -1041,7 +1158,34 @@ public final class MacDesktopIntegration {
         // to the same desktop. A fresh preflight and confirmation are required
         // before the next write. This is a safety boundary even when it
         // repeats a prompt.
-        invalidatePreflight()
+        if event == .screenParametersChanged,
+           let preflight = pendingPreflight,
+           automaticPreflightID == preflight.id {
+            let previous = pendingScreenValidation
+            pendingScreenValidation = Task { @MainActor [weak self] in
+                await previous?.value
+                guard let self, self.pendingPreflight?.id == preflight.id else { return }
+                let screens = await self.system.screens()
+                guard self.pendingPreflight?.id == preflight.id else { return }
+                let expected = preflight.observation.displays
+                let ids = Set(screens.map(\.displayID))
+                let unchanged = ids.count == screens.count
+                    && ids == Set(expected.map(\.displayID))
+                    && screens.allSatisfy { screen in
+                        expected.contains {
+                            $0.displayID == screen.displayID
+                                && $0.imageURL == screen.imageURL
+                                && $0.options == screen.options
+                        }
+                    }
+                if !unchanged {
+                    self.invalidatePreflight()
+                    await self.publish()
+                }
+            }
+        } else {
+            invalidatePreflight()
+        }
         guard settings.automationMode == .automatic else {
             debounceTask?.cancel()
             debounceTask = nil
@@ -1129,6 +1273,8 @@ public final class MacDesktopIntegration {
     // MARK: Coordinator
 
     private func rebuildCoordinator() {
+        coordinatorGeneration &+= 1
+        let generation = coordinatorGeneration
         var initialAssignments: [DesktopDisplayID: DesktopWallpaper] = [:]
         for (displayID, wallpaper) in settings.assignmentMap {
             initialAssignments[displayID] = wallpaper
@@ -1147,8 +1293,22 @@ public final class MacDesktopIntegration {
             initialAssignments: initialAssignments,
             managedImageURLs: settings.managedImageURLs,
             retryScheduler: TaskDesktopRetryScheduler(),
-            now: now
+            now: now,
+            onRetryReport: { [weak self] report, targets in
+                await self?.publishRetryReport(report, targets: targets, generation: generation)
+            }
         )
+    }
+
+    private func publishRetryReport(
+        _ report: DesktopReconcileReport,
+        targets: [DesktopDisplayID: DesktopWallpaper],
+        generation: UInt64
+    ) async {
+        guard isRunning, generation == coordinatorGeneration else { return }
+        noteAppliedWrites(report, targets: targets)
+        displays = await refreshDisplayObservation()
+        await publish()
     }
 
     private func prepareCoordinatorForNextPass() {
@@ -1307,6 +1467,7 @@ public final class MacDesktopIntegration {
         manualWriteBroker.invalidate()
         guard pendingPreflight != nil else { return }
         pendingPreflight = nil
+        automaticPreflightID = nil
         preflightInvalidated = true
         MacIntegrationLog.logger.notice(
             "Desktop preflight invalidated by a desktop change"

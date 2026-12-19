@@ -2,16 +2,19 @@ import DaybreakCore
 import SwiftUI
 
 struct TimelineRecapView: View {
-    let onOpenOccurrence: (OccurrenceKey) -> Void
+    let onOpenOccurrence: (OccurrenceKey, WallpaperID) -> Void
     let onOpenMonth: (Int, Int) -> Void
+    var onSearchYear: () -> Void = {}
 
     @Environment(TimelineModel.self) private var model
     @Environment(\.locale) private var locale
+    @Environment(MobileNavigationState.self) private var navigation
     @State private var viewportHeight: CGFloat?
 
     private let contentMargin: CGFloat = 16
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 ViewThatFits(in: .horizontal) {
@@ -33,6 +36,13 @@ struct TimelineRecapView: View {
                 case .year:
                     VStack(alignment: .leading, spacing: 16) { yearContent }
                         .padding(.horizontal, contentMargin)
+                        .task(id: "\(model.displayYear)-\(navigation.annualReturnMonth?.month ?? 0)-\(model.yearRecap != nil)") {
+                            guard let target = navigation.annualReturnMonth,
+                                  target.year == model.displayYear, model.yearRecap != nil else { return }
+                            await Task.yield()
+                            proxy.scrollTo(AnnualMonthAnchor(year: target.year, month: target.month), anchor: .center)
+                            navigation.annualReturnMonth = nil
+                        }
                 case .favorites:
                     favoritesContent
                 }
@@ -47,6 +57,7 @@ struct TimelineRecapView: View {
             await model.refresh()
         }
         .wideShellTabBarInset()
+        }
     }
 
     private var scopeMenu: some View {
@@ -140,9 +151,11 @@ struct TimelineRecapView: View {
             },
             onOpen: { item in
                 if let occurrenceID = item.occurrenceID {
-                    onOpenOccurrence(occurrenceID)
+                    model.activeViewerCollection = items
+                    onOpenOccurrence(occurrenceID, item.wallpaperID)
                 }
-            }
+            },
+            requestedItemID: model.detail?.key.description
         )
 
     }
@@ -190,6 +203,11 @@ struct TimelineRecapView: View {
                 annualBentoGallery(data)
             }
 
+            Button {
+                onSearchYear()
+            } label: {
+                Label("在本年收藏中查找", systemImage: "magnifyingglass")
+            }
             TimelineRecordSummary(summary: data.recap.summary)
         } else {
             ProgressView("正在读取本地时光")
@@ -200,29 +218,7 @@ struct TimelineRecapView: View {
 
     @ViewBuilder
     private func annualBentoGallery(_ data: TimelineYearRecapData) -> some View {
-        let keys = AnnualBentoSelection.representativeKeys(
-            from: model.yearImageKeys(limit: Int.max),
-            year: data.year,
-            asOf: model.asOf,
-            observedMonths: Set(data.recap.months.map(\.month)),
-            preferredMarket: model.market
-        )
-        let items = keys.compactMap { key -> MemoryGalleryItem? in
-            guard let wallpaperID = model.wallpaperID(for: key) else { return nil }
-            return MemoryGalleryItem(
-                id: key.description,
-                occurrenceID: key,
-                wallpaperID: wallpaperID,
-                dateText: TimelinePresentation.fullDate(
-                    key.localDate,
-                    locale: locale,
-                    timeZone: model.timeZone
-                ),
-                title: model.displayTitle(for: key),
-                sourceText: TimelinePresentation.marketShortName(for: key.market, in: locale),
-                isFavorite: model.isFavorite(wallpaperID)
-            )
-        }
+        let items = model.annualItems(recap: data.recap, locale: locale)
 
         AnnualBentoGalleryView(
             items: items,
@@ -235,7 +231,15 @@ struct TimelineRecapView: View {
                     )
                 )
             },
-            onOpenMonth: onOpenMonth
+            onOpenMonth: onOpenMonth,
+            assetURLs: { id in
+                let urls = await model.photoURLs(for: id)
+                return [urls.thumbnail, urls.original].compactMap { $0 }
+            },
+            thumbnailURL: { id in
+                await model.photoURLs(for: id).thumbnail
+            },
+            assetVersion: model.imageRevision
         )
     }
 
@@ -288,7 +292,7 @@ struct TimelineRecapView: View {
 
             if !undatedEntries.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("无日期记录")
+                    Text("已收藏 \(undatedEntries.count) 张，暂无来源日期")
                         .font(.subheadline.weight(.medium))
                         .accessibilityAddTraits(.isHeader)
                         .padding(.horizontal, contentMargin)
@@ -387,13 +391,26 @@ struct TimelineRecapView: View {
             },
             onOpen: { item in
                 if let occurrenceID = item.occurrenceID {
-                    onOpenOccurrence(occurrenceID)
+                    model.activeViewerCollection = items
+                    onOpenOccurrence(occurrenceID, item.wallpaperID)
+                } else {
+                    navigation.viewerPresentation = .init(
+                        items: items.filter { $0.occurrenceID == nil }, initial: item,
+                        urls: { await model.photoURLs(for: $0) },
+                        isFavorite: { model.isFavorite($0) },
+                        toggleFavorite: { id in Task { await model.toggleFavorite(id) } },
+                        download: nil, onSelect: { _ in }
+                    )
                 }
             },
-            onOpenOccurrence: onOpenOccurrence,
+            onOpenOccurrence: { key, wallpaperID in
+                model.activeViewerCollection = items
+                onOpenOccurrence(key, wallpaperID)
+            },
             onToggleFavorite: { item in
                 Task { await model.toggleFavorite(item.wallpaperID) }
-            }
+            },
+            requestedItemID: model.detail?.wallpaperID?.description
         )
     }
 

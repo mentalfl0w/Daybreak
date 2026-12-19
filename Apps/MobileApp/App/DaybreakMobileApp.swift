@@ -1,3 +1,4 @@
+import DaybreakCore
 import SwiftUI
 
 /// Mobile entry point.
@@ -57,24 +58,12 @@ private struct MobileSceneRoot: View {
                 Task { await store.noteForegroundActivity() }
             }
             .onOpenURL { url in
-                switch MobileDeepLink.destination(for: url) {
-                case .today:
-                    navigation.selectedSection = .today
-                case .favorites:
-                    navigation.openTimeline(forWidget: .favorites)
-                case .recap:
-                    navigation.openTimeline(forWidget: .recap)
-                case .annualRecap:
-                    navigation.openTimeline(forWidget: .annualRecap)
-                case .onThisDay(let date, let market):
-                    if let date, let market {
-                        navigation.openTimeline(date: date, market: market)
-                    } else {
-                        navigation.openTimeline()
-                    }
-                case nil:
-                    break
+                if let destination = DaybreakWidgetLink.destination(for: url) {
+                    navigation.enqueue(destination)
                 }
+            }
+            .receiveDaybreakActivity { destination, fullPhoto in
+                navigation.enqueue(destination, fullPhoto: fullPhoto)
             }
     }
 }

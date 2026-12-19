@@ -9,6 +9,46 @@ struct AppliedWallpaperProtectionTests {
     private let displayA = DesktopDisplayID("display-a")
     private let displayB = DesktopDisplayID("display-b")
 
+    @Test("A partial per-display failure is not reported as a successful outcome")
+    func partialDisplayFailureIsNotSuccess() {
+        let outcome = WallpaperApplyOutcome(
+            appliedDisplayIDs: [displayA],
+            failures: [],
+            failuresByDisplay: [displayB: "write failed"],
+            blocked: [],
+            message: ""
+        )
+        #expect(!outcome.succeeded)
+    }
+
+    @Test("Only a later successful result for the same display clears its error")
+    func displayErrorsRespectIdentityAndReportAge() {
+        var errors = DisplayWallpaperErrors()
+        let recorded = Date(timeIntervalSince1970: 100)
+        errors.record("A failed", for: displayA, at: recorded)
+        errors.record("B failed", for: displayB, at: recorded)
+
+        func report(_ id: DesktopDisplayID, _ action: DesktopDisplayAction, _ start: TimeInterval) -> DesktopReconcileReport {
+            DesktopReconcileReport(
+                trigger: .manualRequest,
+                spaceGeneration: 0,
+                startedAt: Date(timeIntervalSince1970: start),
+                finishedAt: Date(timeIntervalSince1970: start + 1),
+                outcomes: [DesktopDisplayOutcome(displayID: id, action: action, status: .synchronized)]
+            )
+        }
+
+        errors.observe(report(displayA, .applied, 99))
+        errors.observe(report(displayB, .alreadySynchronized, 101))
+        #expect(errors.messages[displayA] == "A failed")
+        #expect(errors.messages[displayB] == nil)
+
+        errors.observe(report(displayA, .failed, 102))
+        #expect(errors.messages[displayA] == "A failed")
+        errors.observe(report(displayA, .alreadySynchronized, 103))
+        #expect(errors.messages[displayA] == nil)
+    }
+
     private func wallpaperID(_ suffix: String) -> WallpaperID {
         WallpaperID(source: .bing, sourceImageID: "image-\(suffix)")
     }
@@ -849,9 +889,9 @@ struct WallpaperDailyRefreshPolicyTests {
 
 @Suite("Wallpaper confirmation")
 struct WallpaperConfirmationTests {
-    @Test("A captured confirmation still runs after the dialog clears presentation")
+    @Test("A confirmation that was never presented cannot write wallpaper")
     @MainActor
-    func capturedConfirmationRunsAfterDismissal() async throws {
+    func unpresentedConfirmationCannotWrite() async throws {
         let integration = FakeAutomaticWallpaperIntegration()
         let defaults = try #require(UserDefaults(suiteName: "DaybreakConfirm-\(UUID().uuidString)"))
         let model = AppModel(defaults: defaults, wallpaper: integration)
@@ -863,18 +903,8 @@ struct WallpaperConfirmationTests {
             confirmLabel: "应用"
         )
 
-        // Simulate SwiftUI setting isPresented to false before running the
-        // button action: pending has already been cleared/dismissed.
-        model.schedulePendingWallpaperConfirmationDismissal(id: nil)
         model.confirmWallpaperAction(confirmation)
-
-        let deadline = ContinuousClock().now + .seconds(2)
-        while ContinuousClock().now < deadline,
-              integration.appliedManualURLs.isEmpty {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-
-        #expect(integration.appliedManualURLs == [imageURL])
+        #expect(integration.appliedManualURLs.isEmpty)
         #expect(model.isApplyingWallpaper == false)
     }
 }

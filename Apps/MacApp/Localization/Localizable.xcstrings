@@ -1,6 +1,438 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "更多": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "More" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "その他" } }
+      }
+    },
+    "复制 Daybreak 链接。另一台设备的 Daybreak 需要已有这条记录。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Copy Daybreak Link. The other device must already have this record in Daybreak." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "Daybreak のリンクをコピーします。もう一方の端末の Daybreak に同じ記録が必要です。" } }
+      }
+    },
+    "返回上次搜索": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Back to Previous Search" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "前の検索に戻る" } }
+      }
+    },
+    "%lld / %lld, 已收藏": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "%1$lld of %2$lld, Favorited" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "%2$lld枚中%1$lld枚目、お気に入り" } }
+      }
+    },
+    "打开设置": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Open Settings" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "設定を開く" } }
+      }
+    },
+    "来源未知的已保存目标": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Saved target of unknown origin" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "出所不明の保存済みターゲット" } }
+      }
+    },
+    "无法读取当前壁纸，已暂停": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Paused: current wallpaper cannot be read" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "現在の壁紙を読み取れないため一時停止中" } }
+      }
+    },
+    "手动保护中，已暂停": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Paused: wallpaper is manually protected" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "手動保護により一時停止中" } }
+      }
+    },
+    "查看原因": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "View reason" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "理由を確認" } }
+      }
+    },
+    "将当前地区设为每日来源": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Set Current Region as Daily Source" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "現在の地域を毎日の取得元に設定" } }
+      }
+    },
+    "返回上一张": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Back to Previous Photo" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "前の写真に戻る" } }
+      }
+    },
+    "在日历中查看": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "View in Calendar" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "カレンダーで表示" } }
+      }
+    },
+    "已收藏 %lld 张，暂无来源日期": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Favorites without a source date: %lld" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "配信日のないお気に入り：%lld枚" } }
+      }
+    },
+    "查看最新": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "View Latest" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "最新を表示" } }
+      }
+    },
+    "照片暂不可用": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Photo unavailable" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "写真を表示できません" } }
+      }
+    },
+    "上一张": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Previous photo" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "前の写真" } }
+      }
+    },
+    "下一张": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Next photo" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "次の写真" } }
+      }
+    },
+    "照片信息": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Photo information" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "写真の情報" } }
+      }
+    },
+    "未保存标题": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Title not saved" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "タイトルは保存されていません" } }
+      }
+    },
+    "当前显示缩略图，原图尚未缓存。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Showing the thumbnail; the original is not cached." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "サムネイルを表示しています。オリジナルはキャッシュされていません。" } }
+      }
+    },
+    "这张照片的记录已变更": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "This photo’s record has changed" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "この写真の記録は変更されました" } }
+      }
+    },
+    "查看新版": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "View Updated Photo" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "更新後の写真を表示" } }
+      }
+    },
+    "这台设备还没有这条记录": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "This device doesn’t have this record yet" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "この端末にはまだこの記録がありません" } }
+      }
+    },
+    "这台设备没有这张收藏照片": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "This device doesn’t have this favorite photo" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "この端末にはこのお気に入りの写真がありません" } }
+      }
+    },
+    "查看完整照片": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "View Full Photo" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "写真全体を表示" } }
+      }
+    },
+    "往年这一天": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "On This Day in Past Years" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "過去のこの日" } }
+      }
+    },
+    "在时光中查找": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Search Timeline" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "タイムラインで検索" } }
+      }
+    },
+    "本机有原图": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Originals on This Device" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "オリジナルが端末内にある" } }
+      }
+    },
+    "打开 Daybreak 链接…": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Open Daybreak Link…" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "Daybreak のリンクを開く…" } }
+      }
+    },
+    "在本年收藏中查找": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Search This Year’s Favorites" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "この年のお気に入りを検索" } }
+      }
+    },
+    "移除年份筛选": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Remove Year Filter" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "年のフィルタを解除" } }
+      }
+    },
+    "来源年": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Source Year" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "ソース年" } }
+      }
+    },
+    "全部年份": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "All Years" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "すべての年" } }
+      }
+    },
+    "正在检查本机原图…": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Checking originals on this device…" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "端末内のオリジナルを確認中…" } }
+      }
+    },
+    "没有符合条件的本机原图": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "No matching originals on this device" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "条件に合うオリジナルが端末内にありません" } }
+      }
+    },
+    "缩略图和其他设备上的原图不计入此筛选。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Thumbnails and originals on other devices are not included." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "サムネイルや他の端末のオリジナルは含まれません。" } }
+      }
+    },
+    "清除原图筛选": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Clear Originals Filter" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "オリジナルのフィルタを解除" } }
+      }
+    },
+    "当前地区没有匹配的收藏": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "No favorites match this region" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "この地域に一致するお気に入りはありません" } }
+      }
+    },
+    "其他地区或无日期的收藏可在收藏回顾中查看。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Favorites from other regions and undated favorites are in Favorites Recap." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "他の地域や日付のないお気に入りはお気に入りの振り返りで表示できます。" } }
+      }
+    },
+    "打开收藏回顾": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Open Favorites Recap" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "お気に入りの振り返りを開く" } }
+      }
+    },
+    "返回今日": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Back to Today" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "今日に戻る" } }
+      }
+    },
+    "返回列表": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Back to List" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "一覧に戻る" } }
+      }
+    },
+    "返回年度回顾": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Back to Yearly Recap" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "年間の振り返りに戻る" } }
+      }
+    },
+    "%@ · 来源年": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "%@ · Source Year" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "%@ · ソース年" } }
+      }
+    },
+    "请先在设置中开启自动同步。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Turn on automatic updates in Settings first." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "先に設定で自動更新をオンにしてください。" } }
+      }
+    },
+    "今日原图或所选显示器不可用。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Today’s original or the selected display is unavailable." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "今日のオリジナル画像または選択したディスプレイを利用できません。" } }
+      }
+    },
+    "%@将保留这张照片，不再跟随每日更新。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "%@ will keep this photo and stop following daily updates." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "%@はこの写真を保持し、毎日の更新を停止します。" } }
+      }
+    },
+    "%@将保留这张照片。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "%@ will keep this photo." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "%@はこの写真を保持します。" } }
+      }
+    },
+    "显示器：%@\\n仅修改当前可访问的桌面；其他 Space 和显示器不会立即更新。\\n目标图片：%@\\n%@": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Display: %@\\nOnly the currently accessible desktop is changed; other Spaces and displays are not updated immediately.\\nPhoto: %@\\n%@" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "ディスプレイ：%@\\n現在アクセスできるデスクトップのみを変更します。他のスペースやディスプレイはすぐには更新されません。\\n写真：%@\\n%@" } }
+      }
+    },
+    "以下手动或旧式目标将改为每日更新：%@": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "These manual or legacy assignments will change to daily updates: %@" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "次の手動または旧形式の割り当てを毎日の更新に変更します：%@" } }
+      }
+    },
+    "恢复每日更新…": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Resume Daily Updates…" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "毎日の更新を再開…" } }
+      }
+    },
+    "每日更新": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Daily updates" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "毎日更新" } }
+      }
+    },
+    "手动保留": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Keep manually" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "手動で保持" } }
+      }
+    },
+    "未分配": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Unassigned" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "未割り当て" } }
+      }
+    },
+    "未连接": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Disconnected" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "未接続" } }
+      }
+    },
+    "已提交，等待系统确认": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Submitted, awaiting system confirmation" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "送信済み、システムの確認待ち" } }
+      }
+    },
+    "检测到其他壁纸，已暂停": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Different wallpaper detected; paused" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "別の壁紙が検出されたため一時停止中" } }
+      }
+    },
+    "当前桌面已更新": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Current desktop updated" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "現在のデスクトップを更新済み" } }
+      }
+    },
+    "已暂停": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Paused" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "一時停止中" } }
+      }
+    },
+    "等待检查": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Awaiting check" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "確認待ち" } }
+      }
+    },
+    "各显示器状态": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Display Status" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "ディスプレイの状態" } }
+      }
+    },
+    "返回": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Back" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "戻る" } }
+      }
+    },
+    "同步设置": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Sync Settings" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "同期設定" } }
+      }
+    },
+    "复制 Daybreak 链接": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Copy Daybreak Link" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "Daybreak のリンクをコピー" } }
+      }
+    },
+    "另一台设备的 Daybreak 需要已有这条记录。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The other device must already have this record in Daybreak." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "もう一方の端末の Daybreak に同じ記録が必要です。" } }
+      }
+    },
+    "粘贴 Daybreak 链接": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Paste a Daybreak link" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "Daybreak のリンクをペースト" } }
+      }
+    },
+    "链接无效，请检查是否复制了完整的 Daybreak 链接。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Invalid link. Check that you copied the entire Daybreak link." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "無効なリンクです。Daybreak のリンク全体をコピーしたか確認してください。" } }
+      }
+    },
+    "链接只用于查找本机记录，不会传输照片。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Links look up local records. They don’t transfer photos." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "リンクは端末内の記録を探すだけで、写真は転送しません。" } }
+      }
+    },
+    "打开 Daybreak 链接": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Open Daybreak Link" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "Daybreak のリンクを開く" } }
+      }
+    },
+    "打开": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Open" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "開く" } }
+      }
+    },
+    "%lld 个记录日": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "%lld recorded days" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "記録日数 %lld 日" } }
+      }
+    },
+    "每个有记录的月份最多显示一张本机图片。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Up to one local photo is shown for each month with records." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "記録のある月ごとに、端末内の写真を最大1枚表示します。" } }
+      }
+    },
     "统计详情": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Statistics details" } },

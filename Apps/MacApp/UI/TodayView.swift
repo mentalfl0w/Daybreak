@@ -2,6 +2,28 @@ import AppKit
 import DaybreakCore
 import SwiftUI
 
+struct MacTodayPhotoButton: View {
+    let image: NSImage
+    let open: () -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            Button(action: open) {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .clipped()
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusable()
+            .onKeyPress(.space) { open(); return .handled }
+            .accessibilityLabel("查看完整照片")
+        }
+    }
+}
+
 /// Today keeps the source photograph primary and fills the available content
 /// viewport with a cropped panorama. Wide windows place its metadata and
 /// controls in a left-side floating panel; compact windows move that panel
@@ -11,13 +33,22 @@ import SwiftUI
 /// panel fully opaque or suppress its collapse animation.
 struct TodayView: View {
     let model: AppModel
+    var library: LibraryModel? = nil
+    var recap: RecapScreenModel? = nil
     @Binding var isInformationPanelExpanded: Bool
-    let onOpenHistory: (OccurrenceKey) -> Void
+    @Binding var readingAnchor: String?
+    let onOpenHistory: (MemoryGalleryItem) -> Void
+    let onSearchTimeline: (String) -> Void
     @State private var overwriteCandidate: WallpaperGuardInfo?
     @State private var isShowingStatusDetails = false
     @State private var historyItems: [MemoryGalleryItem] = []
     @State private var historyArtworkURLs: [WallpaperID: URL] = [:]
     @State private var historySourceKey: String?
+    @State private var viewedPhoto: MemoryGalleryItem?
+    @State private var viewedPayload: TodayPayload?
+    @State private var openingImage: CGImage?
+    @FocusState private var photoFocused: Bool
+    @AccessibilityFocusState private var photoAccessibilityFocused: Bool
     @GestureState private var informationPanelDragOffset: CGFloat = 0
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -43,6 +74,44 @@ struct TodayView: View {
         .navigationSubtitle(Text(subtitle))
         .toolbar(removing: replacedTitle)
         .toolbar { toolbarContent }
+        .daybreakActivity(
+            occurrence: model.payload?.occurrence,
+            active: viewedPhoto == nil && !model.isPreparingConsent
+                && model.pendingWallpaperConfirmation == nil && !model.isApplyingWallpaper
+                && overwriteCandidate == nil && !isShowingStatusDetails
+        )
+        .photoViewerOverlay(item: $viewedPhoto, onDismiss: {
+            openingImage = nil
+            viewedPayload = nil
+            photoFocused = true
+            photoAccessibilityFocused = true
+        }) { item, close in
+            FullPhotoViewer(
+                items: [item],
+                initial: item,
+                urls: { id in
+                    guard let payload = viewedPayload, payload.wallpaperID == id else {
+                        return (thumbnail: nil, original: nil)
+                    }
+                    return (thumbnail: payload.thumbnailURL, original: payload.originalURL)
+                },
+                isFavorite: { recap?.isFavorite($0) ?? false },
+                toggleFavorite: { id in Task { await library?.toggleFavorite(id) } },
+                download: { id in
+                    guard let payload = viewedPayload, payload.wallpaperID == id,
+                          let library else { return }
+                    if await library.downloadOriginal(for: payload),
+                       let refreshed = await library.service.cachedPayload(
+                           for: payload.key, wallpaperID: id
+                       ) {
+                        viewedPayload = refreshed
+                    }
+                },
+                onSelect: { _ in },
+                onClose: close,
+                initialImage: openingImage
+            )
+        }
         .task { model.start() }
         .task(id: historyTaskIdentity) {
             await loadHistoryItems()
@@ -70,6 +139,10 @@ struct TodayView: View {
                 "\(block.displayName)\n\n\(block.reason)\n\n当前壁纸：\(block.observedImageURL?.lastPathComponent ?? MacLocalizedString.resolve("无法读取", locale: WallpaperInterfaceLocale.current))\n将替换为：\(block.desiredImageURL?.lastPathComponent ?? MacLocalizedString.resolve("目标壁纸", locale: WallpaperInterfaceLocale.current))\n\n仅修改当前可访问的桌面；如果当前壁纸已经变化，写入会被拒绝。"
             )
         }
+        .environment(\.daybreakActivitySuppressed,
+                     overwriteCandidate != nil || isShowingStatusDetails
+                     || model.isPreparingConsent || model.pendingWallpaperConfirmation != nil
+                     || model.isApplyingWallpaper)
     }
 
     private var overwriteAlertBinding: Binding<Bool> {
@@ -176,6 +249,7 @@ struct TodayView: View {
     @ViewBuilder
     private func panelContent(for payload: TodayPayload) -> some View {
         photoOperations(for: payload)
+            .id("operations")
         if !model.guardBlocks.isEmpty { guardBlocksCard }
         if let copyright = payload.copyright, !copyright.isEmpty {
             Text(verbatim: copyright)
@@ -185,6 +259,13 @@ struct TodayView: View {
         }
         Divider()
         storySection(for: payload)
+            .id("story")
+        Button {
+            onSearchTimeline(payload.title ?? "")
+        } label: {
+            Label("在时光中查找", systemImage: "magnifyingglass")
+        }
+        .disabled(library == nil)
         if historySourceKey == payload.key.description, !historyItems.isEmpty {
             MemoryStackView(
                 items: historyItems,
@@ -196,10 +277,10 @@ struct TodayView: View {
                     ))
                 },
                 onOpen: { item in
-                    if let occurrenceID = item.occurrenceID { onOpenHistory(occurrenceID) }
+                    if item.occurrenceID != nil { onOpenHistory(item) }
                 }
             )
-            .id(payload.key.description)
+            .id("history")
         }
     }
 
@@ -304,15 +385,21 @@ struct TodayView: View {
 
             ZStack(alignment: wide ? .bottomLeading : .bottom) {
                 if let image {
-                    GeometryReader { imageGeometry in
-                        Image(nsImage: image)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: imageGeometry.size.width, height: imageGeometry.size.height)
-                            .clipped()
-                            .accessibilityLabel("今日图片")
-                            .accessibilityAddTraits(.isImage)
+                    MacTodayPhotoButton(image: image) {
+                        viewedPayload = payload
+                        openingImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+                        viewedPhoto = MemoryGalleryItem(
+                            id: payload.key.description,
+                            occurrenceID: payload.key,
+                            wallpaperID: payload.wallpaperID,
+                            dateText: payload.sourceDate.iso8601,
+                            title: payload.title,
+                            sourceText: LocalePresentation.marketName(for: payload.market, in: locale),
+                            isFavorite: recap?.isFavorite(payload.wallpaperID) ?? false
+                        )
                     }
+                    .focused($photoFocused)
+                    .accessibilityFocused($photoAccessibilityFocused)
                     .ignoresSafeArea(.container, edges: .top)
                 } else {
                     placeholderStage(for: payload, height: height)
@@ -334,8 +421,13 @@ struct TodayView: View {
     }
 
     private func photoInformationPanel(for payload: TodayPayload, heights: TodayDrawerHeights) -> some View {
-        let height = heights.height(isExpanded: isInformationPanelExpanded, translation: informationPanelDragOffset)
         let scrollSummary = isInformationPanelExpanded && heights.expanded - heights.collapsed < 140
+        // Insets, handle, divider and the stack's gaps. In short windows the title scrolls with the body.
+        let chromeHeight: CGFloat = 20 + 28 + 1 + (scrollSummary ? 16 : 24 + expandedTitleHeight)
+        let stops = TodayDrawerHeights(summary: heights.collapsed,
+                                      preferred: chromeHeight + panelBodyHeight,
+                                      available: heights.expanded)
+        let height = stops.height(isExpanded: isInformationPanelExpanded, translation: informationPanelDragOffset)
         return photoInformationSurface {
             VStack(alignment: .leading, spacing: 8) {
                 Button { settleInformationPanel(to: !isInformationPanelExpanded) } label: {
@@ -367,7 +459,7 @@ struct TodayView: View {
                             translation = value.translation.height
                         }
                         .onEnded { value in
-                            settleInformationPanel(to: heights.settlesExpanded(
+                            settleInformationPanel(to: stops.settlesExpanded(
                                 isExpanded: isInformationPanelExpanded,
                                 predictedTranslation: value.predictedEndTranslation.height
                             ))
@@ -378,6 +470,7 @@ struct TodayView: View {
                     photoMetadata(for: payload)
                         .fixedSize(horizontal: false, vertical: true)
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) {
+                            expandedTitleHeight = ceil($0)
                             if !isInformationPanelExpanded { panelSummaryHeight = $0 }
                         }
                 }
@@ -389,9 +482,14 @@ struct TodayView: View {
                             if scrollSummary { photoMetadata(for: payload) }
                             panelContent(for: payload)
                         }
+                        .scrollTargetLayout()
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.trailing, 12)
+                        .onGeometryChange(for: CGFloat.self, of: { ceil($0.size.height) }) { measured in
+                            if measured > 0 { panelBodyHeight = measured }
+                        }
                     }
+                    .scrollPosition(id: $readingAnchor)
                     .frame(maxHeight: .infinity)
                     .transition(reduceMotion ? .identity : .opacity)
                 }
@@ -399,7 +497,7 @@ struct TodayView: View {
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: height, alignment: .top)
             .clipped()
         }
@@ -407,11 +505,15 @@ struct TodayView: View {
     }
 
     @State private var panelSummaryHeight: CGFloat = 0
+    @State private var panelBodyHeight: CGFloat = .infinity
+    @State private var expandedTitleHeight: CGFloat = 0
 
     private func photoMetadata(for payload: TodayPayload) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(payload.title ?? MacLocalizedString.resolve("来源未提供标题", locale: WallpaperInterfaceLocale.current))
-                .font(.title2.weight(.semibold))
+            TimelineSearchText(
+                payload.title ?? MacLocalizedString.resolve("来源未提供标题", locale: WallpaperInterfaceLocale.current),
+                style: .title2, weight: .semibold, search: onSearchTimeline
+            )
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
@@ -493,18 +595,22 @@ struct TodayView: View {
 
     private func photoOperations(for payload: TodayPayload) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            wallpaperControls
-            downloadControl(for: payload)
-        }
-    }
-
-    private var wallpaperControls: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            TodayFlowLayout(spacing: 10, rowSpacing: 6) {
-                displayTargetControl
-                applyWallpaperButton
-                automationProgress
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    displayTargetControl
+                    applyWallpaperButton
+                    favoriteControl(for: payload)
+                    PhotoMoreMenu(occurrence: payload.occurrence)
+                }
+                .fixedSize()
+                TodayFlowLayout(spacing: 8, rowSpacing: 6) {
+                    displayTargetControl
+                    applyWallpaperButton
+                    favoriteControl(for: payload).labelStyle(.iconOnly)
+                    PhotoMoreMenu(occurrence: payload.occurrence)
+                }
             }
+            automationProgress
 
             if let status = model.wallpaperStatusMessage, !status.isEmpty {
                 Label(compactWallpaperStatus(status), systemImage: "info.circle")
@@ -512,7 +618,20 @@ struct TodayView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            downloadControl(for: payload)
         }
+    }
+
+    private func favoriteControl(for payload: TodayPayload) -> some View {
+        let saved = recap?.isFavorite(payload.wallpaperID) == true
+        let title: LocalizedStringKey = saved ? "取消收藏" : "收藏"
+        return Button {
+            Task { await library?.toggleFavorite(payload.wallpaperID) }
+        } label: {
+            Label(title, systemImage: saved ? "heart.fill" : "heart")
+        }
+        .help(Text(title))
+        .disabled(library == nil)
     }
 
     @ViewBuilder
@@ -857,9 +976,7 @@ struct TodayView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let headline = distinctStoryText(headline, from: payload.title) {
-                    Text(headline)
-                        .font(.callout)
-                        .textSelection(.enabled)
+                    TimelineSearchText(headline, style: .callout, search: onSearchTimeline)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let copyright = distinctStoryText(copyright, from: payload.copyright) {
@@ -883,10 +1000,7 @@ struct TodayView: View {
     private func storyAvailable(_ story: StoryText, for payload: TodayPayload) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             if let heading = distinctStoryHeading(story, from: payload.title) {
-                Text(heading)
-                    .font(.title3.weight(.semibold))
-                    .lineSpacing(2)
-                    .textSelection(.enabled)
+                TimelineSearchText(heading, style: .title3, weight: .semibold, search: onSearchTimeline)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -896,12 +1010,15 @@ struct TodayView: View {
             }
 
             if let body = story.body, !body.isEmpty {
-                Text(verbatim: body)
-                    .font(.body)
-                    .lineSpacing(dynamicTypeSize.isAccessibilitySize ? 4 : 3)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(body.components(separatedBy: "\n\n").enumerated()), id: \.offset) { index, paragraph in
+                        TimelineSearchText(paragraph, style: .body, search: onSearchTimeline)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .id("story-paragraph-\(index)")
+                    }
+                }
+                .scrollTargetLayout()
             }
 
             if let copyright = distinctStoryText(story.copyright, from: payload.copyright) {
