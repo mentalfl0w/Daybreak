@@ -1,4 +1,5 @@
 import CoreFoundation
+import Darwin
 import DaybreakCore
 import Foundation
 import ImageIO
@@ -81,12 +82,47 @@ struct WidgetSnapshotPublication: Sendable {
 actor WidgetSnapshotPublisher {
     private static let maximumSourceThumbnailBytes = 16_000_000
     private static let maximumThumbnailPixelSize = 1_280
+    private static let maximumCachedThumbnailBytes = 16_000_000
+
+    private struct SourceRevision: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let modifiedSeconds: Int
+        let modifiedNanoseconds: Int
+        let changedSeconds: Int
+        let changedNanoseconds: Int
+
+        init?(url: URL) {
+            guard url.isFileURL else { return nil }
+            var attributes = stat()
+            let result = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+                guard let path else { return -1 }
+                return Darwin.fstatat(AT_FDCWD, path, &attributes, 0)
+            }
+            guard result == 0, attributes.st_mode & S_IFMT == S_IFREG else { return nil }
+            device = attributes.st_dev
+            inode = attributes.st_ino
+            size = attributes.st_size
+            modifiedSeconds = attributes.st_mtimespec.tv_sec
+            modifiedNanoseconds = attributes.st_mtimespec.tv_nsec
+            changedSeconds = attributes.st_ctimespec.tv_sec
+            changedNanoseconds = attributes.st_ctimespec.tv_nsec
+        }
+    }
+
+    private struct CachedThumbnail {
+        let revision: SourceRevision
+        let data: Data
+    }
 
     private let store: DaybreakWidgetSnapshotStore?
     private let thumbnailDataLoader: @Sendable (URL?) async -> Data?
     private let timelineReloader: @Sendable () async -> Void
     private let logger = Logger(subsystem: "dev.daybreak", category: "WidgetSnapshot")
     private var newestGeneration: UInt64 = 0
+    private var thumbnailCache: [URL: CachedThumbnail] = [:]
+    private var thumbnailCacheBytes = 0
 
     init(bundle: Bundle = .main) {
         let identifier = DaybreakWidgetAppGroupIdentifier.resolve(bundle: bundle)
@@ -127,13 +163,36 @@ actor WidgetSnapshotPublisher {
         guard let store else { return true }
 
         var thumbnailDataByID: [WallpaperID: Data] = [:]
-        if !clearThumbnails {
-            for image in publication.imageSources where thumbnailDataByID[image.wallpaperID] == nil {
+        let sources = publication.imageSources
+        if clearThumbnails {
+            removeCachedThumbnails()
+        } else {
+            let referencedURLs = Set(sources.compactMap(\.thumbnailURL))
+            for url in thumbnailCache.keys where !referencedURLs.contains(url) {
+                removeCachedThumbnail(for: url)
+            }
+            var unavailableURLs: Set<URL> = []
+            for image in sources where thumbnailDataByID[image.wallpaperID] == nil {
                 guard generation == newestGeneration else { return false }
-                guard let url = image.thumbnailURL,
-                      let data = await thumbnailDataLoader(url)
-                else {
+                guard let url = image.thumbnailURL, !unavailableURLs.contains(url) else { continue }
+                let revision = SourceRevision(url: url)
+                if let cached = thumbnailCache[url], cached.revision == revision {
+                    thumbnailDataByID[image.wallpaperID] = cached.data
                     continue
+                }
+                removeCachedThumbnail(for: url)
+                guard let data = await thumbnailDataLoader(url) else {
+                    unavailableURLs.insert(url)
+                    continue
+                }
+                guard generation == newestGeneration else { return false }
+                if let revision, revision == SourceRevision(url: url),
+                   !data.isEmpty, data.count <= Self.maximumCachedThumbnailBytes {
+                    if thumbnailCacheBytes + data.count > Self.maximumCachedThumbnailBytes {
+                        removeCachedThumbnails()
+                    }
+                    thumbnailCache[url] = CachedThumbnail(revision: revision, data: data)
+                    thumbnailCacheBytes += data.count
                 }
                 thumbnailDataByID[image.wallpaperID] = data
             }
@@ -230,6 +289,7 @@ actor WidgetSnapshotPublisher {
     func clearThumbnails(generation: UInt64) async -> Bool {
         guard generation > newestGeneration else { return false }
         newestGeneration = generation
+        removeCachedThumbnails()
         guard let store else { return true }
 
         do {
@@ -242,6 +302,17 @@ actor WidgetSnapshotPublisher {
             logFailure(error, operation: "Widget thumbnail clearing")
             return false
         }
+    }
+
+    private func removeCachedThumbnail(for url: URL) {
+        if let removed = thumbnailCache.removeValue(forKey: url) {
+            thumbnailCacheBytes -= removed.data.count
+        }
+    }
+
+    private func removeCachedThumbnails() {
+        thumbnailCache.removeAll()
+        thumbnailCacheBytes = 0
     }
 
     /// Logs validation failures by case and system failures by safe error

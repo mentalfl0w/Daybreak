@@ -21,6 +21,7 @@ struct TodayScreen: View {
     @State private var didStart = false
     @State private var heroImage: UIImage?
     @State private var heroImageKey: OccurrenceKey?
+    @State private var heroImageVersion: TodayImageResourceVersion?
     @State private var isLoadingHeroImage = false
     @State private var imageGeneration = 0
     @State private var isShowingStatus = false
@@ -303,7 +304,8 @@ struct TodayScreen: View {
         return [
             snapshot.key.description,
             snapshot.thumbnailURL?.path ?? "",
-            snapshot.originalURL?.path ?? ""
+            snapshot.originalURL?.path ?? "",
+            String(store.dataRevision)
         ].joined(separator: "|")
     }
 
@@ -314,6 +316,7 @@ struct TodayScreen: View {
         guard let snapshot = store.today else {
             heroImage = nil
             heroImageKey = nil
+            heroImageVersion = nil
             isLoadingHeroImage = false
             return
         }
@@ -321,16 +324,36 @@ struct TodayScreen: View {
         if heroImageKey != snapshot.key {
             heroImage = nil
             heroImageKey = snapshot.key
+            heroImageVersion = nil
         }
 
         guard snapshot.originalURL != nil || snapshot.thumbnailURL != nil else {
             heroImage = nil
+            heroImageVersion = nil
+            isLoadingHeroImage = false
+            return
+        }
+
+        let originalVersion: TodayImageResourceVersion? = if let url = snapshot.originalURL {
+            await TodayImageDecoder.resourceVersion(at: url)
+        } else {
+            nil
+        }
+        let thumbnailVersion: TodayImageResourceVersion? = if let url = snapshot.thumbnailURL {
+            await TodayImageDecoder.resourceVersion(at: url)
+        } else {
+            nil
+        }
+        guard generation == imageGeneration, !Task.isCancelled else { return }
+        if heroImage != nil, let version = heroImageVersion,
+           (version == originalVersion || (snapshot.originalURL == nil && version == thumbnailVersion)) {
             isLoadingHeroImage = false
             return
         }
 
         isLoadingHeroImage = true
         var cgImage: CGImage?
+        var decodedVersion: TodayImageResourceVersion?
         if let data = await store.imageData(
             for: snapshot.wallpaperID,
             variant: .original
@@ -339,7 +362,9 @@ struct TodayScreen: View {
                 data: data,
                 maxPixelSize: 2600
             )
+            if cgImage != nil { decodedVersion = originalVersion }
         }
+        guard !Task.isCancelled else { return }
         if cgImage == nil,
            let data = await store.imageData(
                for: snapshot.wallpaperID,
@@ -349,10 +374,12 @@ struct TodayScreen: View {
                 data: data,
                 maxPixelSize: 2600
             )
+            if cgImage != nil { decodedVersion = thumbnailVersion }
         }
         guard generation == imageGeneration, !Task.isCancelled else { return }
 
         heroImage = TodayImageDecoder.image(from: cgImage)
+        heroImageVersion = decodedVersion
         isLoadingHeroImage = false
     }
 

@@ -68,8 +68,10 @@ enum TimelineMarketBuilder {
     /// Supported markets with at least one occurrence backed by a locally
     /// available thumbnail or original image.
     static func availableMarkets(snapshot: RepositorySnapshot) -> [Market] {
-        let availableImages = snapshot.availableThumbnailIDs
-            .union(snapshot.availableOriginalIDs)
+        let missing = Set(snapshot.missingAssets.map(\.id))
+        let availableImages = Set(snapshot.assets.lazy.filter {
+            ($0.kind == .thumbnail || $0.kind == .original) && !missing.contains($0.id)
+        }.map(\.wallpaperID))
         let marketsWithImages = Set(
             snapshot.occurrences
                 .filter { availableImages.contains($0.wallpaperID) }
@@ -351,6 +353,8 @@ enum TimelineDetailBuilder {
         let wallpaper = occurrence.flatMap { active in
             snapshot.wallpapers.first { $0.wallpaperID == active.wallpaperID }
         }
+        let availableThumbnails = snapshot.availableThumbnailIDs
+        let availableOriginals = snapshot.availableOriginalIDs
         let others = OccurrenceIndex.latest(snapshot.occurrences)
             .filter { $0.localDate == key.localDate && $0.market != key.market && $0.localDate <= asOf }
             .sorted { lhs, rhs in
@@ -370,8 +374,8 @@ enum TimelineDetailBuilder {
                     metadata: snapshot.metadata(for: occurrence.id),
                     wallpaper: snapshot.wallpapers.first { $0.wallpaperID == occurrence.wallpaperID },
                     isFavorite: snapshot.favoriteWallpaperIDs.contains(occurrence.wallpaperID),
-                    hasThumbnail: snapshot.availableThumbnailIDs.contains(occurrence.wallpaperID),
-                    hasOriginal: snapshot.availableOriginalIDs.contains(occurrence.wallpaperID)
+                    hasThumbnail: availableThumbnails.contains(occurrence.wallpaperID),
+                    hasOriginal: availableOriginals.contains(occurrence.wallpaperID)
                 )
             }
 

@@ -32,15 +32,38 @@ enum ImageDecodeError: Error, LocalizedError {
 /// ImageIO is asked for a bounded thumbnail instead of decoding a full UHD
 /// bitmap for the window preview.
 actor ImageAssetLoader {
-    private var cache: [String: DecodedImage] = [:]
-    private var insertionOrder: [String] = []
+    private struct Key: Hashable {
+        let path: String
+        let maxPixelSize: Int
+        let modifiedAt: Date?
+        let fileNumber: UInt64?
+        let fileSize: UInt64?
+    }
+
+    private struct CacheEntry {
+        let image: DecodedImage
+        let cost: Int
+    }
+
+    private var cache: [Key: CacheEntry] = [:]
+    private var insertionOrder: [Key] = []
     private let maximumEntries = 4
+    private let maximumBytes = 128 * 1_024 * 1_024
+    private var cachedBytes = 0
 
     func image(at url: URL, maxPixelSize: Int) throws -> DecodedImage {
+        try Task.checkCancellation()
         let boundedSize = max(128, min(maxPixelSize, 8_192))
-        let key = "\(url.path)#\(boundedSize)"
-        if let cached = cache[key] {
-            return cached
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let key = Key(
+            path: url.path,
+            maxPixelSize: boundedSize,
+            modifiedAt: attributes?[.modificationDate] as? Date,
+            fileNumber: (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value,
+            fileSize: (attributes?[.size] as? NSNumber)?.uint64Value
+        )
+        if attributes != nil, let cached = cache[key] {
+            return cached.image
         }
 
         let data: Data
@@ -71,6 +94,7 @@ actor ImageAssetLoader {
             throw ImageDecodeError.unsupportedImage
         }
 
+        try Task.checkCancellation()
         let decoded = DecodedImage(
             image: NSImage(
                 cgImage: cgImage,
@@ -79,23 +103,32 @@ actor ImageAssetLoader {
             pixelWidth: cgImage.width,
             pixelHeight: cgImage.height
         )
-        insert(decoded, for: key)
+        if attributes != nil {
+            insert(decoded, cost: cgImage.bytesPerRow * cgImage.height, for: key)
+        }
         return decoded
     }
 
     func removeAll() {
         cache.removeAll()
         insertionOrder.removeAll()
+        cachedBytes = 0
     }
 
-    private func insert(_ image: DecodedImage, for key: String) {
-        if cache[key] == nil {
-            insertionOrder.append(key)
+    private func insert(_ image: DecodedImage, cost: Int, for key: Key) {
+        guard cost <= maximumBytes else { return }
+        if let previous = cache[key] {
+            cachedBytes -= previous.cost
+            insertionOrder.removeAll { $0 == key }
         }
-        cache[key] = image
-        while insertionOrder.count > maximumEntries {
+        insertionOrder.append(key)
+        cache[key] = CacheEntry(image: image, cost: cost)
+        cachedBytes += cost
+        while insertionOrder.count > maximumEntries || cachedBytes > maximumBytes {
             let oldest = insertionOrder.removeFirst()
-            cache[oldest] = nil
+            if let removed = cache.removeValue(forKey: oldest) {
+                cachedBytes -= removed.cost
+            }
         }
     }
 }

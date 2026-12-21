@@ -23,28 +23,22 @@ enum MemoryGalleryFocus {
         guard count > 1, offset.isFinite, stride > 0 else { return 0 }
         return Int(min(CGFloat(count - 1), max(0, (offset / stride).rounded())))
     }
-    static func values(
+    static func value(
         firstCardMinX: CGFloat,
         focusCenterX: CGFloat,
         cardWidth: CGFloat,
         spacing: CGFloat,
-        orderedIDs: [String]
-    ) -> [String: CGFloat] {
+        index: Int
+    ) -> CGFloat? {
         guard firstCardMinX.isFinite, focusCenterX.isFinite,
-              cardWidth.isFinite, cardWidth > 0, spacing.isFinite else { return [:] }
-        let range = max(cardWidth + spacing, 1)
-        var result: [String: CGFloat] = [:]
-        result.reserveCapacity(orderedIDs.count)
-        for (index, id) in orderedIDs.enumerated() {
-            let center = cardCenterX(
-                firstCardMinX: firstCardMinX,
-                index: index,
-                cardWidth: cardWidth,
-                spacing: spacing
-            )
-            result[id] = max(0, min(1, 1 - abs(center - focusCenterX) / range))
-        }
-        return result
+              cardWidth.isFinite, cardWidth > 0, spacing.isFinite else { return nil }
+        let center = cardCenterX(
+            firstCardMinX: firstCardMinX,
+            index: index,
+            cardWidth: cardWidth,
+            spacing: spacing
+        )
+        return max(0, min(1, 1 - abs(center - focusCenterX) / max(cardWidth + spacing, 1)))
     }
     /// Center of an unscaled card's layout target in the viewport coordinate space.
     static func cardCenterX(

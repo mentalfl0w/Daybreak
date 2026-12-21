@@ -76,7 +76,8 @@ struct RecapView: View {
         .task(id: favoritePhoto) {
             guard let id = favoritePhoto else { return }
             await model.reload()
-            guard favoritePhoto == id else { return }
+            guard !Task.isCancelled, favoritePhoto == id,
+                  model.loadError == nil, model.snapshot != nil else { return }
             favoritePhoto = nil
             guard let entry = model.favoriteEntry(for: id) else {
                 model.reportMissingFavorite()

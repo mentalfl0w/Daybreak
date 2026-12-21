@@ -34,7 +34,6 @@ struct MacTodayPhotoButton: View {
 struct TodayView: View {
     let model: AppModel
     var library: LibraryModel? = nil
-    var recap: RecapScreenModel? = nil
     @Binding var isInformationPanelExpanded: Bool
     @Binding var readingAnchor: String?
     let onOpenHistory: (MemoryGalleryItem) -> Void
@@ -44,6 +43,7 @@ struct TodayView: View {
     @State private var historyItems: [MemoryGalleryItem] = []
     @State private var historyArtworkURLs: [WallpaperID: URL] = [:]
     @State private var historySourceKey: String?
+    @State private var favoriteWallpaperIDs: Set<WallpaperID> = []
     @State private var viewedPhoto: MemoryGalleryItem?
     @State private var viewedPayload: TodayPayload?
     @State private var openingImage: CGImage?
@@ -95,8 +95,8 @@ struct TodayView: View {
                     }
                     return (thumbnail: payload.thumbnailURL, original: payload.originalURL)
                 },
-                isFavorite: { recap?.isFavorite($0) ?? false },
-                toggleFavorite: { id in Task { await library?.toggleFavorite(id) } },
+                isFavorite: { favoriteWallpaperIDs.contains($0) },
+                toggleFavorite: toggleFavorite,
                 download: { id in
                     guard let payload = viewedPayload, payload.wallpaperID == id,
                           let library else { return }
@@ -293,54 +293,33 @@ struct TodayView: View {
             historyItems = []
             historyArtworkURLs = [:]
             historySourceKey = nil
+            favoriteWallpaperIDs = []
             return
         }
 
-        let snapshot = await service.repository.snapshot()
-        guard !Task.isCancelled, model.payload?.key == payload.key else { return }
-
-        let occurrences = GalleryOccurrenceSelector.onThisDay(
-            snapshot.occurrences,
-            sourceDate: payload.sourceDate,
-            preferredMarket: payload.market
+        let history = await service.repository.anniversaryPhotos(
+            sourceDate: payload.sourceDate, preferredMarket: payload.market
         )
-        let missingAssetIDs = Set(snapshot.missingAssets.map(\.id))
-        let repositoryRoot = service.repository.directory.standardizedFileURL
-        let repositoryPath = repositoryRoot.path.hasSuffix("/")
-            ? repositoryRoot.path
-            : repositoryRoot.path + "/"
-        var artworkURLs: [WallpaperID: URL] = [:]
-
-        for occurrence in occurrences {
-            guard let asset = [AssetKind.original, .thumbnail]
-                .compactMap({ snapshot.asset(kind: $0, for: occurrence.wallpaperID) })
-                .first(where: { !missingAssetIDs.contains($0.id) })
-            else { continue }
-            let url = repositoryRoot
-                .appendingPathComponent(asset.relativePath)
-                .standardizedFileURL
-            guard url.path.hasPrefix(repositoryPath) else { continue }
-            artworkURLs[occurrence.wallpaperID] = url
-        }
-
-        historyItems = occurrences.map { occurrence in
-            MemoryGalleryItem(
+        guard !Task.isCancelled, model.payload?.key == payload.key else { return }
+        favoriteWallpaperIDs = history.favorites
+        var artwork: [WallpaperID: URL] = [:]
+        historyItems = history.photos.map { photo in
+            let occurrence = photo.occurrence
+            artwork[occurrence.wallpaperID] = photo.artwork
+            return MemoryGalleryItem(
                 id: occurrence.id.description,
                 occurrenceID: occurrence.id,
                 wallpaperID: occurrence.wallpaperID,
                 dateText: historyDateText(for: occurrence.localDate),
-                title: snapshot.metadata(for: occurrence.id)?.title
-                    ?? snapshot.wallpapers.first {
-                        $0.wallpaperID == occurrence.wallpaperID
-                    }?.canonicalTitle,
+                title: photo.title,
                 sourceText: LocalePresentation.marketName(
                     for: occurrence.market,
                     in: locale
                 ),
-                isFavorite: snapshot.favoriteWallpaperIDs.contains(occurrence.wallpaperID)
+                isFavorite: history.favorites.contains(occurrence.wallpaperID)
             )
         }
-        historyArtworkURLs = artworkURLs
+        historyArtworkURLs = artwork
         historySourceKey = payload.key.description
     }
 
@@ -395,7 +374,7 @@ struct TodayView: View {
                             dateText: payload.sourceDate.iso8601,
                             title: payload.title,
                             sourceText: LocalePresentation.marketName(for: payload.market, in: locale),
-                            isFavorite: recap?.isFavorite(payload.wallpaperID) ?? false
+                            isFavorite: favoriteWallpaperIDs.contains(payload.wallpaperID)
                         )
                     }
                     .focused($photoFocused)
@@ -622,11 +601,19 @@ struct TodayView: View {
         }
     }
 
+    private func toggleFavorite(_ id: WallpaperID) {
+        guard let library else { return }
+        Task {
+            await library.toggleFavorite(id)
+            favoriteWallpaperIDs = await library.service.repository.favoriteWallpaperIDs()
+        }
+    }
+
     private func favoriteControl(for payload: TodayPayload) -> some View {
-        let saved = recap?.isFavorite(payload.wallpaperID) == true
+        let saved = favoriteWallpaperIDs.contains(payload.wallpaperID)
         let title: LocalizedStringKey = saved ? "取消收藏" : "收藏"
         return Button {
-            Task { await library?.toggleFavorite(payload.wallpaperID) }
+            toggleFavorite(payload.wallpaperID)
         } label: {
             Label(title, systemImage: saved ? "heart.fill" : "heart")
         }

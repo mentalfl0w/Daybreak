@@ -150,9 +150,16 @@ final class FakePointerObserver: MacPointerDisplayObserving {
         self.handler = handler
         isObserving = true
         return MacSystemEventObservation { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.handler = nil
-                self?.isObserving = false
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self?.handler = nil
+                    self?.isObserving = false
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    self?.handler = nil
+                    self?.isObserving = false
+                }
             }
         }
     }

@@ -9,6 +9,7 @@ actor MobileSyntheticTransport: BingHTTPTransport {
         case success
         case failure
         case cancellation
+        case cancelHistoricalImage
     }
 
     private let archive: Data
@@ -50,7 +51,7 @@ actor MobileSyntheticTransport: BingHTTPTransport {
             throw BingTransportError.transport(code: nil)
         case .cancellation:
             throw CancellationError()
-        case .success:
+        case .success, .cancelHistoricalImage:
             break
         }
 
@@ -75,6 +76,9 @@ actor MobileSyntheticTransport: BingHTTPTransport {
         }
         if url.host == "www.bing.com", url.path == "/th" {
             imageRequestCount += 1
+            if case .cancelHistoricalImage = mode, imageRequestCount == 2 {
+                throw CancellationError()
+            }
             if imageDelay > .zero {
                 try await Task.sleep(for: imageDelay)
             }

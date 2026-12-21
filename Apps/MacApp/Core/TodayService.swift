@@ -88,16 +88,9 @@ actor TodayService {
 
     func cachedToday(market: Market) async -> TodayPayload? {
         guard let profile = BingMarketProfile.profile(for: market) else { return nil }
-        let canonicalMarket = profile.market
-        let snapshot = await repository.snapshot()
-        guard let today = LocalDate(date: now(), timeZone: profile.timeZone) else { return nil }
-
-        let occurrences = snapshot.occurrences.filter { $0.market == canonicalMarket }
-        guard let occurrence = occurrences.first(where: { $0.localDate == today })
-                ?? occurrences.max(by: { $0.localDate < $1.localDate })
-        else {
-            return nil
-        }
+        guard let today = LocalDate(date: now(), timeZone: profile.timeZone),
+              let snapshot = await repository.todaySnapshot(market: profile.market, through: today),
+              let occurrence = snapshot.occurrences.first else { return nil }
 
         return await makePayload(
             occurrence: occurrence,
@@ -107,8 +100,8 @@ actor TodayService {
     }
 
     func cachedPayload(for key: OccurrenceKey, wallpaperID: WallpaperID? = nil) async -> TodayPayload? {
-        let snapshot = await repository.snapshot()
-        guard case let .found(occurrence) = snapshot.resolvePhoto(key: key, wallpaperID: wallpaperID) else {
+        guard let snapshot = await repository.daySnapshot(for: key),
+              case let .found(occurrence) = snapshot.resolvePhoto(key: key, wallpaperID: wallpaperID) else {
             return nil
         }
         let marketToday = BingMarketProfile.profile(for: key.market)
@@ -122,7 +115,10 @@ actor TodayService {
 
     // MARK: Network refresh
 
-    func refreshToday(market: Market) async throws -> TodayRefreshOutcome {
+    func refreshToday(
+        market: Market,
+        onCurrent: (@Sendable (TodayRefreshOutcome) async -> Void)? = nil
+    ) async throws -> TodayRefreshOutcome {
         guard let profile = BingMarketProfile.profile(for: market) else {
             throw TodayServiceError.unsupportedMarket(market.rawValue)
         }
@@ -135,11 +131,17 @@ actor TodayService {
         try Task.checkCancellation()
 
         guard let archive = daily.archive.value else {
+            if let stories = daily.stories.value, !stories.records.isEmpty {
+                _ = try? await repository.upsertStories(stories.records)
+            }
             let detail = daily.archive.error.map { Self.describe($0) }
                 ?? MacLocalizedString.resolve("Bing 图片服务暂时不可用", locale: WallpaperInterfaceLocale.current)
             throw TodayServiceError.archiveUnavailable(detail)
         }
         guard !archive.entries.isEmpty else {
+            if let stories = daily.stories.value, !stories.records.isEmpty {
+                _ = try? await repository.upsertStories(stories.records)
+            }
             throw TodayServiceError.archiveUnavailable(
                 MacLocalizedString.resolve("Bing 没有返回任何图片", locale: WallpaperInterfaceLocale.current)
             )
@@ -167,36 +169,34 @@ actor TodayService {
             warnings.append(MacLocalizedString.resolve("介绍获取失败：\(Self.describe(storyError))。已缓存的介绍仍会显示。", locale: WallpaperInterfaceLocale.current))
         }
 
-        try await persist(archive: archive, stories: daily.stories.value)
-
-        var snapshot = await repository.snapshot()
-        var payload = await makePayload(
-            occurrence: occurrence,
-            marketToday: today,
-            snapshot: snapshot
-        )
+        if let storyWarning = try await persist(archive: archive, stories: daily.stories.value) {
+            warnings.append(storyWarning)
+        }
 
         // Metadata is archived for every returned day, but thumbnails are
         // only useful while the image is still retrievable. Backfill the whole
         // bounded archive window so the Library can show images for the days
         // it records instead of leaving them permanently metadata-only.
-        let backfill = try await cacheMissingThumbnails(
-            entries: archive.entries,
-            provider: provider,
-            snapshot: snapshot
-        )
-        warnings.append(contentsOf: backfill.warnings)
-        if backfill.storedCount > 0 {
-            snapshot = await repository.snapshot()
-            payload = await makePayload(
-                occurrence: occurrence,
-                marketToday: today,
-                snapshot: snapshot
-            )
-        }
+        let currentBackfill = try await cacheMissingThumbnails(entries: [entry], provider: provider)
+        warnings.append(contentsOf: currentBackfill.warnings)
+        guard let currentSnapshot = await repository.daySnapshot(for: occurrence.id),
+              let current = currentSnapshot.occurrences.first else { throw CancellationError() }
+        let payload = await makePayload(occurrence: current, marketToday: today, snapshot: currentSnapshot)
+        try Task.checkCancellation()
+        await onCurrent?(TodayRefreshOutcome(payload: payload, fetchedAt: daily.fetchedAt, warnings: warnings))
+        try Task.checkCancellation()
 
+        let remaining = archive.entries.filter {
+            $0.occurrence.wallpaperID != occurrence.wallpaperID
+        }
+        let backfill = try await cacheMissingThumbnails(entries: remaining, provider: provider)
+        warnings.append(contentsOf: backfill.warnings)
+
+        // The early result lets the user download an original during backfill.
+        try Task.checkCancellation()
+        guard let finalPayload = await cachedPayload(for: occurrence.id) else { throw CancellationError() }
         return TodayRefreshOutcome(
-            payload: payload,
+            payload: finalPayload,
             fetchedAt: daily.fetchedAt,
             warnings: warnings
         )
@@ -211,10 +211,8 @@ actor TodayService {
     /// historical image cannot block today's refresh.
     private func cacheMissingThumbnails(
         entries: [BingArchiveEntry],
-        provider: BingProvider,
-        snapshot: RepositorySnapshot
+        provider: BingProvider
     ) async throws -> (storedCount: Int, warnings: [String]) {
-        var available = snapshot.availableThumbnailIDs
         var attempted: Set<WallpaperID> = []
         var storedCount = 0
         var failureCount = 0
@@ -222,8 +220,9 @@ actor TodayService {
 
         for entry in entries {
             let wallpaperID = entry.metadata.wallpaperID
-            guard !available.contains(wallpaperID),
-                  attempted.insert(wallpaperID).inserted
+            try Task.checkCancellation()
+            guard attempted.insert(wallpaperID).inserted,
+                  await existingAssetURL(kind: .thumbnail, for: wallpaperID) == nil
             else {
                 continue
             }
@@ -237,7 +236,6 @@ actor TodayService {
                     for: wallpaperID,
                     fileExtension: Self.fileExtension(for: image.mimeType)
                 )
-                available.insert(wallpaperID)
                 storedCount += 1
             } catch is CancellationError {
                 throw CancellationError()
@@ -311,26 +309,7 @@ actor TodayService {
     /// Unresolved URLs are omitted; callers must not treat that as a failed
     /// write or remove unrelated protection.
     func appliedWallpaperIDs(forAssetURLs urls: [URL]) async -> [URL: WallpaperID] {
-        guard !urls.isEmpty else { return [:] }
-        let snapshot = await repository.snapshot()
-        var idByPath: [String: WallpaperID] = [:]
-        for asset in snapshot.assets where asset.kind == .original {
-            guard let url = await repository.assetURL(for: asset) else { continue }
-            for key in Self.assetPathKeys(url) {
-                idByPath[key] = asset.wallpaperID
-            }
-        }
-
-        var result: [URL: WallpaperID] = [:]
-        for url in urls {
-            for key in Self.assetPathKeys(url) {
-                if let id = idByPath[key] {
-                    result[url] = id
-                    break
-                }
-            }
-        }
-        return result
+        await repository.appliedWallpaperIDs(forAssetURLs: urls)
     }
 
     /// Replaces the repository's live current-desktop protection set. The
@@ -345,16 +324,6 @@ actor TodayService {
     /// by the repository actor.
     func enforceCacheLimits(_ limits: CacheLimits = CacheLimits()) async -> CacheEvictionResult? {
         try? await repository.evictLeastRecentlyUsed(limits: limits)
-    }
-
-    private static func assetPathKeys(_ url: URL) -> [String] {
-        let standardized = url.standardizedFileURL
-        var keys = [standardized.path]
-        let resolved = standardized.resolvingSymlinksInPath()
-        if resolved.path != standardized.path {
-            keys.append(resolved.path)
-        }
-        return keys
     }
 
     // MARK: Internals
@@ -373,16 +342,29 @@ actor TodayService {
     private func persist(
         archive: BingArchiveSnapshot,
         stories: BingStorySnapshot?
-    ) async throws {
+    ) async throws -> String? {
         do {
-            _ = try await repository.upsertOccurrences(archive.occurrences)
-            _ = try await repository.upsertMetadata(archive.metadataRecords)
-            _ = try await repository.upsertWallpapers(archive.wallpapers)
-            if let stories, !stories.records.isEmpty {
-                _ = try await repository.upsertStories(stories.records)
-            }
+            try await repository.upsertDailyArchive(archive, stories: stories?.records ?? [])
+            return nil
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
-            throw TodayServiceError.persistenceFailed(AppErrorCopy.describe(error))
+            var storyWarning: String?
+            if let stories, !stories.records.isEmpty {
+                do {
+                    _ = try await repository.upsertStories(stories.records)
+                } catch {
+                    storyWarning = MacLocalizedString.resolve("介绍获取失败：\(AppErrorCopy.describe(error))。已缓存的介绍仍会显示。", locale: WallpaperInterfaceLocale.current)
+                }
+            }
+            do {
+                try await repository.upsertDailyArchive(archive, stories: [])
+                return storyWarning
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw TodayServiceError.persistenceFailed(AppErrorCopy.describe(error))
+            }
         }
     }
 
@@ -456,11 +438,9 @@ actor TodayService {
     }
 
     private func existingAssetURL(kind: AssetKind, for wallpaperID: WallpaperID) async -> URL? {
-        await existingAssetURL(
-            kind: kind,
-            for: wallpaperID,
-            snapshot: await repository.snapshot()
-        )
+        guard let url = await repository.assetURL(kind: kind, for: wallpaperID),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
     }
 
     // MARK: Messages

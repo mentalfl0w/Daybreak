@@ -278,6 +278,8 @@ public final class MacDesktopIntegration {
     private var coordinatorGeneration: UInt64 = 0
     private var eventObservation: MacSystemEventObservation?
     private var pointerObservation: MacSystemEventObservation?
+    private var pointerObservationGeneration: UInt64 = 0
+    private var pointerObservationSuppressed = false
     private var settings = MacDesktopSettings.default
     private var displays: [MacDisplayInfo] = []
     /// Writes confirmed by the backend but not yet matched by a trustworthy
@@ -384,6 +386,7 @@ public final class MacDesktopIntegration {
         eventGeneration = 0
         pendingWriteObservations.removeAll()
         manualWriteBroker.end()
+        pointerObservationSuppressed = false
         loadIssue = nil
         settings = await store.load()
         loadIssue = await store.currentLoadIssue()
@@ -414,11 +417,6 @@ public final class MacDesktopIntegration {
                 self?.receive(event)
             }
         }
-        pointerObservation = pointerObserver.observeDisplayChanges { [weak self] change in
-            Task { @MainActor [weak self] in
-                self?.receive(pointerChange: change)
-            }
-        }
         // Read after subscribing. A display connected between launch and
         // observer installation must not be missed; this is one event-driven
         // read, not periodic polling.
@@ -434,8 +432,7 @@ public final class MacDesktopIntegration {
         isRunning = false
         eventObservation?.cancel()
         eventObservation = nil
-        pointerObservation?.cancel()
-        pointerObservation = nil
+        stopPointerObservation()
         debounceTask?.cancel()
         debounceTask = nil
         pendingEvent = nil
@@ -850,6 +847,8 @@ public final class MacDesktopIntegration {
         // observed after it are normal subsequent reconciliation events.
         await gate.grant()
         refreshCoordinatorAfterAssignmentChange()
+        pointerObservationSuppressed = false
+        updatePointerObservation()
         await publish()
     }
 
@@ -924,7 +923,11 @@ public final class MacDesktopIntegration {
             }
             settings = try await store.setAutomationMode(.automatic)
             await gate.grant()
+            pointerObservationSuppressed = false
+            updatePointerObservation()
         } else {
+            pointerObservationSuppressed = true
+            stopPointerObservation()
             // Fail closed: close the write path before persistence. If the
             // save fails, the current session stays read-only in memory and
             // the error is observable instead of leaving the app writable
@@ -1147,6 +1150,9 @@ public final class MacDesktopIntegration {
 
     private func receive(_ event: MacSystemEvent) {
         guard isRunning else { return }
+        if event == .screenParametersChanged {
+            stopPointerObservation()
+        }
         eventGeneration &+= 1
         consentGeneration.invalidate()
         MacIntegrationLog.logger.debug(
@@ -1208,6 +1214,7 @@ public final class MacDesktopIntegration {
     private func receive(pointerChange: MacPointerDisplayChange) {
         guard isRunning,
               settings.automationMode == .automatic,
+              pointerObservation != nil,
               coordinator != nil,
               pointerChange.previousDisplayID != pointerChange.displayID
         else {
@@ -1395,6 +1402,29 @@ public final class MacDesktopIntegration {
         return infos
     }
 
+    private func updatePointerObservation() {
+        let shouldObserve = isRunning && !pointerObservationSuppressed
+            && settings.automationMode == .automatic && displays.count > 1
+        if shouldObserve, pointerObservation == nil {
+            let generation = pointerObservationGeneration
+            pointerObservation = pointerObserver.observeDisplayChanges { [weak self] change in
+                Task { @MainActor [weak self] in
+                    guard let self, self.pointerObservationGeneration == generation else { return }
+                    self.receive(pointerChange: change)
+                }
+            }
+        } else if !shouldObserve {
+            stopPointerObservation()
+        }
+    }
+
+    private func stopPointerObservation() {
+        guard let observation = pointerObservation else { return }
+        pointerObservation = nil
+        pointerObservationGeneration &+= 1
+        observation.cancel()
+    }
+
     /// Replaces the published display observation and resolves pending
     /// post-write observations against it.
     ///
@@ -1406,6 +1436,7 @@ public final class MacDesktopIntegration {
     @discardableResult
     private func refreshDisplayObservation() async -> [MacDisplayInfo] {
         displays = await readDisplayInfos()
+        updatePointerObservation()
         displayObservationSequence &+= 1
         reconcilePendingWriteObservations()
         return displays

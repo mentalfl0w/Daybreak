@@ -1331,7 +1331,27 @@ struct LibraryTests {
             providerFactory: { _ in provider }
         )
 
-        let outcome = try await service.refreshToday(market: .zhCN)
+        let (updates, continuation) = AsyncStream.makeStream(of: TodayRefreshOutcome.self)
+        let outcome = try await service.refreshToday(market: .zhCN) { current in
+            let requests = await transport.recordedImageRequests()
+            #expect(requests.count == 1)
+            continuation.yield(current)
+            do {
+                _ = try await service.repository.storeAsset(
+                    png, kind: .original, for: current.payload.wallpaperID, fileExtension: "png"
+                )
+            } catch {
+                Issue.record(error)
+            }
+        }
+        continuation.finish()
+        var iterator = updates.makeAsyncIterator()
+        let early = try #require(await iterator.next())
+        #expect(early.payload.hasThumbnail)
+        #expect(!early.payload.hasOriginal)
+        #expect(outcome.payload.hasOriginal)
+        #expect(early.payload.wallpaperID == image("SyntheticOwl"))
+        #expect(await iterator.next() == nil)
         #expect(outcome.payload.occurrence.localDate == date("2026-11-24"))
         #expect(outcome.payload.hasThumbnail)
 

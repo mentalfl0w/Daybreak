@@ -86,34 +86,18 @@ struct DailyWallpaperNotificationFailure: Equatable, Sendable {
 /// skips the system request or claims a notification was delivered.
 enum DailyWallpaperNotificationInstallLocation {
     static func isTemporary(bundleURL: URL) -> Bool {
-        var candidatePaths = [
-            bundleURL.standardizedFileURL.path,
-            bundleURL.resolvingSymlinksInPath().standardizedFileURL.path,
-        ]
-        candidatePaths = candidatePaths.map { path in
-            var trimmed = path
-            while trimmed.count > 1, trimmed.hasSuffix("/") {
-                trimmed.removeLast()
-            }
-            return trimmed
+        // Foundation can shorten an existing /private/tmp to /tmp without
+        // shortening a nonexistent child. Keep both spellings as component roots.
+        let roots = ["/private/tmp", "/tmp", NSTemporaryDirectory()].map {
+            URL(fileURLWithPath: $0, isDirectory: true).pathComponents
         }
+        let candidate = bundleURL.standardizedFileURL.pathComponents
+        if roots.contains(where: { candidate.starts(with: $0) }) { return true }
 
-        let roots = ["/private/tmp", "/tmp", NSTemporaryDirectory()]
-        for root in roots {
-            var rootPath = URL(fileURLWithPath: root, isDirectory: true)
-                .resolvingSymlinksInPath()
-                .standardizedFileURL
-                .path
-            while rootPath.count > 1, rootPath.hasSuffix("/") {
-                rootPath.removeLast()
-            }
-            for candidate in candidatePaths where
-                candidate == rootPath || candidate.hasPrefix(rootPath + "/")
-            {
-                return true
-            }
-        }
-        return false
+        let resolved = bundleURL.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        let userTemporary = FileManager.default.temporaryDirectory
+            .resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        return resolved.starts(with: userTemporary) || roots.contains { resolved.starts(with: $0) }
     }
 }
 
@@ -143,6 +127,7 @@ enum DailyWallpaperNotificationDelivery: Sendable, Equatable {
     /// The system accepted the notification request. This is the only value
     /// that allows the app to record an occurrence receipt.
     case delivered
+    case withdrawn
     /// The system permission does not allow alerts right now.
     case notAuthorized
     /// The request was rejected. No receipt is recorded. The underlying
@@ -465,7 +450,8 @@ protocol DailyWallpaperNotificationSending: AnyObject {
     /// system's add call remains the authority; this never fabricates success.
     func deliver(
         _ notification: DailyWallpaperNotificationRequest,
-        allowWhenAuthorizationStatusIsStale: Bool
+        allowWhenAuthorizationStatusIsStale: Bool,
+        isStillEnabled: @MainActor () -> Bool
     ) async -> DailyWallpaperNotificationDelivery
 }
 
@@ -537,7 +523,8 @@ final class SystemDailyWallpaperNotificationSender: DailyWallpaperNotificationSe
 
     func deliver(
         _ notification: DailyWallpaperNotificationRequest,
-        allowWhenAuthorizationStatusIsStale: Bool
+        allowWhenAuthorizationStatusIsStale: Bool,
+        isStillEnabled: @MainActor () -> Bool
     ) async -> DailyWallpaperNotificationDelivery {
         if !allowWhenAuthorizationStatusIsStale {
             let settings = await center.notificationSettings()
@@ -552,9 +539,9 @@ final class SystemDailyWallpaperNotificationSender: DailyWallpaperNotificationSe
 
         var preparedAttachment: DailyWallpaperNotificationAttachment?
         if let thumbnailURL = notification.thumbnailURL {
-            let prepared = try? DailyWallpaperNotificationAttachment.prepare(
-                thumbnailURL: thumbnailURL
-            )
+            let prepared = try? await Task.detached {
+                try DailyWallpaperNotificationAttachment.prepare(thumbnailURL: thumbnailURL)
+            }.value
             if let prepared,
                let attachment = try? UNNotificationAttachment(
                    identifier: "daybreak-thumbnail",
@@ -563,27 +550,37 @@ final class SystemDailyWallpaperNotificationSender: DailyWallpaperNotificationSe
                ) {
                 content.attachments = [attachment]
                 preparedAttachment = prepared
-            } else {
-                prepared?.cleanUp()
+            } else if let prepared {
+                await Task.detached { prepared.cleanUp() }.value
             }
         }
-        defer { preparedAttachment?.cleanUp() }
 
         let request = UNNotificationRequest(
             identifier: "daybreak.daily.\(notification.occurrenceDescription)",
             content: content,
             trigger: nil
         )
+        guard isStillEnabled(), !Task.isCancelled else {
+            if let preparedAttachment {
+                await Task.detached { preparedAttachment.cleanUp() }.value
+            }
+            return .withdrawn
+        }
+        let delivery: DailyWallpaperNotificationDelivery
         do {
             try await center.add(request)
-            return .delivered
+            delivery = .delivered
         } catch {
             let failure = DailyWallpaperNotificationFailure(error)
             Self.logger.error(
                 "add rejected domain=\(failure.domain, privacy: .public) code=\(failure.code, privacy: .public)"
             )
-            return .failed(failure)
+            delivery = .failed(failure)
         }
+        if let preparedAttachment {
+            await Task.detached { preparedAttachment.cleanUp() }.value
+        }
+        return delivery
     }
 }
 
@@ -1000,6 +997,7 @@ final class DailyNotificationController {
         defer { isDelivering = false }
 
         let status = await sender.authorizationStatus()
+        guard isEnabled, !Task.isCancelled else { return }
         // A grant can be reported before `notificationSettings` catches up.
         // Trust the successful request's Bool for this transient state, but
         // never override a definitive denial. The system `add` call below is
@@ -1036,8 +1034,11 @@ final class DailyNotificationController {
 
         switch await sender.deliver(
             request,
-            allowWhenAuthorizationStatusIsStale: allowStaleAuthorization
+            allowWhenAuthorizationStatusIsStale: allowStaleAuthorization,
+            isStillEnabled: { self.isEnabled }
         ) {
+        case .withdrawn:
+            return
         case .delivered:
             hasConfirmedAuthorizationGrant = true
             let deliveredReceipt = DailyWallpaperNotificationReceipt(

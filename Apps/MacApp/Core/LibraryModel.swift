@@ -13,11 +13,15 @@ import Observation
 /// uses the same ImageIO downsampling rules with a larger bounded cache.
 actor LibraryImageLoader {
     private var cache: [String: DecodedImage] = [:]
+    private var costs: [String: Int] = [:]
+    private var totalCost = 0
     private var insertionOrder: [String] = []
     private let maximumEntries: Int
+    private let maximumBytes: Int
 
-    init(maximumEntries: Int = 64) {
+    init(maximumEntries: Int = 64, maximumBytes: Int = 128 * 1024 * 1024) {
         self.maximumEntries = max(8, maximumEntries)
+        self.maximumBytes = max(0, maximumBytes)
     }
 
     func image(at url: URL, maxPixelSize: Int) throws -> DecodedImage {
@@ -63,18 +67,20 @@ actor LibraryImageLoader {
             pixelWidth: cgImage.width,
             pixelHeight: cgImage.height
         )
-        insert(decoded, for: key)
+        insert(decoded, for: key, cost: cgImage.bytesPerRow * cgImage.height)
         return decoded
     }
 
-    private func insert(_ image: DecodedImage, for key: String) {
-        if cache[key] == nil {
-            insertionOrder.append(key)
-        }
+    private func insert(_ image: DecodedImage, for key: String, cost: Int) {
+        guard cost <= maximumBytes else { return }
+        insertionOrder.append(key)
         cache[key] = image
-        while insertionOrder.count > maximumEntries {
+        costs[key] = cost
+        totalCost += cost
+        while insertionOrder.count > maximumEntries || totalCost > maximumBytes {
             let oldest = insertionOrder.removeFirst()
             cache[oldest] = nil
+            totalCost -= costs.removeValue(forKey: oldest) ?? 0
         }
     }
 }
@@ -163,19 +169,24 @@ final class LibraryModel {
     private(set) var market: Market
     private(set) var availableMarkets: [Market] = []
     private(set) var monthKey: LibraryMonthKey
-    private(set) var scope: LibraryScope = .all
+    private(set) var scope: LibraryScope = .all { didSet { updateVisibleGallery() } }
     private(set) var searchQuery = ""
     private(set) var searchFilter: LibrarySearchFilter = .allMarkets
     private(set) var searchMarket: Market?
     private(set) var searchFavoritesOnly = false
     private(set) var searchYear: Int?
-    private(set) var originalsOnly = false
-    private(set) var verifiedOriginalIDs: Set<WallpaperID> = []
+    private(set) var originalsOnly = false { didSet { updateVisibleGallery() } }
+    private(set) var verifiedOriginalIDs: Set<WallpaperID> = [] { didSet { updateVisibleGallery() } }
     private(set) var isVerifyingOriginals = false
     private(set) var searchState: LibrarySearchState = .idle
-    private(set) var searchResults: [TimelineSearchResult] = []
+    private(set) var searchResults: [TimelineSearchResult] = [] {
+        didSet { searchResultGroups = LibrarySearchResultGroup.groups(from: searchResults) }
+    }
+    private(set) var searchResultGroups: [LibrarySearchResultGroup] = []
     private(set) var month: TimelineMonth?
-    private(set) var galleryItems: [LibraryGalleryItem] = []
+    private(set) var galleryItems: [LibraryGalleryItem] = [] { didSet { updateVisibleGallery() } }
+    private(set) var visibleGalleryItems: [LibraryGalleryItem] = []
+    private(set) var gallerySections: [LibraryGallerySection] = []
     private(set) var selectedDate: LocalDate?
     private(set) var selection: LibrarySelection?
     private(set) var loadState: LibraryLoadState = .idle
@@ -196,11 +207,12 @@ final class LibraryModel {
     @ObservationIgnored private let noteSyncActivity: @MainActor () -> Void
     @ObservationIgnored private let favoritesDidChange: @MainActor () async -> Void
     @ObservationIgnored private let imageLoader = LibraryImageLoader()
-    @ObservationIgnored private var snapshot: RepositorySnapshot?
+    @ObservationIgnored private(set) var snapshot: RepositorySnapshot?
+    @ObservationIgnored private var availableThumbnailIDs: Set<WallpaperID> = []
     @ObservationIgnored private var searchSelectionKey: OccurrenceKey?
     @ObservationIgnored private var searchSelectionWallpaperID: WallpaperID?
     @ObservationIgnored private var timelineSearchIndex: TimelineSearchIndex?
-    @ObservationIgnored private var timelineSearchIndexTask: Task<TimelineSearchIndex, Never>?
+    @ObservationIgnored private var timelineSearchIndexTask: Task<TimelineSearchIndex, Error>?
     @ObservationIgnored private var searchIndexSnapshotVersion: Int?
     @ObservationIgnored private var searchIndexBuildVersion: Int?
     @ObservationIgnored private(set) var searchSnapshotVersion = 0
@@ -344,7 +356,7 @@ final class LibraryModel {
             do {
                 try await Task.sleep(for: .milliseconds(250))
                 guard let self else { return }
-                let index = await self.searchIndex(for: snapshot, version: snapshotVersion)
+                let index = try await self.searchIndex(for: snapshot, version: snapshotVersion)
                 try Task.checkCancellation()
                 guard self.searchGeneration == token,
                       self.searchSnapshotVersion == snapshotVersion
@@ -372,18 +384,18 @@ final class LibraryModel {
     private func searchIndex(
         for snapshot: RepositorySnapshot,
         version: Int
-    ) async -> TimelineSearchIndex {
+    ) async throws -> TimelineSearchIndex {
         if let timelineSearchIndex, searchIndexSnapshotVersion == version {
             return timelineSearchIndex
         }
         if searchIndexBuildVersion != version || timelineSearchIndexTask == nil {
             searchIndexBuildVersion = version
             timelineSearchIndexTask = Task.detached(priority: .userInitiated) {
-                TimelineSearchIndex(snapshot: snapshot)
+                try TimelineSearchIndex(cancellableSnapshot: snapshot)
             }
         }
         let buildTask = timelineSearchIndexTask!
-        let index = await buildTask.value
+        let index = try await buildTask.value
         guard searchSnapshotVersion == version else { return index }
         timelineSearchIndex = index
         searchIndexSnapshotVersion = version
@@ -395,7 +407,7 @@ final class LibraryModel {
     /// Fields consumed by TimelineSearchIndex, including the source records
     /// retained in each TimelineSearchResult. Asset revisions are separate:
     /// they refresh the image view without rebuilding this index.
-    private static func searchInputsChanged(
+    nonisolated private static func searchInputsChanged(
         from previous: RepositorySnapshot?,
         to current: RepositorySnapshot
     ) -> Bool {
@@ -407,7 +419,7 @@ final class LibraryModel {
             || previous.favoriteWallpaperIDs != current.favoriteWallpaperIDs
     }
 
-    private static func sameSearchResources(
+    nonisolated private static func sameSearchResources(
         _ lhs: [CachedImageAsset], _ rhs: [CachedImageAsset]
     ) -> Bool {
         lhs.elementsEqual(rhs) {
@@ -445,17 +457,17 @@ final class LibraryModel {
     /// image once (its newest occurrence) so the displayed collection matches
     /// the deduplicated favorite-image count instead of repeating the same
     /// image for every date it appeared on.
-    var visibleGalleryItems: [LibraryGalleryItem] {
+    private func updateVisibleGallery() {
         let items = originalsOnly ? galleryItems.filter { verifiedOriginalIDs.contains($0.wallpaperID) } : galleryItems
-        guard scope == .favorites else { return items }
-        var seen: Set<WallpaperID> = []
-        return items.filter { item in
-            item.isFavorite && seen.insert(item.wallpaperID).inserted
+        if scope == .favorites {
+            var seen: Set<WallpaperID> = []
+            visibleGalleryItems = items.filter { item in
+                item.isFavorite && seen.insert(item.wallpaperID).inserted
+            }
+        } else {
+            visibleGalleryItems = items
         }
-    }
-
-    var gallerySections: [LibraryGallerySection] {
-        LibraryGallerySection.sections(from: visibleGalleryItems)
+        gallerySections = LibraryGallerySection.sections(from: visibleGalleryItems)
     }
 
     var isShowingCurrentMonth: Bool {
@@ -484,14 +496,14 @@ final class LibraryModel {
 
     // MARK: Loading
 
-    func load() async {
+    func load(onAppearance: Bool = false) async {
         while let task = reloadTask {
             await task.value
         }
         // The active reveal performs its own fresh reload. Starting an
         // ordinary appearance reload here would invalidate that request.
         guard activeRevealID == nil else { return }
-        await performReload()
+        await performReload(onAppearance: onAppearance)
     }
 
     func reload() async {
@@ -535,6 +547,7 @@ final class LibraryModel {
         generation += 1
         invalidateSearchIndex(restartSearch: false)
         snapshot = nil
+        availableThumbnailIDs = []
         galleryItems = []
         month = nil
         selection = nil
@@ -542,7 +555,7 @@ final class LibraryModel {
         loadState = .loading
     }
 
-    private func performReload() async {
+    private func performReload(onAppearance: Bool = false) async {
         guard !Task.isCancelled else { return }
 
         generation += 1
@@ -557,6 +570,7 @@ final class LibraryModel {
 
         let profile = BingMarketProfile.profile(for: market)
         let today = profile.flatMap { LocalDate(date: now(), timeZone: $0.timeZone) }
+        let canReuse = onAppearance && loadState == .ready && asOf == today && !isLoadingSelection
         asOf = today
         if let today,
            monthKey > LibraryMonthKey(containing: today),
@@ -569,30 +583,52 @@ final class LibraryModel {
             let snapshot = await repository.snapshot()
             try Task.checkCancellation()
             guard token == generation else { return }
-            let searchInputsChanged = Self.searchInputsChanged(from: self.snapshot, to: snapshot)
-            let searchResourcesChanged = self.snapshot.map {
-                !Self.sameSearchResources($0.assets, snapshot.assets)
-                    || !Self.sameSearchResources($0.missingAssets, snapshot.missingAssets)
-            } ?? false
+            let previous = self.snapshot
+            let selectedMarket = market
+            let key = monthKey
+            if canReuse {
+                let unchanged = await Task.detached(priority: .userInitiated) { previous == snapshot }.value
+                try Task.checkCancellation()
+                guard token == generation, !unchanged else { return }
+            }
+            let derived = try await Task.detached(priority: .userInitiated) {
+                let inputsChanged = Self.searchInputsChanged(from: previous, to: snapshot)
+                let resourcesChanged = !inputsChanged && (previous.map {
+                    !Self.sameSearchResources($0.assets, snapshot.assets)
+                        || !Self.sameSearchResources($0.missingAssets, snapshot.missingAssets)
+                } ?? false)
+                let month = try today.map {
+                    try TimelineBuilder.month(
+                        year: key.year, month: key.month, market: selectedMarket, asOf: $0, snapshot: snapshot
+                    )
+                }
+                return (
+                    markets: LibraryMarketBuilder.availableMarkets(snapshot: snapshot),
+                    gallery: LibraryGalleryBuilder.items(snapshot: snapshot, market: selectedMarket),
+                    thumbnails: snapshot.availableThumbnailIDs,
+                    month: month, inputsChanged: inputsChanged, resourcesChanged: resourcesChanged
+                )
+            }.value
+            try Task.checkCancellation()
+            guard token == generation else { return }
             self.snapshot = snapshot
-            availableMarkets = LibraryMarketBuilder.availableMarkets(snapshot: snapshot)
-            galleryItems = LibraryGalleryBuilder.items(snapshot: snapshot, market: market)
+            availableMarkets = derived.markets
+            galleryItems = derived.gallery
+            availableThumbnailIDs = derived.thumbnails
             if originalsOnly { verifyOriginals() }
-            if searchInputsChanged {
+            if derived.inputsChanged {
                 invalidateSearchIndex()
-            } else if searchResourcesChanged && hasSearchQuery {
+            } else if derived.resourcesChanged && hasSearchQuery {
                 // The search view loads images in a task keyed by wallpaper ID.
                 // Re-running the query remounts those rows when the asset
                 // revision changes, while retaining the text index and version.
                 scheduleSearch()
             }
             if let today {
-                month = try TimelineBuilder.month(
-                    year: monthKey.year,
-                    month: monthKey.month,
-                    market: market,
-                    asOf: today,
-                    snapshot: snapshot
+                // Navigation can change the selected month while the snapshot builds.
+                month = monthKey == key ? derived.month : try TimelineBuilder.month(
+                    year: monthKey.year, month: monthKey.month,
+                    market: market, asOf: today, snapshot: snapshot
                 )
                 loadState = .ready
             } else {
@@ -980,9 +1016,9 @@ final class LibraryModel {
         errorMessage = nil
         defer { isUpdatingFavorite = false }
 
-        let wasFavorite = snapshot?.favoriteWallpaperIDs.contains(wallpaperID) ?? false
         do {
             let repository = service.repository
+            let wasFavorite = await repository.favoriteWallpaperIDs().contains(wallpaperID)
             let changed = try await repository.setFavorite(
                 wallpaperID,
                 isFavorite: !wasFavorite
@@ -1029,7 +1065,7 @@ final class LibraryModel {
         for wallpaperID: WallpaperID,
         maxPixelSize: Int = 480
     ) async -> NSImage? {
-        guard snapshot?.availableThumbnailIDs.contains(wallpaperID) == true else { return nil }
+        guard availableThumbnailIDs.contains(wallpaperID) else { return nil }
         return await image(at: await thumbnailURL(for: wallpaperID), maxPixelSize: maxPixelSize)
     }
 

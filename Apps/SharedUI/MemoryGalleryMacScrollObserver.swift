@@ -36,6 +36,7 @@ struct MemoryGalleryMacScrollObserver: NSViewRepresentable {
         private var onOffset: (@MainActor (CGFloat) -> Void)?
         private weak var observedClipView: NSClipView?
         private var reportScheduled = false
+        private var lastReportedOffset: CGFloat?
 
         func update(request: Request, onOffset: @escaping @MainActor (CGFloat) -> Void) {
             if self.request != request {
@@ -65,6 +66,7 @@ struct MemoryGalleryMacScrollObserver: NSViewRepresentable {
         func stopObserving() {
             NotificationCenter.default.removeObserver(self)
             observedClipView = nil
+            lastReportedOffset = nil
             onOffset = nil
         }
 
@@ -74,6 +76,7 @@ struct MemoryGalleryMacScrollObserver: NSViewRepresentable {
             guard clipView !== observedClipView else { return }
             NotificationCenter.default.removeObserver(self)
             observedClipView = clipView
+            lastReportedOffset = nil
             guard let clipView, let scrollView else { return }
             needsPosition = true
             clipView.postsBoundsChangedNotifications = true
@@ -131,7 +134,10 @@ struct MemoryGalleryMacScrollObserver: NSViewRepresentable {
                     self.needsPosition = false
                     self.center(index: request.index, request: request, in: clipView)
                 }
-                self.onOffset?(self.offset(in: clipView, stride: request.stride))
+                let offset = self.offset(in: clipView, stride: request.stride)
+                guard offset.isFinite, self.lastReportedOffset != offset else { return }
+                self.lastReportedOffset = offset
+                self.onOffset?(offset)
             }
         }
     }

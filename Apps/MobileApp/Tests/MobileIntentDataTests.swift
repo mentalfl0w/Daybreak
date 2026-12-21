@@ -211,6 +211,36 @@ struct MobileIntentDataTests {
         }
 
         _ = try await store.setFavorite(today.wallpaperID, isFavorite: true)
+        _ = try await store.setFavorite(MobileSyntheticFixture.fernID, isFavorite: true)
+
+        let latestFavorite = try await service.prepareIntentImage(
+            .latestFavorite,
+            variant: .thumbnail,
+            allowNetwork: false
+        )
+        defer { try? FileManager.default.removeItem(at: latestFavorite.fileURL) }
+        #expect(latestFavorite.wallpaperID == today.wallpaperID)
+        #expect(latestFavorite.sourceDate == today.key.localDate)
+
+        let selectedFavorite = try await service.prepareIntentImage(
+            .favorite(MobileSyntheticFixture.fernID),
+            variant: .thumbnail,
+            allowNetwork: false
+        )
+        defer { try? FileManager.default.removeItem(at: selectedFavorite.fileURL) }
+        #expect(selectedFavorite.wallpaperID == MobileSyntheticFixture.fernID)
+
+        _ = try await store.setFavorite(MobileSyntheticFixture.fernID, isFavorite: false)
+        do {
+            _ = try await service.prepareIntentImage(
+                .favorite(MobileSyntheticFixture.fernID),
+                variant: .thumbnail,
+                allowNetwork: false
+            )
+            Issue.record("Non-favorite unexpectedly succeeded")
+        } catch let error as MobileStoreError {
+            #expect(error == .noFavorites)
+        }
 
         let favorite = try await service.prepareIntentImage(
             .randomFavorite,

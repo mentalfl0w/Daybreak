@@ -5,6 +5,40 @@ import Testing
 
 @Suite("Mobile store cache settings")
 struct MobileStoreCacheTests {
+    @Test("Cancelling historical backfill keeps the visible day available to Shortcuts")
+    @MainActor
+    func cancelledBackfillRetainsCurrentSelection() async throws {
+        let environment = MobileTestDefaults()
+        let directory = MobileSyntheticFixture.temporaryDirectory("CancelledBackfill")
+        defer {
+            environment.cleanUp()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var settings = MobileSettings()
+        settings.marketPreference = .market(.zhCN)
+        environment.settingsStore.save(settings)
+        let transport = MobileSyntheticTransport(
+            archive: MobileSyntheticFixture.archiveData,
+            stories: MobileSyntheticFixture.storyData,
+            image: MobileSyntheticFixture.syntheticPNG,
+            mode: .cancelHistoricalImage
+        )
+        let provider = MobileSyntheticFixture.makeProvider(transport: transport)
+        let store = MobileStore(
+            directory: directory,
+            settingsStore: environment.settingsStore,
+            defaults: environment.defaults,
+            now: { MobileSyntheticFixture.refreshNow },
+            providerFactory: { _ in provider }
+        )
+        await store.refreshToday()
+        let today = try #require(store.today)
+        #expect(today.wallpaperID == MobileSyntheticFixture.owlID)
+        #expect(await transport.counts().images == 2)
+        #expect(environment.selectionStore.loadCurrentSelection() == today.key)
+        #expect(store.lastError == nil)
+    }
+
     @Test("capacity changes persist, evict and preserve favorite originals")
     @MainActor
     func capacityAppliesImmediately() async throws {

@@ -1120,7 +1120,8 @@ private final class DeniedNotificationSender: DailyWallpaperNotificationSending 
 
     func deliver(
         _ notification: DailyWallpaperNotificationRequest,
-        allowWhenAuthorizationStatusIsStale: Bool
+        allowWhenAuthorizationStatusIsStale: Bool,
+        isStillEnabled: @MainActor () -> Bool
     ) async -> DailyWallpaperNotificationDelivery {
         .notAuthorized
     }
@@ -1755,7 +1756,7 @@ struct AppModelRequestCancellationTests {
         imageID: String,
         storeOriginal: Bool,
         sourceDate: LocalDate? = nil
-    ) async throws -> (AppModel, URL) {
+    ) async throws -> (AppModel, URL?) {
         let transport = GatedBingTransport(
             archiveGate: nil,
             imageGate: nil,
@@ -1784,9 +1785,10 @@ struct AppModelRequestCancellationTests {
             integration: integration,
             service: service
         )
-        let originalURL = URL(
-            string: "https://www.bing.com/th?id=synthetic-\(imageID)"
-        )!
+        let originalURL = await service.repository.assetURL(
+            kind: .original,
+            for: WallpaperID(source: .bing, sourceImageID: imageID)
+        )
         return (model, originalURL)
     }
 
@@ -1808,13 +1810,15 @@ struct AppModelRequestCancellationTests {
         integration.displays = [Self.displayA]
         integration.adoptionCandidateDisplayIDs = [Self.displayB.id]
         integration.adoptionOutcome = enabledOutcome()
-        let (model, originalURL) = try await makeTopologyModel(
+        let (model, storedURL) = try await makeTopologyModel(
             directory: directory,
             defaults: defaults,
             integration: integration,
             imageID: "topology",
             storeOriginal: true
         )
+        let originalURL = try #require(storedURL)
+        #expect(originalURL.isFileURL)
 
         model.start()
         #expect(await waitUntil {
