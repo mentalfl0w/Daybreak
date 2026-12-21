@@ -204,7 +204,6 @@ struct AppShell: View {
         TodayView(
             model: model,
             library: library,
-            recap: recap,
             isInformationPanelExpanded: $isTodayDrawerExpanded,
             readingAnchor: $todayReadingAnchor,
             onOpenHistory: { item in
@@ -294,12 +293,15 @@ struct AppShell: View {
                 noteSyncActivity: model.noteSyncActivity
             )
             recap = archive
-            await archive.load()
             library = LibraryModel(
                 service: service,
                 market: model.market,
                 noteSyncActivity: model.noteSyncActivity,
-                favoritesDidChange: { await archive.reload() }
+                favoritesDidChange: { [selection = $selection] in
+                    if selection.wrappedValue == .library {
+                        await archive.reload()
+                    }
+                }
             )
             storage = StorageScreenModel(
                 repository: service.repository,
@@ -311,7 +313,7 @@ struct AppShell: View {
                     // A cleanup can finish after the user has returned to Timeline.
                     guard selection.wrappedValue == .library else { return }
                     await library?.reload()
-                    await recap?.reload()
+                    await recap?.reload(using: library?.snapshot)
                 }
             )
             if let item = pendingHistoryPhoto, let key = item.occurrenceID {
@@ -347,7 +349,7 @@ struct AppShell: View {
             Task {
                 if selection == .library {
                     await library?.reload()
-                    await recap?.reload()
+                    await recap?.reload(using: library?.snapshot)
                 } else if selection == .settings, settingsSection == .storage {
                     await storage?.reload()
                 }
@@ -364,8 +366,8 @@ struct AppShell: View {
             library?.dismissMessages()
             Task {
                 if selection == .library {
-                    await recap?.reload()
                     await library?.reload()
+                    await recap?.reload(using: library?.snapshot)
                 } else if selection == .settings, settingsSection == .storage {
                     await storage?.reload()
                 }

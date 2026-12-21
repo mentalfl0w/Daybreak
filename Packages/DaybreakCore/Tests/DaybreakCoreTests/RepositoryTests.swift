@@ -182,6 +182,77 @@ private struct LegacyRepositoryIndex: Encodable {
 // MARK: - Tests
 
 struct RepositoryTests {
+    @Test func dailyArchiveIsAtomicAndDayReadsPreserveStoryEvidence() async throws {
+        let directory = try RepositoryFixture.makeDirectory()
+        defer { RepositoryFixture.remove(directory) }
+        let repository = try WallpaperRepository(directory: directory)
+        let day = "2026-11-20"
+        let current = RepositoryFixture.occurrence(day, imageID: "current")
+        let future = RepositoryFixture.occurrence("2026-11-23", imageID: "future")
+        let other = RepositoryFixture.occurrence(day, market: .enUS, imageID: "other")
+        let previousStory = RepositoryFixture.story("2026-11-19", imageID: "old")
+        try await repository.upsertOccurrences([future, other])
+        try await repository.upsertStories([previousStory])
+        let before = await repository.snapshot()
+        let archive = BingArchiveSnapshot(
+            market: .zhCN, endpoint: URL(string: "https://example.invalid/fixture")!,
+            fetchedAt: RepositoryFixture.fetchedAt,
+            entries: [BingArchiveEntry(
+                occurrence: current, metadata: RepositoryFixture.metadata(day, imageID: "current"),
+                identityEvidence: .imageURLSlug, imageCandidates: []
+            )], diagnostics: []
+        )
+        let conflict = RepositoryFixture.story("2026-11-19", imageID: "old", body: "Conflict")
+        await #expect(throws: RepositoryError.self) {
+            try await repository.upsertDailyArchive(archive, stories: [conflict])
+        }
+        #expect(await repository.snapshot() == before)
+        try await repository.upsertDailyArchive(archive, stories: [])
+        let fallback = try #require(await repository.todaySnapshot(
+            market: .zhCN, through: RepositoryFixture.date("2026-11-21")
+        ))
+        #expect(fallback.occurrences == [current])
+        #expect(fallback.storyMatch(for: current.id) == .unmatched(.dateMismatch(candidateDate: previousStory.date)))
+        let story = RepositoryFixture.story(day, imageID: "current")
+        try await repository.upsertDailyArchive(archive, stories: [story])
+        let reopened = try WallpaperRepository(directory: directory)
+        let detail = try #require(await reopened.daySnapshot(for: current.id))
+        #expect(detail.wallpapers == archive.wallpapers)
+        #expect(detail.metadata == archive.metadataRecords)
+        #expect(detail.storyMatch(for: current.id) == .matched(story, evidence: .imageIdentityMarketAndDate))
+        #expect(await reopened.todaySnapshot(market: .jaJP, through: current.localDate) == nil)
+    }
+
+    @Test func repeatedReadsSeeFileChangesLiveProtectionAndReplacementPaths() async throws {
+        let directory = try RepositoryFixture.makeDirectory()
+        defer { RepositoryFixture.remove(directory) }
+        let repository = try WallpaperRepository(directory: directory)
+        let occurrence = RepositoryFixture.occurrence("2026-11-20", imageID: "current")
+        let id = occurrence.wallpaperID
+        try await repository.upsertOccurrences([occurrence])
+        try await repository.setPinned(occurrence, isPinned: true)
+        try await repository.setFavorite(id, isFavorite: true)
+        let asset = try await repository.storeAsset(Data([1, 2]), kind: .original, for: id, fileExtension: "jpg")
+        let url = try #require(await repository.assetURL(for: asset))
+        let alias = directory.appendingPathComponent("link.jpg")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: url)
+        #expect(await repository.appliedWallpaperIDs(forAssetURLs: [alias, url]) == [alias: id, url: id])
+        let first = await repository.snapshot()
+        #expect(first.missingAssets.isEmpty)
+        try FileManager.default.removeItem(at: url)
+        try await repository.replaceAppliedWallpapers([id])
+        let second = await repository.snapshot()
+        #expect(second.missingAssets == [asset])
+        #expect(second.storageUsage.missingAssetCount == 1)
+        #expect(second.protectionByWallpaperID[id] == [.favorite, .pinnedDate, .currentlyApplied])
+        #expect(first.protectionByWallpaperID[id] == [.favorite, .pinnedDate])
+        try Data([1, 2]).write(to: url)
+        #expect(await repository.snapshot().missingAssets.isEmpty)
+        let replacement = try await repository.storeAsset(Data([3]), kind: .original, for: id, fileExtension: "jpg")
+        let newURL = try #require(await repository.assetURL(for: replacement))
+        #expect(await repository.appliedWallpaperIDs(forAssetURLs: [url, newURL]) == [newURL: id])
+        #expect(await repository.snapshot().assets == [replacement])
+    }
     @Test func version192ArchiveSurvivesTwoOfflineOpens() async throws {
         let directory = try RepositoryFixture.makeDirectory()
         defer { RepositoryFixture.remove(directory) }
@@ -694,6 +765,34 @@ struct RepositoryTests {
         #expect(snapshot.asset(kind: .original, for: a) == nil)
         #expect(snapshot.asset(kind: .original, for: b) != nil)
         #expect(snapshot.asset(kind: .original, for: c) != nil)
+    }
+
+    @Test func evictionRechecksReplacedAssetsAndReducedLimits() async throws {
+        let directory = try RepositoryFixture.makeDirectory()
+        defer { RepositoryFixture.remove(directory) }
+        let repository = try WallpaperRepository(directory: directory)
+        let image = RepositoryFixture.image("resized")
+        let limits = CacheLimits(thumbnailBytes: 4, originalBytes: 6)
+        for kind in [AssetKind.thumbnail, .original] {
+            try await repository.storeAsset(
+                Data(repeating: 1, count: 4), kind: kind, for: image, fileExtension: "jpg"
+            )
+        }
+        let initial = try await repository.evictLeastRecentlyUsed(limits: limits)
+        #expect(initial.originalBytesAfter == 4)
+        #expect(initial.thumbnailBytesAfter == 4)
+        try await repository.storeAsset(
+            Data(repeating: 2, count: 7), kind: .original, for: image, fileExtension: "jpg"
+        )
+        let replaced = try await repository.evictLeastRecentlyUsed(limits: limits)
+        #expect(replaced.evictedAssets.map(\.kind) == [.original])
+        #expect(replaced.originalBytesAfter == 0)
+        #expect(replaced.thumbnailBytesAfter == 4)
+        let reduced = try await repository.evictLeastRecentlyUsed(
+            limits: CacheLimits(thumbnailBytes: 3, originalBytes: 6)
+        )
+        #expect(reduced.evictedAssets.map(\.kind) == [.thumbnail])
+        #expect(reduced.thumbnailBytesAfter == 0)
     }
 
     @Test func markAssetAccessedChangesLRUOrder() async throws {

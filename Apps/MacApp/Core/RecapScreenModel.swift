@@ -179,10 +179,14 @@ final class RecapScreenModel {
 
     private var didInitializeSelection = false
     private var loadToken = 0
+    private var loadedMarket: Market?
+    private var loadedMonth: LibraryMonthKey?
+    private var loadedAsOf: LocalDate?
     private var thumbnailURLs: [WallpaperID: URL] = [:]
     private var originalURLs: [WallpaperID: URL] = [:]
     private var wallpapersByID: [WallpaperID: WallpaperRecord] = [:]
     private var metadataByKey: [OccurrenceKey: WallpaperMetadataRecord] = [:]
+    private var pinnedWallpaperIDs: Set<WallpaperID> = []
 
     init(
         repository: WallpaperRepository,
@@ -266,18 +270,32 @@ final class RecapScreenModel {
     /// Refreshes every recap window from the shared
     /// repository. A newer selection invalidates older in-flight results.
     func reload() async {
+        await reload(using: nil)
+    }
+
+    func reload(using suppliedSnapshot: RepositorySnapshot?, includeYear: Bool = true) async {
         loadToken += 1
         let token = loadToken
         isLoading = true
         loadError = nil
+        defer {
+            if token == loadToken { isLoading = false }
+        }
 
         do {
-            let snapshot = await repository.snapshot()
+            let snapshot: RepositorySnapshot
+            if let suppliedSnapshot {
+                snapshot = suppliedSnapshot
+            } else {
+                snapshot = await repository.snapshot()
+            }
+            guard !Task.isCancelled else { throw CancellationError() }
             guard let asOf = currentAsOf(snapshot: snapshot) else {
                 throw RecapScreenError.clockUnavailable
             }
             guard token == loadToken else { return }
 
+            let sameDay = loadedAsOf == asOf
             self.asOf = asOf
             if !didInitializeSelection {
                 selectedYear = asOf.year
@@ -288,30 +306,55 @@ final class RecapScreenModel {
             }
 
             let markets: Set<Market>? = marketFilter.map { Set([$0]) }
-            let service = RecapService(
-                snapshotProvider: RecapFrozenSnapshotProvider(snapshot: snapshot)
-            )
-            let monthly = try await service.monthlyRecap(
-                year: selectedYear,
-                month: selectedMonth,
-                asOf: asOf,
-                markets: markets
-            )
-            let yearly = try await service.yearlyRecap(
-                year: selectedYear,
-                asOf: asOf,
-                markets: markets
-            )
-            let favorites = try await service.favoriteRecap(
-                asOf: asOf,
-                markets: markets
-            )
+            let year = selectedYear
+            let month = selectedMonth
+            let root = repository.directory
+            let key = LibraryMonthKey(year: year, month: month)
+            let previous = self.snapshot
+            let sameWindow = sameDay && loadedMarket == marketFilter && loadedMonth == key
+            let hasRequiredData = !includeYear || yearlyRecap != nil
+            let task = Task.detached(priority: .userInitiated) {
+                () async throws -> (MonthlyRecap, YearlyRecap?, FavoriteRecap, Presentation?)? in
+                let sameSnapshot = previous == snapshot
+                if sameSnapshot && sameWindow && hasRequiredData { return nil }
+                try Task.checkCancellation()
+                let service = RecapService(
+                    snapshotProvider: RecapFrozenSnapshotProvider(snapshot: snapshot)
+                )
+                let monthly = try await service.monthlyRecap(
+                    year: year, month: month, asOf: asOf, markets: markets
+                )
+                try Task.checkCancellation()
+                let yearly = includeYear ? try await service.yearlyRecap(
+                    year: year, asOf: asOf, markets: markets
+                ) : nil
+                try Task.checkCancellation()
+                let favorites = try await service.favoriteRecap(asOf: asOf, markets: markets)
+                try Task.checkCancellation()
+                let presentation = sameSnapshot ? nil : Presentation(snapshot: snapshot, root: root)
+                return (monthly, yearly, favorites, presentation)
+            }
+            let result = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
 
-            guard token == loadToken else { return }
-            self.monthlyRecap = monthly
-            self.yearlyRecap = yearly
-            self.favoriteRecap = favorites
-            applySnapshot(snapshot)
+            guard token == loadToken, !Task.isCancelled, let result else { return }
+            loadedMarket = marketFilter
+            loadedMonth = key
+            loadedAsOf = asOf
+            self.monthlyRecap = result.0
+            self.yearlyRecap = result.1
+            self.favoriteRecap = result.2
+            if let presentation = result.3 {
+                self.snapshot = snapshot
+                pinnedWallpaperIDs = presentation.pinned
+                wallpapersByID = presentation.wallpapers
+                metadataByKey = presentation.metadata
+                thumbnailURLs = presentation.thumbnails
+                originalURLs = presentation.originals
+            }
         } catch is CancellationError {
             // Keep the previously presented data.
         } catch {
@@ -319,9 +362,6 @@ final class RecapScreenModel {
             loadError = Self.loadDescription(error)
         }
 
-        if token == loadToken {
-            isLoading = false
-        }
     }
 
     // MARK: Navigation
@@ -392,17 +432,23 @@ final class RecapScreenModel {
     }
 
     func openMonth(year: Int, month: Int) async {
+        await openMonth(year: year, month: month, using: nil)
+    }
+
+    func openMonth(year: Int, month: Int, using snapshot: RepositorySnapshot?, includeYear: Bool = true) async {
         guard (1...12).contains(month), year > 0 else { return }
         section = .monthly
         selectedYear = year
         selectedMonth = month
-        await reload()
+        didInitializeSelection = true
+        await reload(using: snapshot, includeYear: includeYear)
     }
 
     func openYear(_ year: Int) async {
         guard year > 0 else { return }
         section = .yearly
         selectedYear = year
+        didInitializeSelection = true
         await reload()
     }
 
@@ -508,7 +554,12 @@ final class RecapScreenModel {
     }
 
     func protectionReasons(for wallpaperID: WallpaperID) -> Set<PinReason> {
-        snapshot?.pinReasons(for: wallpaperID) ?? []
+        guard let snapshot else { return [] }
+        var reasons: Set<PinReason> = []
+        if snapshot.favoriteWallpaperIDs.contains(wallpaperID) { reasons.insert(.favorite) }
+        if pinnedWallpaperIDs.contains(wallpaperID) { reasons.insert(.pinnedDate) }
+        if snapshot.appliedWallpapers.contains(wallpaperID) { reasons.insert(.currentlyApplied) }
+        return reasons
     }
 
     func title(for wallpaperID: WallpaperID) -> String? {
@@ -681,42 +732,29 @@ final class RecapScreenModel {
         }
     }
 
-    private func applySnapshot(_ snapshot: RepositorySnapshot) {
-        self.snapshot = snapshot
+    private struct Presentation: Sendable {
+        let pinned: Set<WallpaperID>
+        var wallpapers: [WallpaperID: WallpaperRecord] = [:]
+        var metadata: [OccurrenceKey: WallpaperMetadataRecord] = [:]
+        var thumbnails: [WallpaperID: URL] = [:]
+        var originals: [WallpaperID: URL] = [:]
 
-        wallpapersByID.removeAll(keepingCapacity: true)
-        for record in snapshot.wallpapers {
-            wallpapersByID[record.wallpaperID] = record
-        }
-
-        metadataByKey.removeAll(keepingCapacity: true)
-        for record in snapshot.metadata {
-            metadataByKey[record.key] = record
-        }
-
-        let missingIDs = Set(snapshot.missingAssets.map(\.id))
-        thumbnailURLs.removeAll(keepingCapacity: true)
-        originalURLs.removeAll(keepingCapacity: true)
-        for asset in snapshot.assets where !missingIDs.contains(asset.id) {
-            guard let url = resolvedAssetURL(relativePath: asset.relativePath) else { continue }
-            switch asset.kind {
-            case .thumbnail:
-                thumbnailURLs[asset.wallpaperID] = url
-            case .original:
-                originalURLs[asset.wallpaperID] = url
+        init(snapshot: RepositorySnapshot, root: URL) {
+            pinned = Set(snapshot.pinnedOccurrences.lazy.map(\.wallpaperID))
+            for record in snapshot.wallpapers { wallpapers[record.wallpaperID] = record }
+            for record in snapshot.metadata { metadata[record.key] = record }
+            let missing = Set(snapshot.missingAssets.lazy.map(\.id))
+            let base = root.standardizedFileURL
+            let prefix = base.path.hasSuffix("/") ? base.path : base.path + "/"
+            for asset in snapshot.assets where !missing.contains(asset.id) {
+                let url = base.appendingPathComponent(asset.relativePath).standardizedFileURL
+                guard url.path.hasPrefix(prefix) else { continue }
+                switch asset.kind {
+                case .thumbnail: thumbnails[asset.wallpaperID] = url
+                case .original: originals[asset.wallpaperID] = url
+                }
             }
         }
-
-    }
-
-    /// Pure path resolution; file existence is already reflected by
-    /// `snapshot.missingAssets`, which the repository checks off the main actor.
-    private func resolvedAssetURL(relativePath: String) -> URL? {
-        let root = repository.directory.standardizedFileURL
-        let candidate = root.appendingPathComponent(relativePath).standardizedFileURL
-        let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        guard candidate.path.hasPrefix(rootPath) else { return nil }
-        return candidate
     }
 
     private static func loadDescription(_ error: Error) -> String {

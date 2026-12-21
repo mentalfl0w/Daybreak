@@ -1121,19 +1121,23 @@ struct MacDesktopIntegrationTests {
         let settingsDirectory = root.appendingPathComponent("Settings", isDirectory: true)
         let system = FakeWallpaperSystem(
             screens: [
-                TestFixtures.screenshot(displayA, imageURL: TestFixtures.externalURL("user"))
+                TestFixtures.screenshot(displayA, imageURL: TestFixtures.externalURL("user")),
+                TestFixtures.screenshot(displayB, imageURL: TestFixtures.externalURL("user-b"))
             ]
         )
+        let pointerObserver = FakePointerObserver()
         let integration = makeIntegration(
             directory: settingsDirectory,
             system: system,
-            observer: FakeEventObserver()
+            observer: FakeEventObserver(),
+            pointerObserver: pointerObserver
         )
         await integration.start()
         let preflight = try await integration.prepareWallpaperWrite()
         try await integration.setAutomationEnabled(true, consent: consent(for: preflight))
         #expect(integration.snapshot.automationMode == .automatic)
         #expect(integration.snapshot.writeAccess == .authorized)
+        #expect(pointerObserver.isObserving)
 
         // Replace the settings directory with a regular file so every
         // subsequent save fails deterministically.
@@ -1154,6 +1158,7 @@ struct MacDesktopIntegrationTests {
         #expect(integration.snapshot.automationMode == .readOnly)
         #expect(integration.snapshot.writeAccess == .readOnly)
         #expect(integration.snapshot.lastError != nil)
+        #expect(!pointerObserver.isObserving)
         let calls = await system.appliedCalls()
         #expect(calls.isEmpty)
     }
@@ -2161,6 +2166,64 @@ struct MacDesktopIntegrationTests {
         #expect(integration.snapshot.assignments.first?.wallpaper.imageURL == image)
     }
 
+    @Test("Pointer observation follows automatic mode, topology and lifecycle")
+    func pointerObservationTransitions() async throws {
+        let directory = TestFixtures.temporaryDirectory()
+        let screenA = TestFixtures.screenshot(displayA, imageURL: TestFixtures.externalURL("a"))
+        let screenB = TestFixtures.screenshot(displayB, imageURL: TestFixtures.externalURL("b"))
+        let system = FakeWallpaperSystem(screens: [screenA])
+        let events = FakeEventObserver()
+        let pointer = FakePointerObserver()
+        let integration = makeIntegration(
+            directory: directory,
+            system: system,
+            observer: events,
+            pointerObserver: pointer
+        )
+
+        await integration.start()
+        #expect(!pointer.isObserving)
+        do {
+            try await integration.setAutomationEnabled(true, consent: nil)
+            Issue.record("Enabling automation without consent must fail")
+        } catch {
+            #expect(error as? MacDesktopApplyError == .writePreflightRequired)
+        }
+        #expect(!pointer.isObserving)
+
+        let preflight = try await integration.prepareWallpaperWrite()
+        try await integration.setAutomationEnabled(true, consent: consent(for: preflight))
+        #expect(!pointer.isObserving)
+
+        await system.setScreens([screenA, screenB])
+        events.send(.screenParametersChanged)
+        await waitUntil { pointer.isObserving && integration.snapshot.displays.count == 2 }
+        #expect(pointer.isObserving)
+
+        await system.setScreens([screenA])
+        events.send(.screenParametersChanged)
+        await waitUntil { !pointer.isObserving && integration.snapshot.displays.count == 1 }
+        #expect(!pointer.isObserving)
+
+        await system.setScreens([screenA, screenB])
+        events.send(.screenParametersChanged)
+        await waitUntil { pointer.isObserving && integration.snapshot.displays.count == 2 }
+        #expect(pointer.isObserving)
+
+        integration.stop()
+        #expect(!pointer.isObserving)
+        await integration.start()
+        #expect(pointer.isObserving)
+        try await integration.setAutomationEnabled(false, consent: nil)
+        #expect(!pointer.isObserving)
+
+        integration.stop()
+        await integration.start()
+        #expect(!pointer.isObserving)
+        let calls = await system.appliedCalls()
+        #expect(calls.isEmpty)
+    }
+
     @Test("Pointer tracker fires only on a real display identity change")
     func pointerTrackerOnlyFiresAcrossDisplays() {
         var tracker = MacPointerDisplayTracker()
@@ -2307,6 +2370,7 @@ struct MacDesktopIntegrationTests {
         )
         await integration.start()
         _ = try await integration.prepareWallpaperWrite()
+        #expect(!pointerObserver.isObserving)
 
         pointerObserver.send(MacPointerDisplayChange(
             displayID: displayB,
@@ -2326,7 +2390,8 @@ struct MacDesktopIntegrationTests {
         let image = try TestFixtures.writeImage(in: directory, named: "target.png")
         let system = FakeWallpaperSystem(
             screens: [
-                TestFixtures.screenshot(displayA, imageURL: TestFixtures.externalURL("a"))
+                TestFixtures.screenshot(displayA, imageURL: TestFixtures.externalURL("a")),
+                TestFixtures.screenshot(displayB, imageURL: TestFixtures.externalURL("b"))
             ]
         )
         let observer = FakeEventObserver()

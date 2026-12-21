@@ -101,16 +101,22 @@ private enum FullPhotoImageLoader {
               let cg = decoded.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         return ViewerImage(image: cg)
         #else
-        return await Task.detached(priority: .userInitiated) {
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+        let task = Task.detached(priority: .userInitiated) { () -> ViewerImage? in
+            guard !Task.isCancelled,
+                  let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
                   let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
                     kCGImageSourceThumbnailMaxPixelSize: max(128, min(maxPixels, 8192)),
                     kCGImageSourceShouldCacheImmediately: true
                   ] as CFDictionary) else { return nil }
-            return ViewerImage(image: image)
-        }.value
+            return Task.isCancelled ? nil : ViewerImage(image: image)
+        }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
         #endif
     }
 }

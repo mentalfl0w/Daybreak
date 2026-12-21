@@ -599,6 +599,35 @@ private final class TimelineFakeStore: TimelineDataStore {
 @Suite("Timeline model navigation")
 @MainActor
 struct TimelineModelTests {
+    @Test("Asset-only refresh preserves search and favorite changes invalidate it")
+    func searchRefreshDependencies() async throws {
+        let id = WallpaperID(source: .bing, sourceImageID: "B")
+        let store = TimelineFakeStore(snapshot: timelineSnapshot())
+        let model = TimelineModel(store: store, now: timelineNow)
+        await model.load()
+        let before = try await model.search(query: "ZH B", scope: .all)
+        let revision = model.searchSnapshotRevision
+
+        let asset = CachedImageAsset(
+            wallpaperID: id, kind: .thumbnail, relativePath: "b.jpg",
+            byteCount: 100, lastAccessedAt: Date(timeIntervalSince1970: 1)
+        )
+        store.replaceSnapshot(assets: [asset])
+        await model.refresh()
+        let afterAssetRefresh = try await model.search(query: "ZH B", scope: .all)
+        #expect(model.searchSnapshotRevision == revision)
+        #expect(afterAssetRefresh == before)
+        #expect(model.detail?.hasThumbnail == true)
+
+        store.replaceSnapshot(favorites: [id])
+        await model.refresh()
+        #expect(model.searchSnapshotRevision != revision)
+        let favorites = try await model.search(
+            query: "ZH B", scope: TimelineSearchScope(favoritesOnly: true)
+        )
+        #expect(favorites.contains { $0.occurrence.wallpaperID == id })
+    }
+
     @Test("Read-only cross-market links keep the preference and exact record")
     func readOnlyCrossMarket() async throws {
         let store = TimelineFakeStore(snapshot: timelineSnapshot())

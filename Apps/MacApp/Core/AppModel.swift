@@ -472,6 +472,7 @@ final class AppModel {
     @ObservationIgnored private let widgetSnapshotPublisher = WidgetSnapshotPublisher()
     @ObservationIgnored private var widgetSnapshotGeneration: UInt64 = 0
     @ObservationIgnored private var widgetThumbnailsMustClear = false
+    @ObservationIgnored private var widgetSnapshotTask: Task<Void, Never>?
     private let wallpaper: any MacWallpaperIntegrating
     private let now: @Sendable () -> Date
     private let repositoryDirectory: URL
@@ -503,6 +504,7 @@ final class AppModel {
     /// Removed on launch so it cannot resurrect permanent protection.
     private static let legacyProtectedAppliedDefaultsKey = "daybreak.protectedAppliedWallpapers.v1"
     private var startTask: Task<Void, Never>?
+    private var isPreparingStartup = false
     private var refreshTask: Task<Void, Never>?
     private var originalTask: Task<Void, Never>?
     private var dailyRefreshTask: Task<Void, Never>?
@@ -718,10 +720,12 @@ final class AppModel {
     func start() {
         guard !didStart else { return }
         didStart = true
+        isPreparingStartup = true
         loadState = .loadingCache
         startTask?.cancel()
         startTask = Task { [weak self] in
             guard let self else { return }
+            defer { self.isPreparingStartup = false }
             do {
                 let directory = self.repositoryDirectory
                 let makeService = self.makeService
@@ -731,6 +735,7 @@ final class AppModel {
                 guard !Task.isCancelled else { return }
                 self.service = service
                 self.lastRepositoryFailure = nil
+                let startupToken = self.contentRequestToken
                 let repository = service.repository
                 // Exactly one controller per shared repository. It is created
                 // synchronously in the same step that publishes the ready
@@ -743,11 +748,9 @@ final class AppModel {
                 await self.adoptAutoTargetForTopologyIfNeeded()
                 await self.refreshAppliedProtection()
                 await self.enforceAutomaticCacheLimits()
-                // A market switch or manual refresh during startup owns the
-                // content state; a token taken here still starts a refresh
-                // for the market that is current when the infrastructure is
-                // ready. Keeping it in `refreshTask` lets a region switch
-                // cancel the in-flight request instead of only ignoring it.
+                // A market switch or manual refresh during setup already owns
+                // the content request; do not start a duplicate refresh.
+                guard startupToken == self.contentRequestToken else { return }
                 let token = self.beginContentRequest()
                 let refreshGeneration = self.generation
                 let refresh = Task { [weak self] in
@@ -759,9 +762,6 @@ final class AppModel {
                 }
                 self.refreshTask = refresh
                 await refresh.value
-                if token == self.contentRequestToken {
-                    await self.refreshStorageSummary()
-                }
             } catch is CancellationError {
                 return
             } catch {
@@ -832,8 +832,6 @@ final class AppModel {
                 generation: currentGeneration,
                 token: token
             )
-            guard token == self.contentRequestToken else { return }
-            await self.refreshStorageSummary()
         }
     }
 
@@ -850,8 +848,6 @@ final class AppModel {
                 generation: currentGeneration,
                 token: token
             )
-            guard token == self.contentRequestToken else { return }
-            await self.refreshStorageSummary()
         }
     }
 
@@ -996,14 +992,26 @@ final class AppModel {
         widgetSnapshotGeneration &+= 1
         let generation = widgetSnapshotGeneration
         let publisher = widgetSnapshotPublisher
+        widgetSnapshotTask?.cancel()
 
-        Task { [weak self] in
-            guard let self,
+        if clearThumbnails {
+            widgetSnapshotTask = Task { [weak self] in
+                _ = await publisher.clearThumbnails(generation: generation)
+                guard let self, !Task.isCancelled,
+                      self.widgetSnapshotGeneration == generation else { return }
+                self.scheduleWidgetSnapshotPublication()
+            }
+            return
+        }
+
+        widgetSnapshotTask = Task { [weak self] in
+            await Task.yield()
+            guard let self, !Task.isCancelled,
                   let service = self.service,
                   await publisher.isConfigured(),
-                  self.widgetSnapshotGeneration == generation,
+                  !Task.isCancelled, self.widgetSnapshotGeneration == generation,
                   let publication = await self.makeWidgetSnapshotPublication(service: service),
-                  self.widgetSnapshotGeneration == generation
+                  !Task.isCancelled, self.widgetSnapshotGeneration == generation
             else {
                 return
             }
@@ -1133,18 +1141,24 @@ final class AppModel {
         }
 
         do {
-            let outcome = try await service.refreshToday(market: market)
+            let outcome = try await service.refreshToday(market: market) { [weak self] current in
+                guard !Task.isCancelled else { return }
+                await self?.publishCurrentRefresh(current, generation: currentGeneration, token: token)
+            }
             try Task.checkCancellation()
             guard token == contentRequestToken,
                   currentGeneration == generation
             else {
                 return false
             }
+            let needsImages = payload != outcome.payload
             payload = outcome.payload
             warnings = outcome.warnings
             lastUpdated = outcome.fetchedAt
             loadState = .ready
-            await loadImages(for: outcome.payload)
+            if needsImages {
+                await loadImages(for: outcome.payload)
+            }
             guard token == contentRequestToken else { return false }
             if autoSyncEnabled, !requiresDisableRetry, self.payload?.originalURL == nil {
                 _ = try? await ensureOriginalURL(for: outcome.payload)
@@ -1190,8 +1204,26 @@ final class AppModel {
             } else {
                 loadState = .failed(message: message)
             }
+            await refreshStorageSummary()
             return false
         }
+    }
+
+    private func publishCurrentRefresh(
+        _ outcome: TodayRefreshOutcome,
+        generation currentGeneration: Int,
+        token: Int
+    ) async {
+        guard !Task.isCancelled, token == contentRequestToken,
+              currentGeneration == generation else { return }
+        payload = outcome.payload
+        warnings = outcome.warnings
+        lastUpdated = outcome.fetchedAt
+        loadState = .ready
+        await loadImages(for: outcome.payload)
+        guard !Task.isCancelled, token == contentRequestToken,
+              currentGeneration == generation else { return }
+        noteSyncActivity()
     }
 
     private func loadImages(for payload: TodayPayload) async {
@@ -2145,7 +2177,7 @@ final class AppModel {
         }
         // A manual refresh already in flight owns this attempt; the loop will
         // retry after that attempt's recorded time.
-        guard !isRefreshing else { return }
+        guard !isPreparingStartup, !isRefreshing else { return }
         let attemptAt = now()
         guard WallpaperDailyRefreshPolicy.isDue(
             now: attemptAt,

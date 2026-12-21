@@ -4,7 +4,12 @@
 
 This changelog consolidates development records. Test and build entries reflect evidence recorded on the dates shown; they do not establish that later edits or every device scenario were verified.
 
-## 2.0.0 — Unreleased (2026-12-19)
+## 2.0.1 — 2026-12-21
+
+- Today shows the current photo before older thumbnails finish downloading. On Mac, Timeline reuses unchanged gallery and calendar results. Annual statistics load when you open Recap. Both apps limit the memory used by decoded photos.
+- After reading a photo, the mobile app removes unprotected cache entries over the storage limit. If notification registration fails while the Mac app runs from a temporary folder, it suggests moving the app to a stable location.
+
+## 2.0.0 — 2026-12-19
 
 - View full photos in the Mac window at a resolution suited to the window, display scale and zoom. Monthly and favorite captions align with the photo. Annual month cards are visible again. Search selected words from titles and stories, or search a year’s favorites in the recap region. Settings and the menu bar list connected displays only.
 

@@ -8,6 +8,13 @@ extension MobileDataStore {
     /// authoritative records, backfills bounded thumbnails, and returns the
     /// resulting snapshot. A failure never clears previously stored records.
     public func refreshToday(market: Market) async throws -> MobileTodaySnapshot {
+        try await refreshToday(market: market, onCurrent: { _ in })
+    }
+
+    public func refreshToday(
+        market: Market,
+        onCurrent: @Sendable (MobileTodaySnapshot) async -> Void
+    ) async throws -> MobileTodaySnapshot {
         let repository = try await repositoryOrThrow()
         guard let profile = BingMarketProfile.profile(for: market) else {
             throw MobileStoreError.unsupportedMarket(market.rawValue)
@@ -28,19 +35,11 @@ extension MobileDataStore {
 
         var warnings: [MobileRefreshWarning] = []
 
-        // Story persistence is independent from the image archive. A story
-        // conflict must not discard usable image metadata.
-        if let stories = daily.stories.value, !stories.records.isEmpty {
-            do {
-                _ = try await repository.upsertStories(stories.records)
-            } catch {
-                warnings.append(.storiesUnavailable(
-                    detail: MobileErrorText.describe(error)
-                ))
-            }
-        }
-
+        let storyRecords = daily.stories.value?.records ?? []
         guard let archive = daily.archive.value else {
+            if !storyRecords.isEmpty {
+                _ = try? await repository.upsertStories(storyRecords)
+            }
             if let storyError = daily.stories.error {
                 throw Self.mapProviderError(storyError)
             }
@@ -50,12 +49,18 @@ extension MobileDataStore {
             )
         }
         guard !archive.entries.isEmpty else {
+            if !storyRecords.isEmpty {
+                _ = try? await repository.upsertStories(storyRecords)
+            }
             throw MobileStoreError.refreshFailed(
                 MobileLocalizedString.resolve("Bing 没有返回任何图片", locale: MobileCopyLocale.current)
             )
         }
 
         guard let marketToday = LocalDate(date: now(), timeZone: profile.timeZone) else {
+            if !storyRecords.isEmpty {
+                _ = try? await repository.upsertStories(storyRecords)
+            }
             throw MobileStoreError.invalidSelection("cannot resolve the market-local date")
         }
         let eligibleEntries = archive.entries.filter {
@@ -70,17 +75,33 @@ extension MobileDataStore {
             return lhs.occurrence.id.description < rhs.occurrence.id.description
         }
         guard let chosenEntry else {
+            if !storyRecords.isEmpty {
+                _ = try? await repository.upsertStories(storyRecords)
+            }
             throw MobileStoreError.noImageForDate(marketToday, profile.market)
         }
 
         do {
-            _ = try await repository.upsertOccurrences(archive.occurrences)
-            _ = try await repository.upsertMetadata(archive.metadataRecords)
-            _ = try await repository.upsertWallpapers(archive.wallpapers)
+            try await repository.upsertDailyArchive(archive, stories: storyRecords)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            throw MobileStoreError.persistenceFailed(MobileErrorText.describe(error))
+            // Preserve independent story and image persistence if either part
+            // of the combined transaction is invalid.
+            if !storyRecords.isEmpty {
+                do {
+                    _ = try await repository.upsertStories(storyRecords)
+                } catch {
+                    warnings.append(.storiesUnavailable(detail: MobileErrorText.describe(error)))
+                }
+            }
+            do {
+                try await repository.upsertDailyArchive(archive, stories: [])
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw MobileStoreError.persistenceFailed(MobileErrorText.describe(error))
+            }
         }
 
         if chosenEntry.occurrence.localDate != marketToday {
@@ -95,27 +116,47 @@ extension MobileDataStore {
             ))
         }
 
-        let persisted = await repository.snapshot()
-        let backfill: (stored: Int, warning: MobileRefreshWarning?)
         do {
-            backfill = try await backfillThumbnails(
-                entries: archive.entries,
-                snapshot: persisted
-            )
+            let currentBackfill = try await backfillThumbnails(entries: [chosenEntry])
+            if let warning = currentBackfill.warning {
+                warnings.append(warning)
+            }
+            if let currentSnapshot = await repository.daySnapshot(for: chosenEntry.occurrence.id),
+               let persisted = currentSnapshot.occurrences.first {
+                let current = await makeTodaySnapshot(
+                    market: profile.market,
+                    marketToday: marketToday,
+                    occurrence: persisted,
+                    snapshot: currentSnapshot,
+                    repository: repository,
+                    warnings: warnings
+                )
+                try Task.checkCancellation()
+                await onCurrent(current)
+                try Task.checkCancellation()
+            }
+            let remaining = archive.entries.filter {
+                $0.occurrence.wallpaperID != chosenEntry.occurrence.wallpaperID
+            }
+            let backfill = try await backfillThumbnails(entries: remaining)
+            if let warning = backfill.warning {
+                warnings.append(warning)
+            }
         } catch {
             await evictCacheAutomatically()
             throw error
         }
         await evictCacheAutomatically()
-        if let backfillWarning = backfill.warning {
-            warnings.append(backfillWarning)
-        }
 
-        let finalSnapshot = await repository.snapshot()
+        try Task.checkCancellation()
+        guard let finalSnapshot = await repository.daySnapshot(for: chosenEntry.occurrence.id),
+              let persisted = finalSnapshot.occurrences.first else {
+            throw MobileStoreError.noImageForDate(marketToday, profile.market)
+        }
         return await makeTodaySnapshot(
             market: profile.market,
             marketToday: marketToday,
-            occurrence: chosenEntry.occurrence,
+            occurrence: persisted,
             snapshot: finalSnapshot,
             repository: repository,
             warnings: warnings
@@ -398,10 +439,8 @@ extension MobileDataStore {
     // MARK: Thumbnail backfill
 
     private func backfillThumbnails(
-        entries: [BingArchiveEntry],
-        snapshot: RepositorySnapshot
+        entries: [BingArchiveEntry]
     ) async throws -> (stored: Int, warning: MobileRefreshWarning?) {
-        var available = snapshot.availableThumbnailIDs
         var attempted: Set<WallpaperID> = []
         var stored = 0
         var failureCount = 0
@@ -409,11 +448,8 @@ extension MobileDataStore {
 
         for entry in entries {
             let wallpaperID = entry.occurrence.wallpaperID
-            guard !available.contains(wallpaperID),
-                  attempted.insert(wallpaperID).inserted
-            else {
-                continue
-            }
+            try Task.checkCancellation()
+            guard attempted.insert(wallpaperID).inserted else { continue }
 
             do {
                 _ = try await ensureImage(
@@ -422,7 +458,6 @@ extension MobileDataStore {
                     allowNetwork: true,
                     evictAfterWrite: false
                 )
-                available.insert(wallpaperID)
                 stored += 1
             } catch is CancellationError {
                 throw CancellationError()

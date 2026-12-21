@@ -26,7 +26,19 @@ struct MobileDataStoreTests {
             transport: transport
         )
 
-        let today = try await store.refreshToday(market: .zhCN)
+        let (updates, continuation) = AsyncStream.makeStream(of: MobileTodaySnapshot.self)
+        let today = try await store.refreshToday(market: .zhCN) { current in
+            let counts = await transport.counts()
+            #expect(counts.images == 1)
+            continuation.yield(current)
+        }
+        continuation.finish()
+        var iterator = updates.makeAsyncIterator()
+        let early = try #require(await iterator.next())
+        #expect(early.wallpaperID == MobileSyntheticFixture.owlID)
+        #expect(early.hasThumbnail)
+        #expect(early.storyMatch?.isMatched == true)
+        #expect(await iterator.next() == nil)
 
         #expect(today.market == .zhCN)
         #expect(today.sourceDate == MobileSyntheticFixture.date("2026-11-24"))
@@ -441,6 +453,34 @@ struct MobileDataStoreTests {
                 for: today.wallpaperID
             ) == nil
         )
+    }
+
+    @Test("An original miss leaves the fallback thumbnail readable before cleanup")
+    func originalMissPreservesThumbnailUntilRead() async throws {
+        let environment = MobileTestDefaults()
+        let directory = MobileSyntheticFixture.temporaryDirectory("ThumbnailFallback")
+        defer {
+            environment.cleanUp()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var settings = MobileSettings()
+        settings.thumbnailCacheLimitBytes = 0
+        environment.settingsStore.save(settings)
+        let store = MobileDataStore(
+            directory: directory,
+            settingsStore: environment.settingsStore,
+            selectionStore: environment.selectionStore
+        )
+        let repository = try await store.processRepository()
+        let image = MobileSyntheticFixture.fernID
+        try await repository.storeAsset(
+            MobileSyntheticFixture.syntheticPNG, kind: .thumbnail, for: image, fileExtension: "png"
+        )
+
+        #expect(try await store.cachedImageData(kind: .original, for: image) == nil)
+        let fallback = try await store.cachedImageData(kind: .thumbnail, for: image)
+        #expect(fallback == MobileSyntheticFixture.syntheticPNG)
+        #expect(try await store.cachedImageURL(kind: .thumbnail, for: image) == nil)
     }
 
     @Test("intent source copies survive bounded cleanup without evicting favorites")

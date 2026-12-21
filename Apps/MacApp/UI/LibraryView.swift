@@ -220,20 +220,14 @@ struct LibraryView: View {
             placement: .toolbar,
             prompt: Text("搜索标题、故事和日期")
         )
-        // Re-read the shared repository snapshot on every appearance so
-        // storage operations and Today refreshes are reflected without
-        // opening a second repository. The recap model is refreshed against
-        // the same selected month so its statistics describe the calendar
-        // currently on screen.
         .task {
-            await model.load()
-            if recap.monthlyRecap == nil && modeBinding.wrappedValue != .recap {
-                await syncRecapMonth()
-            } else {
-                // Refresh favorite/protection statistics after Storage or a
-                // previous visit changed the shared repository.
-                await recap.reload()
-            }
+            await model.load(onAppearance: true)
+            guard !Task.isCancelled else { return }
+            await refreshRecap()
+        }
+        .onChange(of: modeBinding.wrappedValue) { _, mode in
+            guard mode == .recap, model.snapshot != nil else { return }
+            Task { await refreshRecap() }
         }
         .onChange(of: isSearchPresented) { _, presented in
             if !presented { previousSearches.removeAll() }
@@ -317,7 +311,7 @@ struct LibraryView: View {
             guard oldValue != nil, newValue == nil else { return }
             Task {
                 await model.load()
-                await recap.reload()
+                await refreshRecap()
             }
         }
         .alert(
@@ -358,14 +352,24 @@ struct LibraryView: View {
         guard model.loadState != .loading, !recap.isLoading else { return }
         Task {
             await model.load()
-            await recap.reload()
+            await refreshRecap()
+        }
+    }
+
+    private func refreshRecap() async {
+        // RecapView resolves pending favorite links from a fresh repository read.
+        guard favoritePhoto == nil else { return }
+        if modeBinding.wrappedValue != .recap && !recapMonthMatchesSelection {
+            await syncRecapMonth()
+        } else {
+            await recap.reload(using: model.snapshot, includeYear: modeBinding.wrappedValue == .recap)
         }
     }
 
     private func syncRecapMonth() async {
         let key = model.monthKey
         if recap.selectedYear != key.year || recap.selectedMonth != key.month || recap.monthlyRecap == nil {
-            await recap.openMonth(year: key.year, month: key.month)
+            await recap.openMonth(year: key.year, month: key.month, using: model.snapshot, includeYear: false)
         }
     }
 

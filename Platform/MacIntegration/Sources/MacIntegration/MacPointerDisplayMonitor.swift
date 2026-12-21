@@ -80,6 +80,8 @@ public final class AppKitPointerDisplayObserver: MacPointerDisplayObserving {
 
     private var monitors: [Any] = []
     private var tracker = MacPointerDisplayTracker()
+    private var lastScreen: NSScreen?
+    private var lastDisplayID: DesktopDisplayID?
 
     public init() {}
 
@@ -89,7 +91,7 @@ public final class AppKitPointerDisplayObserver: MacPointerDisplayObserving {
         tearDown()
         // The pointer may already be on a display when observation starts.
         // Treat that as the baseline so only a later crossing fires.
-        tracker.reset(displayID: Self.pointerDisplayID())
+        tracker.reset(displayID: pointerDisplayID())
 
         let global = NSEvent.addGlobalMonitorForEvents(
             matching: Self.observedEventTypes
@@ -127,7 +129,7 @@ public final class AppKitPointerDisplayObserver: MacPointerDisplayObserving {
     private func evaluate(
         _ handler: @escaping @Sendable (MacPointerDisplayChange) -> Void
     ) {
-        guard let change = tracker.update(to: Self.pointerDisplayID()) else {
+        guard let change = tracker.update(to: pointerDisplayID()) else {
             return
         }
         handler(change)
@@ -140,15 +142,23 @@ public final class AppKitPointerDisplayObserver: MacPointerDisplayObserving {
             NSEvent.removeMonitor(monitor)
         }
         tracker.reset()
+        lastScreen = nil
+        lastDisplayID = nil
     }
 
-    private static func pointerDisplayID() -> DesktopDisplayID? {
+    private func pointerDisplayID() -> DesktopDisplayID? {
         let location = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: {
             NSMouseInRect(location, $0.frame, false)
         }) else {
             return nil
         }
-        return MacDisplayIdentity.displayID(for: screen)
+        if screen === lastScreen {
+            return lastDisplayID
+        }
+        lastScreen = screen
+        let displayID = MacDisplayIdentity.displayID(for: screen)
+        lastDisplayID = displayID
+        return displayID
     }
 }

@@ -5,6 +5,70 @@ import Testing
 
 @Suite("Widget snapshot publisher")
 struct WidgetSnapshotPublisherTests {
+    @Test("reuses unchanged sources but invalidates replacements, removal and clear")
+    func cachesOnlyCurrentReferencedSources() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DaybreakWidgetPublisher-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let sourceURL = directory.appendingPathComponent("source.image")
+        try Data([1]).write(to: sourceURL)
+        let store = DaybreakWidgetSnapshotStore(directoryURL: directory.appendingPathComponent("widget"))
+        let loader = CountingThumbnailLoader()
+        let publisher = WidgetSnapshotPublisher(
+            store: store,
+            thumbnailDataLoader: { await loader.read($0) },
+            timelineReloader: {}
+        )
+        let image = WidgetSnapshotImageSource(
+            wallpaperID: occurrence("cached").wallpaperID,
+            occurrence: occurrence("cached"),
+            title: "Cached",
+            thumbnailURL: sourceURL
+        )
+        let publication = WidgetSnapshotPublication(
+            today: image,
+            favorites: [image],
+            totalFavoriteCount: 1,
+            recap: nil,
+            interfaceLanguageIdentifier: nil
+        )
+
+        #expect(await publisher.publish(publication, generation: 1))
+        #expect(await publisher.publish(publication, generation: 2))
+        #expect(await loader.count == 1)
+
+        try Data([2]).write(to: sourceURL, options: .atomic)
+        #expect(await publisher.publish(publication, generation: 3))
+        #expect(await loader.count == 2)
+        let replaced = try #require(store.read()?.today)
+        #expect(store.readThumbnailData(for: replaced) == Data([2]))
+
+        try FileManager.default.removeItem(at: sourceURL)
+        #expect(await publisher.publish(publication, generation: 4))
+        #expect(await loader.count == 3)
+        try Data([3]).write(to: sourceURL)
+        #expect(await publisher.publish(publication, generation: 5))
+        #expect(await loader.count == 4)
+        let recreated = try #require(store.read()?.today)
+        #expect(store.readThumbnailData(for: recreated) == Data([3]))
+
+        #expect(await publisher.clearThumbnails(generation: 6))
+        #expect(await publisher.publish(publication, generation: 7))
+        #expect(await loader.count == 5)
+        let empty = WidgetSnapshotPublication(
+            today: nil,
+            favorites: [],
+            totalFavoriteCount: 0,
+            recap: nil,
+            interfaceLanguageIdentifier: nil
+        )
+        #expect(await publisher.publish(empty, generation: 8))
+        #expect(await publisher.publish(publication, generation: 9))
+        #expect(await loader.count == 6)
+    }
+
     @Test("a later repository generation wins when an older thumbnail read completes last")
     func newerGenerationWinsAfterSuspendedRead() async throws {
         let directory = FileManager.default.temporaryDirectory
@@ -459,6 +523,16 @@ private actor DelayedThumbnailRead {
     func release() {
         resultContinuation?.resume(returning: Data([1]))
         resultContinuation = nil
+    }
+}
+
+private actor CountingThumbnailLoader {
+    private(set) var count = 0
+
+    func read(_ url: URL?) -> Data? {
+        count += 1
+        guard let url else { return nil }
+        return try? Data(contentsOf: url)
     }
 }
 

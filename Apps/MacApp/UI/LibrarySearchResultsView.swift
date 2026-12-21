@@ -34,7 +34,7 @@ struct LibrarySearchResultsView: View {
                 emptyState
             } else {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(LibrarySearchResultGroup.groups(from: model.searchResults)) { group in
+                    ForEach(model.searchResultGroups) { group in
                         LibrarySearchResultGroupView(
                             model: model,
                             group: group,

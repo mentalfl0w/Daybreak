@@ -25,7 +25,7 @@ struct WallpaperCropExporterTests {
         return context.makeImage()!
     }
 
-    private func writeJPEG(_ image: CGImage, to url: URL) throws {
+    private func writeJPEG(_ image: CGImage, to url: URL, orientation: Int = 1) throws {
         guard let destination = CGImageDestinationCreateWithURL(
             url as CFURL,
             UTType.jpeg.identifier as CFString,
@@ -34,7 +34,9 @@ struct WallpaperCropExporterTests {
         ) else {
             throw WallpaperPreviewError.encodingUnavailable
         }
-        CGImageDestinationAddImage(destination, image, nil)
+        CGImageDestinationAddImage(destination, image, [
+            kCGImagePropertyOrientation: orientation
+        ] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
             throw WallpaperPreviewError.exportFailed
         }
@@ -87,6 +89,62 @@ struct WallpaperCropExporterTests {
         #expect(outputSource != nil)
         #expect(CGImageSourceCreateImageAtIndex(outputSource!, 0, nil)?.width == expectedSize.width)
         #expect(CGImageSourceCreateImageAtIndex(outputSource!, 0, nil)?.height == expectedSize.height)
+    }
+
+    @Test("Subsampled exports preserve oriented crop and output dimensions")
+    func subsampledExportPreservesOrientedCrop() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let exporter = WallpaperCropExporter()
+
+        for orientation in [1, 6, 8] {
+            let originalURL = directory.appendingPathComponent("orientation-\(orientation).jpg")
+            try writeJPEG(syntheticImage(width: 1_200, height: 800), to: originalURL, orientation: orientation)
+            let source = try #require(CGImageSourceCreateWithURL(originalURL as CFURL, nil))
+            let oriented = try #require(CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1_200
+            ] as CFDictionary))
+
+            for focus in [WallpaperCropFocus(x: 0.1, y: 0.1), WallpaperCropFocus(x: 0.9, y: 0.9)] {
+                let settings = WallpaperCropSettings(preset: .duoInnerPortrait, zoom: 2, focalPoint: focus)
+                let geometry = WallpaperCropGeometry(
+                    sourceSize: WallpaperPixelSize(width: oriented.width, height: oriented.height),
+                    settings: settings
+                )
+                let reference = try #require(oriented.cropping(to: geometry.pixelCropRect()))
+                let result = try await exporter.export(
+                    originalURL: originalURL, settings: settings, format: .png, maximumLongEdge: 100
+                )
+                defer { try? FileManager.default.removeItem(at: result.fileURL) }
+                let outputSource = try #require(CGImageSourceCreateWithURL(result.fileURL as CFURL, nil))
+                let output = try #require(CGImageSourceCreateImageAtIndex(outputSource, 0, nil))
+                #expect(result.pixelSize == geometry.outputPixelSize(maximumLongEdge: 100))
+                #expect(output.width == result.pixelSize.width)
+                #expect(output.height == result.pixelSize.height)
+                let expected = averageColor(reference)
+                let actual = averageColor(output)
+                for channel in 0..<3 {
+                    #expect(abs(Int(expected[channel]) - Int(actual[channel])) < 12)
+                }
+            }
+        }
+    }
+
+    private func averageColor(_ image: CGImage) -> [UInt8] {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        pixel.withUnsafeMutableBytes { bytes in
+            let context = CGContext(
+                data: bytes.baseAddress, width: 1, height: 1,
+                bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        return pixel
     }
 
     @Test("Two exports produce distinct files")

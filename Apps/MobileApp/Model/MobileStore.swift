@@ -76,6 +76,7 @@ public final class MobileStore {
     @ObservationIgnored private let syncMarket = SyncMarketProvider()
     @ObservationIgnored private let widgetSnapshotPublisher = WidgetSnapshotPublisher()
     @ObservationIgnored private var widgetSnapshotGeneration: UInt64 = 0
+    @ObservationIgnored private var widgetPublicationTask: Task<Void, Never>?
     @ObservationIgnored private var widgetThumbnailsMustClear = false
 
     @ObservationIgnored private var hasStarted = false
@@ -271,16 +272,18 @@ public final class MobileStore {
         }
 
         do {
-            let snapshot = try await dataStore.refreshToday(market: market)
-            guard generation == refreshGeneration, market == effectiveMarket else {
-                return
+            let snapshot = try await dataStore.refreshToday(market: market) { [weak self] current in
+                await self?.publishCurrentDay(current, generation: generation)
             }
-            today = snapshot
+            guard generation == refreshGeneration, market == effectiveMarket else { return }
+            if today != snapshot { today = snapshot }
             lastUpdated = now()
-            favoriteWallpaperIDs = try await dataStore.favoriteWallpaperIDs()
-            storageUsage = try await dataStore.storageUsage()
+            let favorites = try await dataStore.favoriteWallpaperIDs()
+            let usage = try await dataStore.storageUsage()
+            guard generation == refreshGeneration, market == effectiveMarket else { return }
+            favoriteWallpaperIDs = favorites
+            storageUsage = usage
             dataRevision += 1
-            await dataStore.recordCurrentSelectionIfAbsent(snapshot.key)
             await noteSyncAfterLocalChange()
         } catch is CancellationError {
             return
@@ -301,6 +304,15 @@ public final class MobileStore {
                 today = try? await dataStore.cachedTodaySnapshot(market: market)
             }
         }
+    }
+
+    private func publishCurrentDay(_ snapshot: MobileTodaySnapshot, generation: Int) async {
+        guard !Task.isCancelled, generation == refreshGeneration,
+              snapshot.market == effectiveMarket else { return }
+        let changed = today != snapshot
+        if changed { today = snapshot }
+        await dataStore.recordCurrentSelectionIfAbsent(snapshot.key)
+        if changed { await noteSyncAfterLocalChange() }
     }
 
     /// Foreground/scheduled check. A cached occurrence for the market's
@@ -912,12 +924,14 @@ public final class MobileStore {
         let generation = widgetSnapshotGeneration
         let publisher = widgetSnapshotPublisher
 
-        Task { [weak self] in
-            guard let self,
+        widgetPublicationTask?.cancel()
+        widgetPublicationTask = Task { [weak self] in
+            await Task.yield()
+            guard let self, !Task.isCancelled, self.widgetSnapshotGeneration == generation,
                   await publisher.isConfigured(),
-                  self.widgetSnapshotGeneration == generation,
+                  !Task.isCancelled, self.widgetSnapshotGeneration == generation,
                   let publication = await self.makeWidgetSnapshotPublication(),
-                  self.widgetSnapshotGeneration == generation
+                  !Task.isCancelled, self.widgetSnapshotGeneration == generation
             else {
                 return
             }
@@ -940,6 +954,7 @@ public final class MobileStore {
     /// before a later offline publication is allowed to retain it.
     private func clearWidgetThumbnails() {
         widgetThumbnailsMustClear = true
+        widgetPublicationTask?.cancel()
         widgetSnapshotGeneration &+= 1
         let generation = widgetSnapshotGeneration
         let publisher = widgetSnapshotPublisher
@@ -958,7 +973,7 @@ public final class MobileStore {
 
     private func makeWidgetSnapshotPublication() async -> WidgetSnapshotPublication? {
         guard let repository = try? await dataStore.repositorySnapshot(),
-              let asOf = marketToday(for: effectiveMarket)
+              !Task.isCancelled, let asOf = marketToday(for: effectiveMarket)
         else {
             return nil
         }

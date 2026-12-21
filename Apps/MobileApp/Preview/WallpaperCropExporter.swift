@@ -42,25 +42,45 @@ public actor WallpaperCropExporter {
 
         try Task.checkCancellation()
 
-        let decoded = try decodeOrientedImage(from: source)
-        try Task.checkCancellation()
-
-        let decodedSize = WallpaperPixelSize(width: decoded.width, height: decoded.height)
-        let geometry = WallpaperCropGeometry(sourceSize: decodedSize, settings: settings)
-        let cropRect = geometry.pixelCropRect().integral
-        guard cropRect.width >= 1, cropRect.height >= 1,
-              let cropped = decoded.cropping(to: cropRect) else {
-            throw WallpaperPreviewError.cropFailed
+        let boundedEdge = min(max(maximumLongEdge, 1), Self.maximumLongEdgeLimit)
+        let rawWidth = (sourceProperties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+        let rawHeight = (sourceProperties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+        let orientation = (sourceProperties?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let sourceSize = WallpaperPixelSize(
+            width: (5...8).contains(orientation) ? rawHeight : rawWidth,
+            height: (5...8).contains(orientation) ? rawWidth : rawHeight
+        )
+        let sourceGeometry = sourceSize.isValid
+            ? WallpaperCropGeometry(sourceSize: sourceSize, settings: settings) : nil
+        let sourceCrop = sourceGeometry?.pixelCropRect()
+        let intendedOutput = sourceGeometry?.outputPixelSize(maximumLongEdge: boundedEdge)
+        let decodeEdge: Int
+        if let sourceCrop, let intendedOutput, sourceCrop.width >= 1, sourceCrop.height >= 1 {
+            let scale = max(
+                Double(intendedOutput.width) / sourceCrop.width,
+                Double(intendedOutput.height) / sourceCrop.height
+            )
+            decodeEdge = min(
+                max(rawWidth, rawHeight),
+                Int(ceil(Double(max(rawWidth, rawHeight)) * scale)) + 2
+            )
+        } else {
+            decodeEdge = max(rawWidth, rawHeight)
         }
 
+        let decoded = try decodeOrientedImage(from: source, maxPixelSize: decodeEdge)
         try Task.checkCancellation()
 
-        let boundedEdge = min(
-            max(maximumLongEdge, 1),
-            Self.maximumLongEdgeLimit
+        let geometry = sourceGeometry ?? WallpaperCropGeometry(
+            sourceSize: WallpaperPixelSize(width: decoded.width, height: decoded.height),
+            settings: settings
         )
+        let cropRect = geometry.pixelCropRect()
+        guard cropRect.width >= 1, cropRect.height >= 1 else {
+            throw WallpaperPreviewError.cropFailed
+        }
         let outputSize = geometry.outputPixelSize(maximumLongEdge: boundedEdge)
-        let resized = try resize(cropped, to: outputSize)
+        let resized = try cropAndResize(decoded, cropRect: cropRect, sourceSize: geometry.sourceSize, to: outputSize)
 
         try Task.checkCancellation()
 
@@ -161,12 +181,8 @@ public actor WallpaperCropExporter {
         }
     }
 
-    private func decodeOrientedImage(from source: CGImageSource) throws -> CGImage {
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        let rawWidth = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
-        let rawHeight = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
-        let proposed = max(rawWidth, rawHeight)
-        let bounded = min(max(proposed, 1), Self.maximumSourceLongEdge)
+    private func decodeOrientedImage(from source: CGImageSource, maxPixelSize: Int) throws -> CGImage {
+        let bounded = min(max(maxPixelSize, 1), Self.maximumSourceLongEdge)
 
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -186,11 +202,13 @@ public actor WallpaperCropExporter {
 
     // MARK: - Crop/resize
 
-    private func resize(_ image: CGImage, to size: WallpaperPixelSize) throws -> CGImage {
-        guard size.isValid else { throw WallpaperPreviewError.cropFailed }
-        if image.width == size.width, image.height == size.height {
-            return image
-        }
+    private func cropAndResize(
+        _ image: CGImage,
+        cropRect: CGRect,
+        sourceSize: WallpaperPixelSize,
+        to size: WallpaperPixelSize
+    ) throws -> CGImage {
+        guard size.isValid, sourceSize.isValid else { throw WallpaperPreviewError.cropFailed }
         guard let context = CGContext(
             data: nil,
             width: size.width,
@@ -203,10 +221,14 @@ public actor WallpaperCropExporter {
             throw WallpaperPreviewError.cropFailed
         }
         context.interpolationQuality = .high
-        context.draw(
-            image,
-            in: CGRect(x: 0, y: 0, width: size.width, height: size.height)
-        )
+        let scaleX = CGFloat(size.width) / cropRect.width
+        let scaleY = CGFloat(size.height) / cropRect.height
+        context.draw(image, in: CGRect(
+            x: -cropRect.minX * scaleX,
+            y: -(CGFloat(sourceSize.height) - cropRect.maxY) * scaleY,
+            width: CGFloat(sourceSize.width) * scaleX,
+            height: CGFloat(sourceSize.height) * scaleY
+        ))
         guard let result = context.makeImage() else {
             throw WallpaperPreviewError.cropFailed
         }

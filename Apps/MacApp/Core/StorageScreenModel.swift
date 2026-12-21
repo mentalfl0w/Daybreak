@@ -161,6 +161,7 @@ final class StorageScreenModel {
     @ObservationIgnored private let notifyWidgetDataChanged: @MainActor (Bool) -> Void
     @ObservationIgnored private let repositoryDidChange: @MainActor () async -> Void
     private var loadToken = 0
+    private var thumbnails: [WallpaperID: String] = [:]
 
     init(
         repository: WallpaperRepository,
@@ -179,11 +180,9 @@ final class StorageScreenModel {
     var currentAppliedImageCount: Int { snapshot?.appliedWallpapers.count ?? 0 }
 
     func thumbnailURL(for wallpaperID: WallpaperID) -> URL? {
-        guard let snapshot,
-              let asset = snapshot.asset(kind: .thumbnail, for: wallpaperID),
-              !snapshot.missingAssets.contains(where: { $0.id == asset.id }) else { return nil }
+        guard let relativePath = thumbnails[wallpaperID] else { return nil }
         let root = repository.directory.standardizedFileURL
-        let candidate = root.appendingPathComponent(asset.relativePath).standardizedFileURL
+        let candidate = root.appendingPathComponent(relativePath).standardizedFileURL
         let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"
         return candidate.path.hasPrefix(rootPath) ? candidate : nil
     }
@@ -194,22 +193,38 @@ final class StorageScreenModel {
         isLoading = true
         let snapshot = await repository.snapshot()
         guard token == loadToken else { return }
+        let presentation = await Self.presentation(for: snapshot)
+        guard token == loadToken else { return }
         self.snapshot = snapshot
-        storageUsage = Self.storageUsage(from: snapshot)
+        storageUsage = presentation.usage
+        thumbnails = presentation.thumbnails
+        cachedAssets = presentation.rows
+        isLoading = false
+    }
+
+    nonisolated private static func presentation(for snapshot: RepositorySnapshot) async -> (
+        usage: StorageUsage, rows: [StorageAssetRow], thumbnails: [WallpaperID: String]
+    ) {
+        let protection = snapshot.protectionByWallpaperID
+        var thumbnails: [WallpaperID: String] = [:]
         let titles = Dictionary(
             snapshot.wallpapers.lazy.map { ($0.wallpaperID, $0.canonicalTitle) },
             uniquingKeysWith: { first, _ in first }
         )
         let missing = Set(snapshot.missingAssets.lazy.map(\.id))
-        cachedAssets = snapshot.assets.sorted(by: Self.assetSortOrder).map { asset in
-            StorageAssetRow(
+        let rows = snapshot.assets.sorted(by: Self.assetSortOrder).map { asset in
+            let isMissing = missing.contains(asset.id)
+            if asset.kind == .thumbnail, !isMissing {
+                thumbnails[asset.wallpaperID] = asset.relativePath
+            }
+            return StorageAssetRow(
                 asset: asset,
                 title: titles[asset.wallpaperID] ?? nil,
-                protection: snapshot.pinReasons(for: asset.wallpaperID),
-                isMissing: missing.contains(asset.id)
+                protection: protection[asset.wallpaperID] ?? [],
+                isMissing: isMissing
             )
         }
-        isLoading = false
+        return (snapshot.storageUsage, rows, thumbnails)
     }
 
     func requestCleanup(_ action: StorageCleanupAction) {
@@ -370,26 +385,7 @@ final class StorageScreenModel {
 
     private var canDeleteOriginals: Bool { currentWallpaperProtection?.isReconciled ?? false }
 
-    private static func storageUsage(from snapshot: RepositorySnapshot) -> StorageUsage {
-        var thumbnailBytes = 0
-        var originalBytes = 0
-        for asset in snapshot.assets {
-            switch asset.kind {
-            case .thumbnail:
-                thumbnailBytes += asset.byteCount
-            case .original:
-                originalBytes += asset.byteCount
-            }
-        }
-        return StorageUsage(
-            thumbnailBytes: thumbnailBytes,
-            originalBytes: originalBytes,
-            assetCount: snapshot.assets.count,
-            missingAssetCount: snapshot.missingAssets.count
-        )
-    }
-
-    private static func assetSortOrder(_ lhs: CachedImageAsset, _ rhs: CachedImageAsset) -> Bool {
+    nonisolated private static func assetSortOrder(_ lhs: CachedImageAsset, _ rhs: CachedImageAsset) -> Bool {
         if lhs.kind != rhs.kind {
             return lhs.kind == .original
         }

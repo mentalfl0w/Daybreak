@@ -406,6 +406,47 @@ struct TimelineSearchTests {
         #expect(results.last?.matchedFields.contains(.storyBody) == true)
     }
 
+    @Test func cancellableConstructionPreservesStrictStoryMatching() async throws {
+        let occurrence = TimelineSearchFixture.occurrence("2025-01-01", imageID: "target")
+        let matching = TimelineSearchFixture.story(
+            for: occurrence, id: "matching", body: "verified marker"
+        )
+        let wrong = TimelineSearchFixture.story(
+            for: occurrence,
+            id: "wrong",
+            associatedWallpaperID: TimelineSearchFixture.image("other"),
+            body: "phantom marker"
+        )
+        let snapshot = RepositorySnapshot(
+            occurrences: [occurrence],
+            metadata: [TimelineSearchFixture.metadata(for: occurrence, title: "Target")],
+            stories: [wrong, matching]
+        )
+        let ordinary = TimelineSearchIndex(snapshot: snapshot)
+        let cancellable = try TimelineSearchIndex(cancellableSnapshot: snapshot)
+
+        let ordinaryResults = try await ordinary.search(query: "verified")
+        let cancellableResults = try await cancellable.search(query: "verified")
+        #expect(ordinaryResults.map(\.id) == cancellableResults.map(\.id))
+        #expect(cancellableResults.first?.storyMatch?.story?.id == "matching")
+        let wrongResults = try await cancellable.search(query: "phantom")
+        #expect(wrongResults.isEmpty)
+    }
+
+    @Test func cancelledIndexConstructionThrowsCancellationError() async {
+        let gate = TimelineSearchGate()
+        let task = Task {
+            await gate.pause()
+            return try TimelineSearchIndex(cancellableSnapshot: RepositorySnapshot())
+        }
+        await gate.waitUntilPaused()
+        task.cancel()
+        await gate.resume()
+        await #expect(throws: CancellationError.self) {
+            _ = try await task.value
+        }
+    }
+
     @Test func cancelledSearchThrowsCancellationError() async {
         let lookup = TimelineSearchIndex(snapshot: RepositorySnapshot())
         let gate = TimelineSearchGate()

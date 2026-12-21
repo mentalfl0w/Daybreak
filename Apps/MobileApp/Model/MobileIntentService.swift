@@ -265,7 +265,8 @@ public actor MobileIntentService {
             )
 
         case .wallpaper(let wallpaperID):
-            return try await target(for: wallpaperID)
+            let snapshot = try await dataStore.repositorySnapshot()
+            return try target(for: wallpaperID, in: snapshot)
 
         case .occurrence(let key, let expectedWallpaperID):
             guard key.source == expectedWallpaperID.source,
@@ -283,29 +284,32 @@ public actor MobileIntentService {
             )
 
         case .latestFavorite:
-            guard let wallpaperID = try await latestDatedFavorite() else {
+            let snapshot = try await dataStore.repositorySnapshot()
+            guard let wallpaperID = latestDatedFavorite(in: snapshot) else {
                 throw MobileStoreError.noFavorites
             }
-            return try await target(for: wallpaperID)
+            return try target(for: wallpaperID, in: snapshot)
 
         case .favorite(let wallpaperID):
-            let favorites = try await dataStore.favoriteWallpaperIDs()
-            guard favorites.contains(wallpaperID) else {
+            let snapshot = try await dataStore.repositorySnapshot()
+            guard snapshot.favoriteWallpaperIDs.contains(wallpaperID) else {
                 throw MobileStoreError.noFavorites
             }
-            return try await target(for: wallpaperID)
+            return try target(for: wallpaperID, in: snapshot)
 
         case .randomCached:
-            guard let wallpaperID = try await randomCachedWallpaperID() else {
+            let snapshot = try await dataStore.repositorySnapshot()
+            guard let wallpaperID = randomCachedWallpaperID(in: snapshot) else {
                 throw MobileStoreError.noCachedImages
             }
-            return try await target(for: wallpaperID)
+            return try target(for: wallpaperID, in: snapshot)
 
         case .randomFavorite:
-            guard let wallpaperID = try await randomFavoriteWallpaperID() else {
+            let snapshot = try await dataStore.repositorySnapshot()
+            guard let wallpaperID = randomFavoriteWallpaperID(in: snapshot) else {
                 throw MobileStoreError.noFavorites
             }
-            return try await target(for: wallpaperID)
+            return try target(for: wallpaperID, in: snapshot)
 
         case .currentSelection:
             guard let key = await dataStore.currentSelection() else {
@@ -325,11 +329,19 @@ public actor MobileIntentService {
     }
 
 
-    private func target(for wallpaperID: WallpaperID) async throws -> ResolvedTarget {
-        guard let occurrence = try await dataStore.latestOccurrence(for: wallpaperID) else {
+    private func target(
+        for wallpaperID: WallpaperID,
+        in snapshot: RepositorySnapshot
+    ) throws -> ResolvedTarget {
+        guard let occurrence = snapshot.occurrences.lazy
+            .filter({ $0.wallpaperID == wallpaperID })
+            .max(by: {
+                if $0.localDate != $1.localDate { return $0.localDate < $1.localDate }
+                if $0.market != $1.market { return $0.market < $1.market }
+                return $0.id.description < $1.id.description
+            }) else {
             throw MobileStoreError.unknownWallpaper(wallpaperID.description)
         }
-        let snapshot = try await dataStore.repositorySnapshot()
         return ResolvedTarget(
             occurrence: occurrence,
             metadata: snapshot.metadata(for: occurrence.id),
@@ -349,8 +361,7 @@ public actor MobileIntentService {
 
     // MARK: Selection heuristics
 
-    private func latestDatedFavorite() async throws -> WallpaperID? {
-        let snapshot = try await dataStore.repositorySnapshot()
+    private func latestDatedFavorite(in snapshot: RepositorySnapshot) -> WallpaperID? {
         let favorites = snapshot.favoriteWallpaperIDs
         guard !favorites.isEmpty else { return nil }
         let dated = snapshot.occurrences
@@ -364,8 +375,7 @@ public actor MobileIntentService {
         return dated.first?.wallpaperID
     }
 
-    private func randomCachedWallpaperID() async throws -> WallpaperID? {
-        let snapshot = try await dataStore.repositorySnapshot()
+    private func randomCachedWallpaperID(in snapshot: RepositorySnapshot) -> WallpaperID? {
         let available = snapshot.availableThumbnailIDs.union(
             snapshot.availableOriginalIDs
         )
@@ -376,8 +386,7 @@ public actor MobileIntentService {
         return candidates.randomElement()?.wallpaperID
     }
 
-    private func randomFavoriteWallpaperID() async throws -> WallpaperID? {
-        let snapshot = try await dataStore.repositorySnapshot()
+    private func randomFavoriteWallpaperID(in snapshot: RepositorySnapshot) -> WallpaperID? {
         let favorites = snapshot.favoriteWallpaperIDs
         guard !favorites.isEmpty else { return nil }
         let dated = Set(

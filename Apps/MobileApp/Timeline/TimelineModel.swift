@@ -23,6 +23,60 @@ struct TimelinePreviewContent: Sendable {
     let assetUseLease: MobileAssetUseLease?
 }
 
+private struct TimelineSnapshotDerivations: Sendable {
+    let availableMarkets: [Market]
+    let marketRecordedDayCounts: [Market: Int]
+    let month: TimelineMonth?
+    let galleryCandidates: [TimelineGalleryItem]
+    let undatedFavoriteIDs: [WallpaperID]
+    let yearMonths: [TimelineYearMonthSummary]
+    let monthRecap: TimelineMonthRecapData?
+    let yearRecap: TimelineYearRecapData?
+    let favoritesRecap: TimelineFavoritesRecapData
+
+    init(
+        snapshot: RepositorySnapshot,
+        market: Market,
+        asOf: LocalDate,
+        monthKey: TimelineMonthKey,
+        year: Int,
+        galleryScope: TimelineGalleryScope,
+        recapMarketScope: TimelineRecapMarketScope
+    ) {
+        availableMarkets = TimelineMarketBuilder.availableMarkets(snapshot: snapshot)
+        let latest = OccurrenceIndex.latest(snapshot.occurrences)
+        var counts: [Market: Set<LocalDate>] = [:]
+        for occurrence in latest where occurrence.localDate <= asOf {
+            counts[occurrence.market, default: []].insert(occurrence.localDate)
+        }
+        marketRecordedDayCounts = counts.mapValues(\.count)
+        let builtMonth = try? TimelineBuilder.month(
+            year: monthKey.year, month: monthKey.month, market: market,
+            asOf: asOf, snapshot: snapshot
+        )
+        month = builtMonth
+        galleryCandidates = TimelineGalleryBuilder.items(
+            snapshot: snapshot, market: market, asOf: asOf, scope: galleryScope
+        )
+        let datedIDs = Set(latest.map(\.wallpaperID))
+        undatedFavoriteIDs = snapshot.favoriteWallpaperIDs.subtracting(datedIDs).sorted()
+        yearMonths = TimelineYearBuilder.summaries(
+            year: year, markets: [market], snapshot: snapshot, asOf: asOf
+        )
+        let recapMarkets: Set<Market>? = recapMarketScope == .currentMarket ? [market] : nil
+        monthRecap = builtMonth.flatMap {
+            TimelineRecapBuilder.month(
+                monthKey: monthKey, month: $0, snapshot: snapshot,
+                asOf: asOf, markets: recapMarkets
+            )
+        }
+        yearRecap = TimelineRecapBuilder.year(
+            year: year, snapshot: snapshot, asOf: asOf, markets: recapMarkets
+        )
+        favoritesRecap = TimelineRecapBuilder.favorites(snapshot: snapshot, asOf: asOf)
+    }
+}
+
 /// Observable state for one scene's timeline.
 ///
 /// The model owns calendar navigation and the selected date/occurrence for a
@@ -86,12 +140,13 @@ final class TimelineModel {
     /// Increments whenever cached assets may have changed, so thumbnail views
     /// can retry after a download or cache cleanup.
     private(set) var imageRevision = 0
-    /// Changes whenever a fresh repository snapshot replaces the current one.
+    /// Changes when searchable snapshot content changes.
     private(set) var searchSnapshotRevision = 0
 
     // MARK: Private state
 
     @ObservationIgnored private var snapshot: RepositorySnapshot?
+    @ObservationIgnored private var snapshotMarket: Market?
     @ObservationIgnored private var detailTarget: TimelineDetailTarget?
     @ObservationIgnored private var detailWallpaperID: WallpaperID?
     var changedPhoto: WallpaperOccurrence?
@@ -111,7 +166,7 @@ final class TimelineModel {
     var readingAnchor: String?
     @ObservationIgnored private var searchIndex: TimelineSearchIndex?
     @ObservationIgnored private var searchIndexRevision: Int?
-    @ObservationIgnored private var searchIndexTask: Task<TimelineSearchIndex, Never>?
+    @ObservationIgnored private var searchIndexTask: Task<TimelineSearchIndex, Error>?
     @ObservationIgnored private var searchIndexTaskRevision: Int?
 
     private static let earliestYear = 2009
@@ -274,12 +329,62 @@ final class TimelineModel {
             let fresh = try await store.timelineSnapshot()
             try Task.checkCancellation()
             guard token == reloadGeneration else { return }
+            let previous = snapshot
+            let capturedMonth = monthKey
+            let capturedYear = displayYear
+            let capturedScope = galleryScope
+            let capturedRecapScope = recapMarketScope
+            let currentMarket = market
+            let appliedMarket = snapshotMarket
+            let currentAsOf = asOf
+            let preparation = Task.detached(priority: .userInitiated) {
+                try Task.checkCancellation()
+                let searchChanged = previous.map {
+                    $0.occurrences != fresh.occurrences
+                        || $0.metadata != fresh.metadata
+                        || $0.wallpapers != fresh.wallpapers
+                        || $0.stories != fresh.stories
+                        || $0.favoriteWallpaperIDs != fresh.favoriteWallpaperIDs
+                } ?? true
+                let unchanged = !initial && !searchChanged
+                    && previous?.assets == fresh.assets
+                    && previous?.missingAssets == fresh.missingAssets
+                    && previous?.firstObservedDate == fresh.firstObservedDate
+                    && appliedMarket == profile.market && currentMarket == profile.market
+                    && currentAsOf == today
+                guard !unchanged else {
+                    return (searchChanged, Optional<TimelineSnapshotDerivations>.none)
+                }
+                let currentMonth = TimelineMonthKey(containing: today)
+                let month = initial ? currentMonth : min(capturedMonth, currentMonth)
+                let year = initial ? today.year : min(capturedYear, today.year)
+                let derived = TimelineSnapshotDerivations(
+                    snapshot: fresh, market: profile.market, asOf: today,
+                    monthKey: month, year: year, galleryScope: capturedScope,
+                    recapMarketScope: capturedRecapScope
+                )
+                try Task.checkCancellation()
+                return (searchChanged, Optional(derived))
+            }
+            let (searchChanged, derived) = try await withTaskCancellationHandler {
+                try await preparation.value
+            } onCancel: {
+                preparation.cancel()
+            }
+            try Task.checkCancellation()
+            guard token == reloadGeneration else { return }
             lastObservedRevision = revisionAtStart
+            let navigationUnchanged = capturedMonth == monthKey && capturedYear == displayYear
+                && capturedScope == galleryScope && capturedRecapScope == recapMarketScope
+                && currentMarket == market && currentAsOf == asOf
             apply(
                 snapshot: fresh,
                 market: profile.market,
                 asOf: today,
-                initial: initial
+                initial: initial,
+                searchChanged: searchChanged,
+                derived: navigationUnchanged ? derived : nil,
+                unchanged: navigationUnchanged && derived == nil
             )
             hasLoadedOnce = true
             loadState = .ready
@@ -305,12 +410,16 @@ final class TimelineModel {
         snapshot fresh: RepositorySnapshot,
         market newMarket: Market,
         asOf newAsOf: LocalDate,
-        initial: Bool
+        initial: Bool,
+        searchChanged: Bool,
+        derived: TimelineSnapshotDerivations?,
+        unchanged: Bool
     ) {
         let marketChanged = newMarket != market
         let previousTarget = detailTarget
         snapshot = fresh
-        invalidateSearchIndex()
+        snapshotMarket = newMarket
+        if searchChanged { invalidateSearchIndex() }
         market = newMarket
         asOf = newAsOf
         firstObservedDate = fresh.firstObservedDate
@@ -327,11 +436,27 @@ final class TimelineModel {
         }
 
         imageRevision &+= 1
-        availableMarkets = TimelineMarketBuilder.availableMarkets(snapshot: fresh)
-        rebuildMarketCounts()
-        rebuildMonth()
-        rebuildGallery()
-        rebuildRecaps()
+        if let derived {
+            availableMarkets = derived.availableMarkets
+            marketRecordedDayCounts = derived.marketRecordedDayCounts
+            month = derived.month
+            galleryCandidates = derived.galleryCandidates
+            undatedFavoriteIDs = derived.undatedFavoriteIDs
+            undatedFavoriteCount = undatedFavoriteIDs.count
+            updateGalleryFilter()
+            yearMonths = derived.yearMonths
+            monthRecap = derived.monthRecap
+            yearRecap = derived.yearRecap
+            favoritesRecap = derived.favoritesRecap
+        } else if !unchanged {
+            availableMarkets = TimelineMarketBuilder.availableMarkets(snapshot: fresh)
+            rebuildMarketCounts()
+            rebuildMonth()
+            rebuildGallery()
+            rebuildRecaps()
+        } else if originalsOnly {
+            updateGalleryFilter()
+        }
 
         if marketChanged {
             switch previousTarget {
@@ -362,7 +487,7 @@ final class TimelineModel {
                 detailTarget = nil
             }
         }
-        rebuildDetail()
+        if !unchanged { rebuildDetail() }
         favoriteOverrides = favoriteOverrides.filter { id, _ in
             fresh.favoriteWallpaperIDs.contains(id)
                 || favoriteUpdates.contains(id)
@@ -458,6 +583,22 @@ final class TimelineModel {
         )
     }
 
+    private func rebuildMonthRecap(previousYear: Int) {
+        guard let fresh = snapshot else {
+            monthRecap = nil
+            return
+        }
+        monthRecap = month.flatMap {
+            TimelineRecapBuilder.month(
+                monthKey: monthKey, month: $0, snapshot: fresh, asOf: asOf,
+                markets: recapMarketScope == .currentMarket ? [market] : nil
+            )
+        }
+        if previousYear != displayYear {
+            rebuildYearSummaries()
+        }
+    }
+
     private func rebuildDetail() {
         guard let fresh = snapshot, let target = detailTarget else {
             detail = nil
@@ -540,18 +681,18 @@ final class TimelineModel {
             return searchIndex
         }
 
-        let task: Task<TimelineSearchIndex, Never>
+        let task: Task<TimelineSearchIndex, Error>
         if let searchIndexTask, searchIndexTaskRevision == revision {
             task = searchIndexTask
         } else {
             task = Task.detached(priority: .userInitiated) {
-                TimelineSearchIndex(snapshot: snapshot)
+                try TimelineSearchIndex(cancellableSnapshot: snapshot)
             }
             searchIndexTask = task
             searchIndexTaskRevision = revision
         }
 
-        let index = await task.value
+        let index = try await task.value
         try Task.checkCancellation()
         guard revision == searchSnapshotRevision else {
             throw CancellationError()
@@ -612,9 +753,6 @@ final class TimelineModel {
 
     func setSection(_ newSection: TimelineSection) {
         section = newSection
-        if newSection == .recap {
-            rebuildRecaps()
-        }
     }
 
     func setOriginalsOnly(_ enabled: Bool) {
@@ -637,8 +775,9 @@ final class TimelineModel {
         visibleUndatedFavoriteIDs = []
         isCheckingOriginals = true
         let candidates = galleryCandidates.filter(\.hasOriginal)
+        let availableOriginalIDs = snapshot?.availableOriginalIDs ?? []
         let undated = galleryScope == .favorites
-            ? undatedFavoriteIDs.filter { snapshot?.availableOriginalIDs.contains($0) == true }
+            ? undatedFavoriteIDs.filter { availableOriginalIDs.contains($0) }
             : []
         let ids = Set(candidates.map(\.wallpaperID)).union(undated)
         originalsTask = Task { [store] in
@@ -667,9 +806,6 @@ final class TimelineModel {
 
     func setRecapScope(_ scope: TimelineRecapScope) {
         recapScope = scope
-        if scope == .favorites {
-            rebuildRecaps()
-        }
     }
 
     func setRecapMarketScope(_ scope: TimelineRecapMarketScope) {
@@ -736,6 +872,7 @@ final class TimelineModel {
         guard key >= TimelineMonthKey(year: Self.earliestYear, month: 1),
               key <= TimelineMonthKey(containing: asOf)
         else { return }
+        let previousYear = displayYear
         monthKey = key
         displayYear = key.year
         display = .month
@@ -746,7 +883,7 @@ final class TimelineModel {
             detail = nil
         }
         rebuildMonth()
-        rebuildRecaps()
+        rebuildMonthRecap(previousYear: previousYear)
     }
 
     private func rebuildYearSummaries() {
@@ -786,10 +923,11 @@ final class TimelineModel {
         display = .month
         let key = TimelineMonthKey(containing: date)
         if key != monthKey {
+            let previousYear = displayYear
             monthKey = key
             displayYear = key.year
             rebuildMonth()
-            rebuildRecaps()
+            rebuildMonthRecap(previousYear: previousYear)
         }
         selectedDate = date
         if detailTarget != .day(date) { readingAnchor = nil }
@@ -815,10 +953,11 @@ final class TimelineModel {
         selectedDate = item.date
         let key = TimelineMonthKey(containing: item.date)
         if key != monthKey {
+            let previousYear = displayYear
             monthKey = key
             displayYear = key.year
             rebuildMonth()
-            rebuildRecaps()
+            rebuildMonthRecap(previousYear: previousYear)
         }
         if detailTarget != .occurrence(item.key) || detailWallpaperID != item.wallpaperID {
             readingAnchor = nil
@@ -856,10 +995,11 @@ final class TimelineModel {
         if !isArchivedFutureOccurrence {
             let key = TimelineMonthKey(containing: target.date)
             if key != monthKey {
+                let previousYear = displayYear
                 monthKey = key
                 displayYear = key.year
                 rebuildMonth()
-                rebuildRecaps()
+                rebuildMonthRecap(previousYear: previousYear)
             }
         }
         selectedDate = target.date

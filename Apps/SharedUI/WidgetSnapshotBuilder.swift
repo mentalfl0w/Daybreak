@@ -106,6 +106,16 @@ enum DaybreakWidgetSnapshotBuilder {
             }
         }
 
+        var wallpapersByID: [WallpaperID: WallpaperRecord] = [:]
+        for record in repository.wallpapers
+        where imageIDs.contains(record.wallpaperID) && wallpapersByID[record.wallpaperID] == nil {
+            wallpapersByID[record.wallpaperID] = record
+        }
+        var metadataByKey: [OccurrenceKey: WallpaperMetadataRecord] = [:]
+        for metadata in repository.metadata where metadataByKey[metadata.key] == nil {
+            metadataByKey[metadata.key] = metadata
+        }
+
         func imageSource(
             wallpaperID: WallpaperID,
             occurrence: WallpaperOccurrence?,
@@ -113,10 +123,8 @@ enum DaybreakWidgetSnapshotBuilder {
             creditOverride: String? = nil,
             quickFactOverride: String? = nil
         ) -> WidgetSnapshotImageSource {
-            let record = repository.wallpapers.first {
-                $0.wallpaperID == wallpaperID
-            }
-            let metadata = occurrence.flatMap { repository.metadata(for: $0.id) }
+            let record = wallpapersByID[wallpaperID]
+            let metadata = occurrence.flatMap { metadataByKey[$0.id] }
             return WidgetSnapshotImageSource(
                 wallpaperID: wallpaperID,
                 occurrence: occurrence,

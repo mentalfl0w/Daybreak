@@ -33,26 +33,32 @@ actor TimelineImageLoader {
         let path: String
         let maxPixelSize: Int
         let modifiedAt: Date?
+        let fileNumber: UInt64?
+        let fileSize: UInt64?
     }
 
     private var cache: [Key: TimelineDecodedImage] = [:]
     private var insertionOrder: [Key] = []
     private let maximumEntries: Int
+    private let maximumBytes = 64 * 1_024 * 1_024
+    private var cachedBytes = 0
 
     init(maximumEntries: Int = 128) {
         self.maximumEntries = max(16, maximumEntries)
     }
 
     func image(at url: URL, maxPixelSize: Int) throws -> TimelineDecodedImage {
+        try Task.checkCancellation()
         let boundedSize = max(64, min(maxPixelSize, 4_096))
-        let modifiedAt = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
-            .contentModificationDate
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         let key = Key(
             path: url.path,
             maxPixelSize: boundedSize,
-            modifiedAt: modifiedAt
+            modifiedAt: attributes?[.modificationDate] as? Date,
+            fileNumber: (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value,
+            fileSize: (attributes?[.size] as? NSNumber)?.uint64Value
         )
-        if let cached = cache[key] {
+        if attributes != nil, let cached = cache[key] {
             return cached
         }
 
@@ -87,28 +93,37 @@ actor TimelineImageLoader {
             throw TimelineImageError.unsupportedImage
         }
 
+        try Task.checkCancellation()
         let decoded = TimelineDecodedImage(
             cgImage: cgImage,
             pixelWidth: cgImage.width,
             pixelHeight: cgImage.height
         )
-        insert(decoded, for: key)
+        if attributes != nil { insert(decoded, for: key) }
         return decoded
     }
 
     func removeAll() {
         cache.removeAll()
         insertionOrder.removeAll()
+        cachedBytes = 0
     }
 
     private func insert(_ image: TimelineDecodedImage, for key: Key) {
-        if cache[key] == nil {
-            insertionOrder.append(key)
+        let cost = image.cgImage.bytesPerRow * image.cgImage.height
+        guard cost <= maximumBytes else { return }
+        if let previous = cache[key] {
+            cachedBytes -= previous.cgImage.bytesPerRow * previous.cgImage.height
+            insertionOrder.removeAll { $0 == key }
         }
+        insertionOrder.append(key)
         cache[key] = image
-        while insertionOrder.count > maximumEntries {
+        cachedBytes += cost
+        while insertionOrder.count > maximumEntries || cachedBytes > maximumBytes {
             let oldest = insertionOrder.removeFirst()
-            cache[oldest] = nil
+            if let removed = cache.removeValue(forKey: oldest) {
+                cachedBytes -= removed.cgImage.bytesPerRow * removed.cgImage.height
+            }
         }
     }
 }

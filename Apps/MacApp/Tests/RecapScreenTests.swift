@@ -150,6 +150,25 @@ private enum RecapTestFixture {
 @MainActor
 @Suite("Recap screen model")
 struct RecapScreenTests {
+    @Test("Gallery keeps day and favorite data; opening recap builds the selected year")
+    func deferredYearRespectsSelectionAndRefresh() async throws {
+        let (repository, directory) = try RecapTestFixture.makeRepository()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now = RecapTestFixture.noonUTC(year: 2026, month: 12, day: 1)
+        let model = RecapScreenModel(repository: repository, now: { now })
+        try await RecapTestFixture.seedInstallDay(repository, date: "2026-11-23", imageID: "install")
+        let snapshot = await repository.snapshot()
+        await model.openMonth(year: 2026, month: 11, using: snapshot, includeYear: false)
+        #expect(model.monthlyRecap?.summary.observedDays == 1)
+        #expect(model.yearlyRecap == nil)
+        #expect(model.favoriteRecap?.favoriteImageCount == 0)
+        await model.reload(using: snapshot)
+        #expect(model.yearlyRecap?.summary.observedDays == 1)
+        try await repository.setFavorite(RecapTestFixture.image("install"), isFavorite: true)
+        await model.reload()
+        #expect(model.favoriteEntry(for: RecapTestFixture.image("install")) != nil)
+    }
+
     @Test("external year navigation keeps the requested year")
     func opensRequestedYear() async throws {
         let (repository, directory) = try RecapTestFixture.makeRepository()

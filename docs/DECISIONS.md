@@ -2,6 +2,10 @@
 
 ## Accepted decisions
 
+### Local reads and daily refresh
+
+The repository can reuse sorted records until the index changes. Each read still checks the relevant files. Cleanup checks current desktops and active writes again instead of relying on a screen snapshot. Daily photo records and stories share a write when possible. A conflict in one does not prevent saving the other. Today can display the current photo before older thumbnails arrive. The index and sync formats do not change.
+
 ### 2.0 — Local photo identity and display consent
 
 A dated destination carries both the occurrence key and wallpaper ID. Resolve it against the receiving window’s local snapshot. Only legacy links without an image ID may select the latest revision directly. An undated favorite has no synthetic occurrence. Widget backgrounds identify a period; individual photos identify a revision. A shared link and `dev.daybreak.view-photo` activity contain no file, bookmark, story or search history. [Handoff](https://developer.apple.com/documentation/foundation/implementing-handoff-in-your-app) needs the same development team. Manual links remain independent of signing and folder sync.

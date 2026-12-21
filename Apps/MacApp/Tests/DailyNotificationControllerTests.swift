@@ -18,6 +18,7 @@ private final class FakeDailyNotificationSender: DailyWallpaperNotificationSendi
     var updateLiveStatusAfterRequest = true
     var requestFailure: DailyWallpaperNotificationFailure?
     var delivery: DailyWallpaperNotificationDelivery = .delivered
+    var beforeSubmission: (() -> Void)?
 
     private(set) var deliveredNotifications: [DailyWallpaperNotificationRequest] = []
     private(set) var authorizationRequestCount = 0
@@ -47,8 +48,11 @@ private final class FakeDailyNotificationSender: DailyWallpaperNotificationSendi
 
     func deliver(
         _ notification: DailyWallpaperNotificationRequest,
-        allowWhenAuthorizationStatusIsStale: Bool
+        allowWhenAuthorizationStatusIsStale: Bool,
+        isStillEnabled: @MainActor () -> Bool
     ) async -> DailyWallpaperNotificationDelivery {
+        beforeSubmission?()
+        guard isStillEnabled() else { return .withdrawn }
         lastDeliveryBypassedAuthorizationCache = allowWhenAuthorizationStatusIsStale
         deliveredNotifications.append(notification)
         return delivery
@@ -522,7 +526,8 @@ struct DailyNotificationControllerTests {
             storyMatch: .matched(
                 NotificationFixtures.story(),
                 evidence: .imageIdentityMarketAndDate
-            )
+            ),
+            photoTitle: "雪原中的红松鼠"
         )
         controller.captureBaseline(appliedURLs: [:])
 
@@ -532,7 +537,7 @@ struct DailyNotificationControllerTests {
         )
 
         #expect(sender.deliveredNotifications.count == 1)
-        #expect(sender.deliveredNotifications.first?.title == "秋日的保护色")
+        #expect(sender.deliveredNotifications.first?.title == "雪原中的红松鼠")
         #expect(
             DailyWallpaperNotificationSettings(defaults: defaults).lastReceipt?
                 .occurrenceDescription == payload.key.description
@@ -543,6 +548,27 @@ struct DailyNotificationControllerTests {
             appliedURLs: [display: payload.originalURL!]
         )
         #expect(sender.deliveredNotifications.count == 1)
+    }
+
+    @Test("Opting out during preparation withdraws delivery without a receipt")
+    @MainActor
+    func optOutDuringDelivery() async {
+        let defaults = NotificationFixtures.defaults()
+        let settings = DailyWallpaperNotificationSettings(defaults: defaults)
+        settings.isEnabled = true
+        let sender = FakeDailyNotificationSender()
+        let controller = DailyNotificationController(
+            defaults: defaults, sender: sender, now: { NotificationFixtures.marketInstant() }
+        )
+        sender.beforeSubmission = { [weak controller] in controller?.setEnabled(false) }
+        let payload = NotificationFixtures.payload()
+        controller.captureBaseline(appliedURLs: [:])
+        await controller.considerAppliedSnapshot(
+            payload: payload, appliedURLs: [display: payload.originalURL!]
+        )
+        #expect(!settings.isEnabled)
+        #expect(sender.deliveredNotifications.isEmpty)
+        #expect(settings.lastReceipt == nil)
     }
 
     @Test("Baseline capture prevents a startup notification")
@@ -1395,6 +1421,17 @@ struct DailyNotificationInstallLocationTests {
                 fileURLWithPath: NSTemporaryDirectory(),
                 isDirectory: true
             ).appendingPathComponent("Daybreak.app", isDirectory: true)
+        ))
+    }
+
+    @Test("Temporary paths respect directory boundaries after resolving parent components")
+    func normalizedTemporaryLocations() {
+        let root = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
+        #expect(DailyWallpaperNotificationInstallLocation.isTemporary(
+            bundleURL: root.appendingPathComponent("nested/../Daybreak.app", isDirectory: true)
+        ))
+        #expect(!DailyWallpaperNotificationInstallLocation.isTemporary(
+            bundleURL: root.appendingPathComponent("../Applications/Daybreak.app", isDirectory: true)
         ))
     }
 

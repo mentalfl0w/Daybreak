@@ -12,31 +12,16 @@ extension MobileDataStore {
     public func cacheReport() async throws -> MobileCacheReport {
         let repository = try await repositoryOrThrow()
         let snapshot = await repository.snapshot()
-        let usage = await repository.storageUsage()
-
-        var reasonsByImage: [WallpaperID: Set<PinReason>] = [:]
-        for asset in snapshot.assets {
-            if reasonsByImage[asset.wallpaperID] == nil {
-                reasonsByImage[asset.wallpaperID] = snapshot.pinReasons(
-                    for: asset.wallpaperID
-                )
-            }
-        }
-
+        let reasonsByImage = snapshot.protectionByWallpaperID
+        var counted: Set<WallpaperID> = []
         var countsByReason: [PinReason: Int] = [:]
-        for reasons in reasonsByImage.values {
-            for reason in reasons {
-                countsByReason[reason, default: 0] += 1
-            }
-        }
 
         var protectedThumbnails = 0
         var protectedOriginals = 0
         for asset in snapshot.assets {
-            guard let reasons = reasonsByImage[asset.wallpaperID],
-                  !reasons.isEmpty
-            else {
-                continue
+            guard let reasons = reasonsByImage[asset.wallpaperID] else { continue }
+            if counted.insert(asset.wallpaperID).inserted {
+                for reason in reasons { countsByReason[reason, default: 0] += 1 }
             }
             switch asset.kind {
             case .thumbnail:
@@ -47,7 +32,7 @@ extension MobileDataStore {
         }
 
         return MobileCacheReport(
-            usage: usage,
+            usage: snapshot.storageUsage,
             protectedImageCountsByReason: countsByReason,
             protectedThumbnailAssetCount: protectedThumbnails,
             protectedOriginalAssetCount: protectedOriginals
@@ -83,7 +68,7 @@ extension MobileDataStore {
     public func clearOriginals() async throws -> MobileCacheClearResult {
         let repository = try await repositoryOrThrow()
         let snapshot = await repository.snapshot()
-        let originals = snapshot.assets.filter { $0.kind == .original }
+        let protections = snapshot.protectionByWallpaperID
 
         var removedCount = 0
         var removedBytes = 0
@@ -91,8 +76,8 @@ extension MobileDataStore {
         var failed = 0
         var firstFailure: String?
 
-        for asset in originals {
-            guard snapshot.pinReasons(for: asset.wallpaperID).isEmpty else {
+        for asset in snapshot.assets where asset.kind == .original {
+            guard protections[asset.wallpaperID] == nil else {
                 skipped += 1
                 continue
             }

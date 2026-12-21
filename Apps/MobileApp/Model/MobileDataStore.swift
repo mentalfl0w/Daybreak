@@ -189,7 +189,7 @@ public actor MobileDataStore: RepositorySnapshotProviding {
 
     public func favoriteWallpaperIDs() async throws -> Set<WallpaperID> {
         let repository = try await repositoryOrThrow()
-        return await repository.snapshot().favoriteWallpaperIDs
+        return await repository.favoriteWallpaperIDs()
     }
 
     @discardableResult
@@ -296,18 +296,12 @@ public actor MobileDataStore: RepositorySnapshotProviding {
             return nil
         }
 
-        do {
-            guard let url = try await cachedImageURL(kind: kind, for: wallpaperID) else {
-                await repository.endAssetUse(useToken)
-                return nil
-            }
-            let data = try? Data(contentsOf: url, options: [.mappedIfSafe])
-            await repository.endAssetUse(useToken)
-            return data
-        } catch {
-            await repository.endAssetUse(useToken)
-            throw error
-        }
+        let url = await repository.assetURL(kind: kind, for: wallpaperID)
+        let data = url.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+        await repository.endAssetUse(useToken)
+        // A missing original must not evict the thumbnail before Today reads it.
+        if data != nil { await evictCacheAutomatically() }
+        return data
     }
 
     public func wallpaperRecord(_ wallpaperID: WallpaperID) async throws -> WallpaperRecord? {
@@ -316,14 +310,8 @@ public actor MobileDataStore: RepositorySnapshotProviding {
     }
 
     public func latestOccurrence(for wallpaperID: WallpaperID) async throws -> WallpaperOccurrence? {
-        let snapshot = try await repositorySnapshot()
-        return snapshot.occurrences
-            .filter { $0.wallpaperID == wallpaperID }
-            .max { lhs, rhs in
-                if lhs.localDate != rhs.localDate { return lhs.localDate < rhs.localDate }
-                if lhs.market != rhs.market { return lhs.market < rhs.market }
-                return lhs.id.description < rhs.id.description
-            }
+        let repository = try await repositoryOrThrow()
+        return await repository.latestOccurrence(for: wallpaperID)
     }
 
     public func cachedTodaySnapshot(market: Market) async throws -> MobileTodaySnapshot? {
@@ -335,16 +323,8 @@ public actor MobileDataStore: RepositorySnapshotProviding {
             throw MobileStoreError.invalidSelection("cannot resolve the market-local date")
         }
 
-        let snapshot = await repository.snapshot()
-        let occurrences = snapshot.occurrences.filter {
-            $0.market == profile.market && $0.localDate <= marketToday
-        }
-        let occurrence = occurrences.first(where: { $0.localDate == marketToday })
-            ?? occurrences.max { lhs, rhs in
-                if lhs.localDate != rhs.localDate { return lhs.localDate < rhs.localDate }
-                return lhs.id.description < rhs.id.description
-            }
-        guard let occurrence else { return nil }
+        guard let snapshot = await repository.todaySnapshot(market: profile.market, through: marketToday),
+              let occurrence = snapshot.occurrences.first else { return nil }
 
         var warnings: [MobileRefreshWarning] = []
         if occurrence.localDate != marketToday {
@@ -365,10 +345,8 @@ public actor MobileDataStore: RepositorySnapshotProviding {
 
     public func daySnapshot(for key: OccurrenceKey) async throws -> MobileDaySnapshot? {
         let repository = try await repositoryOrThrow()
-        let snapshot = await repository.snapshot()
-        guard let occurrence = snapshot.occurrences.first(where: { $0.id == key }) else {
-            return nil
-        }
+        guard let snapshot = await repository.daySnapshot(for: key),
+              let occurrence = snapshot.occurrences.first else { return nil }
         return await makeDaySnapshot(
             occurrence: occurrence,
             snapshot: snapshot,

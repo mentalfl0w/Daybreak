@@ -380,6 +380,37 @@ struct TimelineServiceTests {
         #expect(month.storyUnavailableDayCount == 1)
     }
 
+    @Test func monthKeepsLatestOccurrenceAssetsAndStrictStoryIdentity() throws {
+        let old = Fixture.occurrence("2026-11-06", imageID: "old")
+        let latest = Fixture.occurrence("2026-11-06", imageID: "latest", revision: 1)
+        let future = Fixture.occurrence("2026-11-11", imageID: "future")
+        let snapshot = Fixture.snapshot(
+            occurrences: [latest, future, old],
+            stories: [Fixture.availableStory("2026-11-06", imageID: "old")],
+            favorites: [latest.wallpaperID],
+            observationStart: nil,
+            thumbnails: [old.wallpaperID],
+            originals: [latest.wallpaperID]
+        )
+
+        let month = try TimelineBuilder.month(
+            year: 2026,
+            month: 11,
+            market: .zhCN,
+            asOf: Fixture.date("2026-11-10"),
+            snapshot: snapshot
+        )
+
+        let day = month.days[5]
+        #expect(day.content?.wallpaperID == latest.wallpaperID)
+        #expect(day.content?.thumbnailCached == false)
+        #expect(day.content?.originalCached == true)
+        #expect(day.content?.isFavorite == true)
+        #expect(day.content?.story == .notStored)
+        #expect(month.days[10].state == .future)
+        #expect(month.days[10].content == nil)
+    }
+
     @Test func monthRejectsInvalidMonthBeforeQueryingTheRepository() async {
         let service = TimelineService(
             snapshotProvider: FakeRepositorySnapshotProvider(snapshot: Fixture.snapshot(occurrences: [], observationStart: nil))

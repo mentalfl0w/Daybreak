@@ -160,7 +160,8 @@ struct MemoryGalleryView: View {
         leadingInset: 0,
         trailingInset: 0
     )
-    @State private var focusByID: [String: CGFloat] = [:]
+    @State private var focusOffset: CGFloat?
+    @State private var indexByID: [String: Int] = [:]
     #if os(iOS)
     @State private var scrollPosition = ScrollPosition()
     @State private var windowCenterDelta: CGFloat = 0
@@ -210,7 +211,7 @@ struct MemoryGalleryView: View {
         MemoryGalleryLayout.cardSpacing(cardWidth: cardWidth, reduceMotion: reduceMotion)
     }
     private var stride: CGFloat { max(1, cardWidth + cardSpacing) }
-    private var requestedIndex: Int { items.firstIndex { $0.id == selectedID } ?? 0 }
+    private var requestedIndex: Int { selectedID.flatMap { indexByID[$0] } ?? 0 }
     private var imageHeight: CGFloat { cardWidth * 9 / 16 }
     private var captionBelow: Bool {
         MemoryGalleryLayout.captionBelow(width: safeContentWidth, height: viewportHeight,
@@ -220,7 +221,7 @@ struct MemoryGalleryView: View {
 
     private var focusedIndex: Int {
         guard let selectedID = visibleID ?? selectedID,
-              let index = items.firstIndex(where: { $0.id == selectedID })
+              let index = indexByID[selectedID]
         else { return 0 }
         return index
     }
@@ -303,6 +304,7 @@ struct MemoryGalleryView: View {
                 }
             }
             .onAppear {
+                indexByID = Dictionary(items.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { _, last in last })
                 let monthChanged = selectedMonthID != monthID
                 selectedID = MemoryGallerySelection.reconcile(
                     selectedID: visibleID ?? selectedID ?? lastSelectedID,
@@ -348,6 +350,7 @@ struct MemoryGalleryView: View {
             .onChange(of: items) { oldItems, updatedItems in
                 let monthChanged = selectedMonthID != monthID
                 guard monthChanged || oldItems.map(\.id) != updatedItems.map(\.id) else { return }
+                indexByID = Dictionary(updatedItems.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { _, last in last })
                 selectedID = MemoryGallerySelection.reconcile(
                     selectedID: visibleID ?? selectedID ?? lastSelectedID,
                     previousItems: oldItems,
@@ -367,6 +370,11 @@ struct MemoryGalleryView: View {
             .onChange(of: stride) {
                 selectedID = visibleID ?? selectedID
                 scrollRequest += 1
+            }
+            .onChange(of: reduceMotion) {
+                if !reduceMotion {
+                    focusOffset = CGFloat(focusedIndex) * stride
+                }
             }
         }
     }
@@ -440,8 +448,9 @@ struct MemoryGalleryView: View {
         // Give the lazy layout fixed-width slots. The artwork can extend past
         // its slot so the scaled neighbors still have the intended visual gap.
         LazyHStack(alignment: .center, spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                let focus = focus(for: item.id)
+            ForEach(items) { item in
+                let index = indexByID[item.id] ?? 0
+                let focus = focus(for: item.id, index: index)
                 ZStack {
                     MemoryGalleryCard(
                         item: item,
@@ -510,20 +519,28 @@ struct MemoryGalleryView: View {
     private func updateFocus(at offset: CGFloat) {
         guard !items.isEmpty else { return }
         let index = MemoryGalleryFocus.nearestIndex(offset: offset, stride: stride, count: items.count)
-        visibleID = items[index].id
-        lastSelectedID = visibleID
-        focusByID = MemoryGalleryFocus.values(
-            firstCardMinX: -offset,
+        let id = items[index].id
+        if visibleID != id {
+            visibleID = id
+        }
+        if lastSelectedID != id {
+            lastSelectedID = id
+        }
+        if !reduceMotion, offset.isFinite, focusOffset != offset {
+            focusOffset = offset
+        }
+    }
+
+    private func focus(for id: String, index: Int) -> CGFloat {
+        let selectionFocus: CGFloat = id == (visibleID ?? selectedID ?? items.first?.id) ? 1 : 0
+        guard !reduceMotion, let focusOffset else { return selectionFocus }
+        return MemoryGalleryFocus.value(
+            firstCardMinX: -focusOffset,
             focusCenterX: cardWidth / 2,
             cardWidth: cardWidth,
             spacing: cardSpacing,
-            orderedIDs: items.map(\.id)
-        )
-    }
-
-    private func focus(for id: String) -> CGFloat {
-        let selectionFocus: CGFloat = id == (visibleID ?? selectedID ?? items.first?.id) ? 1 : 0
-        return reduceMotion ? selectionFocus : (focusByID[id] ?? selectionFocus)
+            index: index
+        ) ?? selectionFocus
     }
 
     private func moveSelection(by offset: Int) {

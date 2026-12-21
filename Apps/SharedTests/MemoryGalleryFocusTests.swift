@@ -62,29 +62,33 @@ struct MemoryGalleryFocusTests {
     }
 
     @Test func firstAndLastCardsUseActualFocusCenter() {
-        let ids = ["first", "middle", "last"]
-        let first = MemoryGalleryFocus.values(
+        #expect(MemoryGalleryFocus.value(
             firstCardMinX: 260, focusCenterX: 490,
-            cardWidth: 460, spacing: 4, orderedIDs: ids
-        )
-        #expect(first["first"] == 1)
-        #expect(first["middle"] == 0)
-
-        let last = MemoryGalleryFocus.values(
+            cardWidth: 460, spacing: 4, index: 0
+        ) == 1)
+        #expect(MemoryGalleryFocus.value(
+            firstCardMinX: 260, focusCenterX: 490,
+            cardWidth: 460, spacing: 4, index: 1
+        ) == 0)
+        #expect(MemoryGalleryFocus.value(
             firstCardMinX: 260, focusCenterX: 1_418,
-            cardWidth: 460, spacing: 4, orderedIDs: ids
-        )
-        #expect(last["last"] == 1)
-        #expect(last["middle"] == 0)
+            cardWidth: 460, spacing: 4, index: 2
+        ) == 1)
+        #expect(MemoryGalleryFocus.value(
+            firstCardMinX: 260, focusCenterX: 1_418,
+            cardWidth: 460, spacing: 4, index: 1
+        ) == 0)
     }
 
     @Test func scrollingChangesFocusContinuously() throws {
-        let values = MemoryGalleryFocus.values(
+        let first = try #require(MemoryGalleryFocus.value(
             firstCardMinX: 260, focusCenterX: 722,
-            cardWidth: 460, spacing: 4, orderedIDs: ["first", "next"]
-        )
-        let first = try #require(values["first"])
-        let next = try #require(values["next"])
+            cardWidth: 460, spacing: 4, index: 0
+        ))
+        let next = try #require(MemoryGalleryFocus.value(
+            firstCardMinX: 260, focusCenterX: 722,
+            cardWidth: 460, spacing: 4, index: 1
+        ))
         #expect(first > 0 && first < 1)
         #expect(next > 0 && next < 1)
         #expect(abs(first - next) < 0.001)
@@ -122,7 +126,6 @@ struct MemoryGalleryFocusTests {
             #expect(abs(margin + cardWidth / 2 - contentWidth / 2) < 0.01)
 
             for count in counts {
-                let ids = (0..<count).map(String.init)
                 let firstCardMinX = viewport.leading + margin
                 let lastCardMinX = viewport.width - viewport.trailing - margin - cardWidth
                     - CGFloat(count - 1) * (cardWidth + spacing)
@@ -142,15 +145,14 @@ struct MemoryGalleryFocusTests {
                 for selectedIndex in [0, count / 2, count - 1] {
                     let centeredFirstCardMinX = focusCenterX - cardWidth / 2
                         - CGFloat(selectedIndex) * (cardWidth + spacing)
-                    let values = MemoryGalleryFocus.values(
+                    let value = MemoryGalleryFocus.value(
                         firstCardMinX: centeredFirstCardMinX,
                         focusCenterX: focusCenterX,
                         cardWidth: cardWidth,
                         spacing: spacing,
-                        orderedIDs: ids
+                        index: selectedIndex
                     )
-                    #expect(values.count == count)
-                    #expect(abs((values[ids[selectedIndex]] ?? 0) - 1) < 0.001)
+                    #expect(abs((value ?? 0) - 1) < 0.001)
                 }
             }
         }
@@ -190,9 +192,7 @@ struct MemoryGalleryFocusTests {
             (1_568, 314, 0)
         ]
         let roundTrip = viewports + Array(viewports.reversed())
-        let ids = (0..<31).map(String.init)
         let selectedIndex = 17
-        let selectedID = ids[selectedIndex]
 
         for _ in 0..<20 {
             for viewport in roundTrip {
@@ -210,15 +210,15 @@ struct MemoryGalleryFocusTests {
                 let spacing = MemoryGalleryLayout.cardSpacing(cardWidth: cardWidth)
                 let firstCardMinX = focusCenterX - cardWidth / 2
                     - CGFloat(selectedIndex) * (cardWidth + spacing)
-                let values = MemoryGalleryFocus.values(
+                let value = MemoryGalleryFocus.value(
                     firstCardMinX: firstCardMinX,
                     focusCenterX: focusCenterX,
                     cardWidth: cardWidth,
                     spacing: spacing,
-                    orderedIDs: ids
+                    index: selectedIndex
                 )
 
-                #expect(abs((values[selectedID] ?? 0) - 1) < 0.001)
+                #expect(abs((value ?? 0) - 1) < 0.001)
             }
         }
     }
@@ -231,7 +231,6 @@ struct MemoryGalleryFocusTests {
         let selectedIndex = 1
         let firstCardMinX = focusCenterX - cardWidth / 2
             - CGFloat(selectedIndex) * (cardWidth + spacing)
-        let ids = ["before", "selected", "after"]
         let targetCenterX = MemoryGalleryFocus.cardCenterX(
             firstCardMinX: firstCardMinX,
             index: selectedIndex,
@@ -248,27 +247,26 @@ struct MemoryGalleryFocusTests {
             )
             #expect(abs(renderedFrame.midX - targetCenterX) < 0.001)
             #expect(abs(targetCenterX - focusCenterX) < 0.001)
-            let values = MemoryGalleryFocus.values(
+            let value = MemoryGalleryFocus.value(
                 firstCardMinX: firstCardMinX,
                 focusCenterX: focusCenterX,
                 cardWidth: cardWidth,
                 spacing: spacing,
-                orderedIDs: ids
+                index: selectedIndex
             )
-            #expect(abs((values["selected"] ?? 0) - 1) < 0.001)
+            #expect(abs((value ?? 0) - 1) < 0.001)
         }
     }
 
     @Test func resizeAndSingleCardDoNotRequireSyntheticNeighbors() {
-        let values = MemoryGalleryFocus.values(
+        #expect(MemoryGalleryFocus.value(
             firstCardMinX: 70, focusCenterX: 300,
-            cardWidth: 460, spacing: 4, orderedIDs: ["only"]
-        )
-        #expect(values == ["only": 1])
-        #expect(MemoryGalleryFocus.values(
+            cardWidth: 460, spacing: 4, index: 0
+        ) == 1)
+        #expect(MemoryGalleryFocus.value(
             firstCardMinX: 0, focusCenterX: 0,
-            cardWidth: 0, spacing: 4, orderedIDs: ["only"]
-        ).isEmpty)
+            cardWidth: 0, spacing: 4, index: 0
+        ) == nil)
     }
     @Test func centeredCardsFitCompactAndWideViewports() {
         let layouts: [(viewport: CGFloat, card: CGFloat)] = [
@@ -358,21 +356,20 @@ struct MemoryGalleryFocusTests {
     }
 
     @Test func resizedViewportKeepsSelectedCardFocused() {
-        let ids = ["before", "selected", "after"]
         let selectedIndex = 1
 
         for viewportWidth in [CGFloat(320), 390, 768] {
             let cardWidth = MemoryGalleryLayout.cardWidth(viewportWidth: viewportWidth)
             let firstCardMinX = viewportWidth / 2 - cardWidth / 2
                 - CGFloat(selectedIndex) * (cardWidth + MemoryGalleryLayout.cardSpacing(cardWidth: cardWidth))
-            let focus = MemoryGalleryFocus.values(
+            let focus = MemoryGalleryFocus.value(
                 firstCardMinX: firstCardMinX,
                 focusCenterX: viewportWidth / 2,
                 cardWidth: cardWidth,
                 spacing: MemoryGalleryLayout.cardSpacing(cardWidth: cardWidth),
-                orderedIDs: ids
+                index: selectedIndex
             )
-            #expect(abs((focus["selected"] ?? 0) - 1) < 0.001)
+            #expect(abs((focus ?? 0) - 1) < 0.001)
         }
     }
     @Test func sidebarsAndResizeKeepFocusCenterAndEdgeInsetsAligned() {
@@ -383,7 +380,6 @@ struct MemoryGalleryFocusTests {
             (1_024, 192, 0)
         ]
         let selectedIndex = 1
-        let ids = ["first", "selected", "last"]
 
         for layout in layouts {
             let contentWidth = MemoryGalleryFocus.contentWidth(
@@ -400,15 +396,15 @@ struct MemoryGalleryFocusTests {
             let margin = MemoryGalleryFocus.centeringMargin(contentWidth: contentWidth, itemWidth: cardWidth)
             let firstCardMinX = layout.leading + margin
                 - CGFloat(selectedIndex) * (cardWidth + MemoryGalleryLayout.cardSpacing(cardWidth: cardWidth))
-            let focus = MemoryGalleryFocus.values(
+            let focus = MemoryGalleryFocus.value(
                 firstCardMinX: firstCardMinX,
                 focusCenterX: focusCenterX,
                 cardWidth: cardWidth,
                 spacing: MemoryGalleryLayout.cardSpacing(cardWidth: cardWidth),
-                orderedIDs: ids
+                index: selectedIndex
             )
 
-            #expect(abs((focus["selected"] ?? 0) - 1) < 0.001)
+            #expect(abs((focus ?? 0) - 1) < 0.001)
             #expect(abs(layout.leading + margin + cardWidth / 2 - focusCenterX) < 0.01)
             #expect(abs(layout.width - layout.trailing - margin - cardWidth / 2 - focusCenterX) < 0.01)
         }
