@@ -27,13 +27,36 @@ public struct TimelineSearchIndex: Sendable {
     private let favoriteWallpaperIDs: Set<WallpaperID>
 
     public init(snapshot: RepositorySnapshot) {
+        let index = Self.build(snapshot: snapshot, checkCancellation: {})
+        self.documents = index.documents
+        self.favoriteWallpaperIDs = index.favoriteWallpaperIDs
+    }
+
+    public init(cancellableSnapshot snapshot: RepositorySnapshot) throws {
+        let index = try Self.build(snapshot: snapshot) {
+            try Task.checkCancellation()
+        }
+        self.documents = index.documents
+        self.favoriteWallpaperIDs = index.favoriteWallpaperIDs
+    }
+
+    private static func build(
+        snapshot: RepositorySnapshot,
+        checkCancellation: () throws -> Void
+    ) rethrows -> (documents: [TimelineSearchDocument], favoriteWallpaperIDs: Set<WallpaperID>) {
+        try checkCancellation()
         let lookup = RepositorySnapshotLookup(snapshot: snapshot)
+        try checkCancellation()
         let occurrences = OccurrenceIndex.latest(snapshot.occurrences)
+        try checkCancellation()
         var documents: [TimelineSearchDocument] = []
         documents.reserveCapacity(occurrences.count)
         var marketSearchText: [Market: String] = [:]
 
-        for occurrence in occurrences {
+        for (index, occurrence) in occurrences.enumerated() {
+            if index.isMultiple(of: 32) {
+                try checkCancellation()
+            }
             let metadata = lookup.metadata(for: occurrence.id)
             let wallpaper = lookup.lastWallpaper(for: occurrence.wallpaperID)
             let storyMatch = lookup.attachedStoryMatch(for: occurrence, metadata: metadata)
@@ -74,8 +97,8 @@ public struct TimelineSearchIndex: Sendable {
             )
         }
 
-        self.documents = documents
-        self.favoriteWallpaperIDs = lookup.favoriteWallpaperIDs
+        try checkCancellation()
+        return (documents, lookup.favoriteWallpaperIDs)
     }
 
     /// All query terms must occur in searchable text for this occurrence.

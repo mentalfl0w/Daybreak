@@ -160,10 +160,9 @@ public enum TimelineBuilder {
         }
         let state = dayState(
             date: date,
-            key: key,
+            hasOccurrence: index[key] != nil,
             asOf: wallpaperID == nil ? asOf : max(date, asOf),
-            firstObservedDate: snapshot.firstObservedDate,
-            occurrenceIndex: index
+            firstObservedDate: snapshot.firstObservedDate
         )
         let content: TimelineObservedContent?
         if state == .observed, let occurrence = index[key] {
@@ -173,7 +172,13 @@ public enum TimelineBuilder {
                 metadata: metadata,
                 stories: snapshot.stories
             )
-            content = makeContent(for: occurrence, snapshot: snapshot, match: match)
+            content = makeContent(
+                for: occurrence,
+                thumbnailIDs: snapshot.availableThumbnailIDs,
+                originalIDs: snapshot.availableOriginalIDs,
+                favoriteIDs: snapshot.favoriteWallpaperIDs,
+                match: match
+            )
         } else {
             content = nil
         }
@@ -195,26 +200,43 @@ public enum TimelineBuilder {
         snapshot: RepositorySnapshot
     ) throws -> TimelineMonth {
         let range = try CalendarDateRange.month(year: year, month: month)
+        return Self.month(range: range, year: year, month: month, market: market, asOf: asOf, source: source, snapshot: snapshot)
+    }
+
+    fileprivate static func month(
+        range: LocalDateRange,
+        year: Int,
+        month: Int,
+        market: Market,
+        asOf: LocalDate,
+        source: SourceID,
+        snapshot: RepositorySnapshot
+    ) -> TimelineMonth {
         let index = occurrenceIndex(snapshot.occurrences)
         let storyLookup = StoryLookup(metadata: snapshot.metadata, stories: snapshot.stories)
+        let thumbnailIDs = snapshot.availableThumbnailIDs
+        let originalIDs = snapshot.availableOriginalIDs
+        let favoriteIDs = snapshot.favoriteWallpaperIDs
 
         var days: [TimelineDay] = []
         days.reserveCapacity(range.dayCount)
         var date = range.start
         while date <= range.end {
             let key = OccurrenceKey(source: source, market: market, localDate: date)
+            let occurrence = index[key]
             let state = dayState(
                 date: date,
-                key: key,
+                hasOccurrence: occurrence != nil,
                 asOf: asOf,
-                firstObservedDate: snapshot.firstObservedDate,
-                occurrenceIndex: index
+                firstObservedDate: snapshot.firstObservedDate
             )
             let content: TimelineObservedContent?
-            if state == .observed, let occurrence = index[key] {
+            if state == .observed, let occurrence {
                 content = makeContent(
                     for: occurrence,
-                    snapshot: snapshot,
+                    thumbnailIDs: thumbnailIDs,
+                    originalIDs: originalIDs,
+                    favoriteIDs: favoriteIDs,
                     match: storyLookup.match(occurrence)
                 )
             } else {
@@ -248,7 +270,12 @@ public enum TimelineBuilder {
         _ occurrences: [WallpaperOccurrence]
     ) -> [OccurrenceKey: WallpaperOccurrence] {
         var index: [OccurrenceKey: WallpaperOccurrence] = [:]
-        for occurrence in OccurrenceIndex.latest(occurrences) {
+        for occurrence in occurrences {
+            if let current = index[occurrence.id],
+               current.revision > occurrence.revision
+                || (current.revision == occurrence.revision && current.wallpaperID <= occurrence.wallpaperID) {
+                continue
+            }
             index[occurrence.id] = occurrence
         }
         return index
@@ -256,12 +283,11 @@ public enum TimelineBuilder {
 
     private static func dayState(
         date: LocalDate,
-        key: OccurrenceKey,
+        hasOccurrence: Bool,
         asOf: LocalDate,
-        firstObservedDate: LocalDate?,
-        occurrenceIndex: [OccurrenceKey: WallpaperOccurrence]
+        firstObservedDate: LocalDate?
     ) -> TimelineDayState {
-        if occurrenceIndex[key] != nil, date <= asOf {
+        if hasOccurrence, date <= asOf {
             return .observed
         }
         if date > asOf {
@@ -275,15 +301,17 @@ public enum TimelineBuilder {
 
     private static func makeContent(
         for occurrence: WallpaperOccurrence,
-        snapshot: RepositorySnapshot,
+        thumbnailIDs: Set<WallpaperID>,
+        originalIDs: Set<WallpaperID>,
+        favoriteIDs: Set<WallpaperID>,
         match: StoryMatch
     ) -> TimelineObservedContent {
         let imageID = occurrence.wallpaperID
         return TimelineObservedContent(
             occurrence: occurrence,
-            thumbnailCached: snapshot.availableThumbnailIDs.contains(imageID),
-            originalCached: snapshot.availableOriginalIDs.contains(imageID),
-            isFavorite: snapshot.favoriteWallpaperIDs.contains(imageID),
+            thumbnailCached: thumbnailIDs.contains(imageID),
+            originalCached: originalIDs.contains(imageID),
+            isFavorite: favoriteIDs.contains(imageID),
             story: storyStatus(from: match)
         )
     }
@@ -343,9 +371,10 @@ public struct TimelineService: Sendable {
         source: SourceID = .bing
     ) async throws -> TimelineMonth {
         // Fail before touching the repository when the request is invalid.
-        _ = try CalendarDateRange.month(year: year, month: month)
+        let range = try CalendarDateRange.month(year: year, month: month)
         let snapshot = try await snapshotProvider.repositorySnapshot()
-        return try TimelineBuilder.month(
+        return TimelineBuilder.month(
+            range: range,
             year: year,
             month: month,
             market: market,

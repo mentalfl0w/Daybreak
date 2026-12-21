@@ -24,6 +24,14 @@ public actor CloudSyncEngine {
     private var persisted: CloudSyncPersistedState
     private var didLoadPersisted = false
     private var isRunning = false
+    private struct CachedOperation: Sendable {
+        let data: Data
+        let operation: SyncOperation
+    }
+    private var operationCache: [String: CachedOperation] = [:]
+    private var operationCacheBytes = 0
+    private static let operationCacheByteLimit = 8 * 1024 * 1024
+    private static let operationCacheEntryLimit = 1024
     /// Short technical cause of the last failed pass. Relative file names and
     /// error cases only; never an absolute path or content.
     public private(set) var lastFailureDetail: String?
@@ -103,6 +111,8 @@ public actor CloudSyncEngine {
             case .transitioning:
                 return .unavailable
             }
+            operationCache.removeAll()
+            operationCacheBytes = 0
             var next = persisted
             next.folderName = displayName
             do {
@@ -642,6 +652,7 @@ public actor CloudSyncEngine {
                 deviceID: deviceID,
                 fileName: file.fileName
             )
+            let cached = operationCache[relativePath]
             let writeResult: CloudSyncPublicationWriteResult
             do {
                 writeResult = try await folder.writePublicationFile(
@@ -660,6 +671,9 @@ public actor CloudSyncEngine {
                         return .unavailable
                     } catch {
                         return .unavailable
+                    }
+                    if let cached, cached.data == existingData {
+                        return cached.operation == operation ? .exactMatch : .validConflict
                     }
                     do {
                         let existing = try SyncOperationFile.decode(existingData)
@@ -905,8 +919,23 @@ public actor CloudSyncEngine {
                     continue
                 }
                 do {
+                    if let cached = operationCache[relativePath], cached.data == data {
+                        operations.append(cached.operation)
+                        continue
+                    }
+                    if let old = operationCache.removeValue(forKey: relativePath) {
+                        operationCacheBytes -= old.data.count
+                    }
                     let file = try SyncOperationFile.decode(data, fileName: entry.name)
                     operations.append(file.operation)
+                    if operationCache.count < Self.operationCacheEntryLimit,
+                       data.count <= Self.operationCacheByteLimit - operationCacheBytes {
+                        operationCache[relativePath] = CachedOperation(
+                            data: data,
+                            operation: file.operation
+                        )
+                        operationCacheBytes += data.count
+                    }
                 } catch let error as SyncProtocolError {
                     switch error {
                     case .invalidVersionVector(let detail)

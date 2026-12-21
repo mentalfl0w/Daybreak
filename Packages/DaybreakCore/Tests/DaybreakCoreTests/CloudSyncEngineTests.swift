@@ -246,6 +246,7 @@ private actor TestCloudFolderStore: CloudSyncFolderAccessing {
     private var gatePrefix: String?
     private(set) var writeCount = 0
     private(set) var operationListings = 0
+    private(set) var operationReads = 0
     private(set) var downloadRequests: [String] = []
     private(set) var blobListings = 0
     private var notDownloadedPaths: Set<String> = []
@@ -287,6 +288,7 @@ private actor TestCloudFolderStore: CloudSyncFolderAccessing {
     func resetCounters() {
         writeCount = 0
         operationListings = 0
+        operationReads = 0
         downloadRequests = []
         blobListings = 0
     }
@@ -314,6 +316,7 @@ private actor TestCloudFolderStore: CloudSyncFolderAccessing {
     }
 
     func readFile(relativePath: String, maxBytes: Int) async throws -> Data {
+        if relativePath.hasPrefix("operations/") { operationReads += 1 }
         if failIO { throw CloudSyncFolderAccessError.retryable }
         if notDownloadedPaths.contains(relativePath) {
             throw CloudSyncFolderAccessError.notDownloaded
@@ -1164,6 +1167,48 @@ struct CloudSyncPublicationSafetyTests {
                 byteCount: 1
             )
         }
+    }
+
+    @Test func cachedRemoteOperationStillChecksCurrentBytesAndAvailability() async throws {
+        let root = try CloudSyncFixture.makeDirectory("cached-remote-operation")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let source = try makeRepository(at: root.appendingPathComponent("source"))
+        let operation = try await pendingFavorite(in: source)
+        let path = operationPath(operation)
+        let original = try SyncOperationFile(operation: operation).encoded()
+        try write(original, at: shared, relativePath: path)
+
+        let repository = try makeRepository(at: root.appendingPathComponent("reader"))
+        let store = await activeFolder(at: shared)
+        let engine = makeEngine(
+            repository: repository,
+            folder: store,
+            stateDirectory: root.appendingPathComponent("state")
+        )
+        #expect(await engine.synchronize(scope: scope).status == .completed)
+        await store.resetCounters()
+        #expect(await engine.synchronize(scope: scope).status == .completed)
+        #expect(await store.operationReads > 0)
+
+        await store.setNotDownloadedPaths([path])
+        let delayed = await engine.synchronize(scope: scope)
+        #expect(delayed.status == .pending)
+        #expect(delayed.issue == .pendingDownloads)
+        #expect(await store.downloadRequests.contains(path))
+        await store.setNotDownloadedPaths([])
+
+        let corrupt = Data(repeating: 0x20, count: original.count)
+        try write(corrupt, at: shared, relativePath: path)
+        let invalid = await engine.synchronize(scope: scope)
+        #expect(invalid.issue == .invalidOperationFiles)
+        #expect(invalid.rejectedFileCount > 0)
+
+        try write(original, at: shared, relativePath: path)
+        #expect(await engine.synchronize(scope: scope).status == .completed)
+        try FileManager.default.removeItem(at: shared.appendingPathComponent(path))
+        #expect(await engine.synchronize(scope: scope).status == .completed)
     }
 
     @Test func corruptOperationIsAtomicallyRepairedBeforeAcknowledgement() async throws {

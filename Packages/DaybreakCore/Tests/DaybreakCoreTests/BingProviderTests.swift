@@ -18,10 +18,17 @@ private actor ScriptedTransport: BingHTTPTransport {
     }
 
     private var steps: [Step]
+    private let routesDailyResponses: Bool
     private(set) var requests: [BingHTTPRequest] = []
 
     init(_ steps: [Step]) {
         self.steps = steps
+        let paths = Set(steps.compactMap { step -> String? in
+            guard case .response(let response) = step else { return nil }
+            return response.finalURL.path
+        })
+        self.routesDailyResponses = paths.contains(BingFixture.archiveURL.path)
+            && paths.contains(BingFixture.storyURL.path)
     }
 
     func perform(_ request: BingHTTPRequest) async throws -> BingHTTPResponse {
@@ -29,7 +36,16 @@ private actor ScriptedTransport: BingHTTPTransport {
         guard !steps.isEmpty else {
             throw BingTransportError.transport(code: nil)
         }
-        switch steps.removeFirst() {
+        let index: Int
+        if routesDailyResponses {
+            index = steps.firstIndex { step in
+                guard case .response(let response) = step else { return false }
+                return response.finalURL.path == request.url.path
+            } ?? 0
+        } else {
+            index = 0
+        }
+        switch steps.remove(at: index) {
         case .response(let response):
             return response
         case .transportFailure(let error):
@@ -45,6 +61,22 @@ private actor ScriptedTransport: BingHTTPTransport {
 
     func remainingStepCount() -> Int {
         steps.count
+    }
+}
+
+private actor OverlappingDailyTransport: BingHTTPTransport {
+    private var inFlight = 0
+    private(set) var maximumInFlight = 0
+
+    func perform(_ request: BingHTTPRequest) async throws -> BingHTTPResponse {
+        inFlight += 1
+        maximumInFlight = max(maximumInFlight, inFlight)
+        defer { inFlight -= 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        if request.url.path == BingFixture.archiveURL.path {
+            return BingFixture.successArchive()
+        }
+        return BingFixture.successStory([BingFixture.storyEntry()])
     }
 }
 
@@ -235,7 +267,7 @@ private enum BingFixture {
 @Suite("BingProvider synthetic transport")
 struct BingProviderTests {
     private func makeProvider(
-        transport: ScriptedTransport,
+        transport: any BingHTTPTransport,
         profile: BingMarketProfile = .zhCN,
         configuration: BingProviderConfiguration = BingProviderConfiguration(
             maximumAttempts: 1,
@@ -987,6 +1019,16 @@ struct BingProviderTests {
     }
 
     // MARK: Independent daily snapshot and join
+
+    @Test("Daily archive and stories requests overlap")
+    func dailyRequestsOverlap() async throws {
+        let transport = OverlappingDailyTransport()
+        let provider = makeProvider(transport: transport)
+        let snapshot = try await provider.fetchDailySnapshot()
+
+        #expect(snapshot.isCompleteSuccess)
+        #expect(await transport.maximumInFlight == 2)
+    }
 
     @Test("Exact identity, market and date is the primary join path")
     func dailyJoinUsesImageIdentity() async throws {

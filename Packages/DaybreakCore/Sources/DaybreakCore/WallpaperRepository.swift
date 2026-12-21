@@ -158,6 +158,21 @@ public struct StorageUsage: Hashable, Sendable {
     }
 
     public var totalAssetBytes: Int { thumbnailBytes + originalBytes }
+
+    fileprivate init(assets: some Collection<CachedImageAsset>, missingCount: Int) {
+        var thumbnails = 0
+        var originals = 0
+        for asset in assets {
+            switch asset.kind {
+            case .thumbnail: thumbnails += asset.byteCount
+            case .original: originals += asset.byteCount
+            }
+        }
+        self.init(
+            thumbnailBytes: thumbnails, originalBytes: originals,
+            assetCount: assets.count, missingAssetCount: missingCount
+        )
+    }
 }
 
 public struct RepositoryRepairReport: Hashable, Sendable {
@@ -359,6 +374,19 @@ public struct RepositorySnapshot: Hashable, Sendable {
         self.observationStartedAt = observationStartedAt
     }
 
+    public var storageUsage: StorageUsage {
+        StorageUsage(assets: assets, missingCount: missingAssets.count)
+    }
+
+    /// Bulk display/reporting only. Destructive actions recheck live protection.
+    public var protectionByWallpaperID: [WallpaperID: Set<PinReason>] {
+        var result: [WallpaperID: Set<PinReason>] = [:]
+        for id in favoriteWallpaperIDs { result[id, default: []].insert(.favorite) }
+        for pin in pinnedOccurrences { result[pin.wallpaperID, default: []].insert(.pinnedDate) }
+        for id in appliedWallpapers { result[id, default: []].insert(.currentlyApplied) }
+        return result
+    }
+
     public var availableThumbnailIDs: Set<WallpaperID> {
         availableIDs(kind: .thumbnail)
     }
@@ -429,6 +457,28 @@ public actor WallpaperRepository {
     /// copies them. They are intentionally process-local and not persisted.
     private var activeAssetUses: [UUID: WallpaperID] = [:]
 
+    // Only immutable index projections are reusable. Never cache file presence,
+    // desktop protection, reservations or a result of a symlink resolution.
+    private struct SortedRows {
+        let occurrences: [WallpaperOccurrence]
+        let metadata: [WallpaperMetadataRecord]
+        let wallpapers: [WallpaperRecord]
+        let stories: [DailyStoryRecord]
+        let assets: [CachedImageAsset]
+
+        init(_ index: RepositoryIndex) {
+            // The index already has one authoritative revision per key.
+            occurrences = index.occurrences.values.sorted { $0.id < $1.id }
+            metadata = index.metadata.values.sorted { $0.key < $1.key }
+            wallpapers = index.wallpapers.values.sorted { $0.id < $1.id }
+            stories = index.stories.values.sorted { $0.id < $1.id }
+            assets = index.assets.values.sorted { $0.id < $1.id }
+        }
+    }
+    private var sortedRows: SortedRows?
+    private var originalsByPath: [String: WallpaperID]?
+    private var indexedAssetBytes: (thumbnail: Int, original: Int)?
+
     /// Opens or creates the repository at the requested directory.
     ///
     /// The directory is created when missing. A corrupt primary index falls
@@ -451,21 +501,138 @@ public actor WallpaperRepository {
     // MARK: Snapshot and queries
 
     public func snapshot() -> RepositorySnapshot {
-        RepositorySnapshot(
+        let rows = sortedRows ?? SortedRows(index)
+        sortedRows = rows
+        return RepositorySnapshot(
             schemaVersion: RepositorySchema.currentVersion,
             loadState: initialLoadState,
-            occurrences: OccurrenceIndex.latest(Array(index.occurrences.values)),
-            metadata: index.metadata.values.sorted { $0.key < $1.key },
-            wallpapers: index.wallpapers.values.sorted { $0.id < $1.id },
-            stories: index.stories.values.sorted { $0.id < $1.id },
-            assets: index.assets.values.sorted { $0.id < $1.id },
-            missingAssets: computeMissingAssets(),
+            occurrences: rows.occurrences,
+            metadata: rows.metadata,
+            wallpapers: rows.wallpapers,
+            stories: rows.stories,
+            assets: rows.assets,
+            missingAssets: rows.assets.filter(isMissing),
             favoriteWallpaperIDs: index.favorites,
             pinnedOccurrences: index.pinned,
             appliedWallpapers: index.applied,
             firstObservedDate: index.firstObservedDate,
             observationStartedAt: index.observationStartedAt
         )
+    }
+
+    public func favoriteWallpaperIDs() -> Set<WallpaperID> { index.favorites }
+
+    public func latestOccurrence(for wallpaperID: WallpaperID) -> WallpaperOccurrence? {
+        index.occurrences.values.lazy.filter { $0.wallpaperID == wallpaperID }.max {
+            if $0.localDate != $1.localDate { return $0.localDate < $1.localDate }
+            if $0.market != $1.market { return $0.market < $1.market }
+            return $0.id.description < $1.id.description
+        }
+    }
+
+    /// Prefer today's first source, otherwise the most recent nonfuture
+    /// observation, with the same tie break as the archive's offline fallback.
+    public func todaySnapshot(market: Market, through date: LocalDate) -> RepositorySnapshot? {
+        let selected = index.occurrences.values.lazy.filter {
+            $0.market == market && $0.localDate <= date
+        }.max {
+            if $0.localDate != $1.localDate { return $0.localDate < $1.localDate }
+            if $0.localDate == date { return $0.source > $1.source }
+            return $0.id.description < $1.id.description
+        }
+        guard let selected else { return nil }
+        return daySnapshot(for: selected.id)
+    }
+
+    /// A projection for a single detail, not a calendar or recap snapshot.
+    public func daySnapshot(for key: OccurrenceKey) -> RepositorySnapshot? {
+        guard let occurrence = index.occurrences[key] else { return nil }
+        let id = occurrence.wallpaperID
+        let assets = AssetKind.allCases.compactMap { asset(kind: $0, for: id) }
+        var candidates = stories(market: key.market, source: key.source, date: key.localDate)
+        if candidates.isEmpty {
+            // Keep cross-date and cross-market evidence for unmatched stories.
+            candidates = index.stories.values.filter {
+                $0.source == key.source && ($0.market == key.market || $0.date == key.localDate)
+            }
+        }
+        return RepositorySnapshot(
+            loadState: initialLoadState,
+            occurrences: [occurrence],
+            metadata: index.metadata[key].map { [$0] } ?? [],
+            wallpapers: index.wallpapers[id].map { [$0] } ?? [],
+            stories: candidates,
+            assets: assets,
+            missingAssets: assets.filter(isMissing),
+            favoriteWallpaperIDs: index.favorites,
+            pinnedOccurrences: index.pinned,
+            appliedWallpapers: index.applied,
+            firstObservedDate: index.firstObservedDate,
+            observationStartedAt: index.observationStartedAt
+        )
+    }
+
+    /// Resolve only the photographs in the anniversary stack. Other dates'
+    /// files, stories and metadata are not needed on the Today page.
+    public func anniversaryPhotos(
+        sourceDate: LocalDate, preferredMarket: Market
+    ) -> (photos: [(occurrence: WallpaperOccurrence, title: String?, artwork: URL?)], favorites: Set<WallpaperID>) {
+        let matches = GalleryOccurrenceSelector.uniqueSorted(
+            index.occurrences.values.filter { $0.localDate.isAnniversaryBefore(sourceDate) },
+            preferredMarket: preferredMarket
+        )
+        let photos = matches.map { occurrence in
+            let id = occurrence.wallpaperID
+            let title = index.metadata[occurrence.id]?.title ?? index.wallpapers[id]?.canonicalTitle
+            var artwork: URL?
+            for kind in [AssetKind.original, .thumbnail] {
+                if let url = assetURL(kind: kind, for: id), FileManager.default.fileExists(atPath: url.path) {
+                    artwork = url
+                    break
+                }
+            }
+            return (occurrence, title, artwork)
+        }
+        return (photos, index.favorites)
+    }
+
+    public func appliedWallpaperIDs(forAssetURLs urls: [URL]) -> [URL: WallpaperID] {
+        guard !urls.isEmpty else { return [:] }
+        if originalsByPath == nil {
+            var paths: [String: WallpaperID] = [:]
+            for asset in index.assets.values where asset.kind == .original {
+                guard let url = assetURL(for: asset) else { continue }
+                paths[url.path] = asset.wallpaperID
+            }
+            originalsByPath = paths
+        }
+        guard let paths = originalsByPath, !paths.isEmpty else { return [:] }
+        var result: [URL: WallpaperID] = [:]
+        var unresolved: [String: [URL]] = [:]
+        for url in urls {
+            let standard = url.standardizedFileURL
+            if let id = paths[standard.path] {
+                result[url] = id
+                continue
+            }
+            let path = standard.resolvingSymlinksInPath().path
+            if let id = paths[path] {
+                result[url] = id
+            } else {
+                unresolved[path, default: []].append(url)
+            }
+        }
+        // A repository root or an original itself may be a symlink. Resolve
+        // only on a miss; links can be retargeted independently of a commit.
+        if !unresolved.isEmpty {
+            for (path, id) in paths {
+                let target = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+                guard let aliases = unresolved.removeValue(forKey: target) else { continue }
+                for alias in aliases { result[alias] = id }
+                if unresolved.isEmpty { break }
+            }
+        }
+        return result
     }
 
     public func occurrence(for key: OccurrenceKey) -> WallpaperOccurrence? {
@@ -569,34 +736,45 @@ public actor WallpaperRepository {
     }
 
     public func storageUsage() -> StorageUsage {
-        var thumbnailBytes = 0
-        var originalBytes = 0
-        for asset in index.assets.values {
-            switch asset.kind {
-            case .thumbnail:
-                thumbnailBytes += asset.byteCount
-            case .original:
-                originalBytes += asset.byteCount
-            }
-        }
-        return StorageUsage(
-            thumbnailBytes: thumbnailBytes,
-            originalBytes: originalBytes,
-            assetCount: index.assets.count,
-            missingAssetCount: computeMissingAssets().count
-        )
+        let missing = index.assets.values.count(where: isMissing)
+        return StorageUsage(assets: index.assets.values, missingCount: missing)
     }
 
     // MARK: Writes
 
+    /// All rows in a daily response are validated before the one durable commit.
+    public func upsertDailyArchive(_ archive: BingArchiveSnapshot, stories: [DailyStoryRecord]) throws {
+        var next = index
+        _ = try mergeOccurrences(archive.occurrences, into: &next)
+        _ = try mergeMetadata(archive.metadataRecords, into: &next)
+        _ = try mergeWallpapers(archive.wallpapers, into: &next)
+        _ = try mergeStories(stories, into: &next)
+        if next != index { try commit(next) }
+    }
+
+    private func upsert<T>(
+        _ rows: [T], using merge: ([T], inout RepositoryIndex) throws -> UpsertSummary
+    ) throws -> UpsertSummary {
+        guard !rows.isEmpty else { return UpsertSummary() }
+        var next = index
+        let summary = try merge(rows, &next)
+        if next != index { try commit(next) }
+        return summary
+    }
+
     @discardableResult
     public func upsertOccurrences(_ occurrences: [WallpaperOccurrence]) throws -> UpsertSummary {
+        try upsert(occurrences, using: mergeOccurrences)
+    }
+
+    private func mergeOccurrences(
+        _ occurrences: [WallpaperOccurrence], into next: inout RepositoryIndex
+    ) throws -> UpsertSummary {
         guard !occurrences.isEmpty else { return UpsertSummary() }
         for occurrence in occurrences {
             try RepositoryValidation.validate(occurrence)
         }
 
-        var next = index
         var inserted = 0
         var updated = 0
         var unchanged = 0
@@ -652,9 +830,6 @@ public actor WallpaperRepository {
             }
         }
 
-        if next != index {
-            try commit(next)
-        }
         return UpsertSummary(
             inserted: inserted,
             updated: updated,
@@ -665,12 +840,17 @@ public actor WallpaperRepository {
 
     @discardableResult
     public func upsertMetadata(_ records: [WallpaperMetadataRecord]) throws -> UpsertSummary {
+        try upsert(records, using: mergeMetadata)
+    }
+
+    private func mergeMetadata(
+        _ records: [WallpaperMetadataRecord], into next: inout RepositoryIndex
+    ) throws -> UpsertSummary {
         guard !records.isEmpty else { return UpsertSummary() }
         for record in records {
             try RepositoryValidation.validate(record)
         }
 
-        var next = index
         var inserted = 0
         var updated = 0
         var unchanged = 0
@@ -699,9 +879,6 @@ public actor WallpaperRepository {
             }
         }
 
-        if next != index {
-            try commit(next)
-        }
         return UpsertSummary(
             inserted: inserted,
             updated: updated,
@@ -712,12 +889,17 @@ public actor WallpaperRepository {
 
     @discardableResult
     public func upsertWallpapers(_ wallpapers: [WallpaperRecord]) throws -> UpsertSummary {
+        try upsert(wallpapers, using: mergeWallpapers)
+    }
+
+    private func mergeWallpapers(
+        _ wallpapers: [WallpaperRecord], into next: inout RepositoryIndex
+    ) throws -> UpsertSummary {
         guard !wallpapers.isEmpty else { return UpsertSummary() }
         for wallpaper in wallpapers {
             try RepositoryValidation.validate(wallpaper)
         }
 
-        var next = index
         var inserted = 0
         var updated = 0
         var unchanged = 0
@@ -741,9 +923,6 @@ public actor WallpaperRepository {
             }
         }
 
-        if next != index {
-            try commit(next)
-        }
         return UpsertSummary(
             inserted: inserted,
             updated: updated,
@@ -754,12 +933,17 @@ public actor WallpaperRepository {
 
     @discardableResult
     public func upsertStories(_ stories: [DailyStoryRecord]) throws -> UpsertSummary {
+        try upsert(stories, using: mergeStories)
+    }
+
+    private func mergeStories(
+        _ stories: [DailyStoryRecord], into next: inout RepositoryIndex
+    ) throws -> UpsertSummary {
         guard !stories.isEmpty else { return UpsertSummary() }
         for story in stories {
             try RepositoryValidation.validate(story)
         }
 
-        var next = index
         var inserted = 0
         var updated = 0
         var unchanged = 0
@@ -782,9 +966,6 @@ public actor WallpaperRepository {
             }
         }
 
-        if next != index {
-            try commit(next)
-        }
         return UpsertSummary(
             inserted: inserted,
             updated: updated,
@@ -1067,6 +1248,21 @@ public actor WallpaperRepository {
             throw RepositoryError.invalidRecord("cache limits must be non-negative")
         }
 
+        // A read lease can end without any index change. Reuse byte totals,
+        // never eviction decisions: the last reader may just have released an asset.
+        var totals = indexedAssetBytes ?? index.assets.values.reduce(into: (thumbnail: 0, original: 0)) {
+            switch $1.kind {
+            case .thumbnail: $0.thumbnail += $1.byteCount
+            case .original: $0.original += $1.byteCount
+            }
+        }
+        if totals.thumbnail <= limits.thumbnailBytes, totals.original <= limits.originalBytes {
+            indexedAssetBytes = totals
+            return CacheEvictionResult(
+                thumbnailBytesAfter: totals.thumbnail, originalBytesAfter: totals.original
+            )
+        }
+
         let protected = RepositoryProtection.protectedImageIDs(
             favorites: index.favorites,
             pinned: index.pinned,
@@ -1078,12 +1274,11 @@ public actor WallpaperRepository {
 
         for kind in AssetKind.allCases {
             let limit = kind == .thumbnail ? limits.thumbnailBytes : limits.originalBytes
-            let kindAssets = next.assets.values.filter { $0.kind == kind }
-            var bytes = kindAssets.reduce(0) { $0 + $1.byteCount }
+            var bytes = kind == .thumbnail ? totals.thumbnail : totals.original
             guard bytes > limit else { continue }
 
-            let candidates = kindAssets
-                .filter { !protected.contains($0.wallpaperID) }
+            let candidates = next.assets.values
+                .filter { $0.kind == kind && !protected.contains($0.wallpaperID) }
                 .sorted { lhs, rhs in
                     if lhs.lastAccessedAt != rhs.lastAccessedAt {
                         return lhs.lastAccessedAt < rhs.lastAccessedAt
@@ -1097,6 +1292,10 @@ public actor WallpaperRepository {
                 next.assets[candidate.id] = nil
                 bytes -= candidate.byteCount
             }
+            switch kind {
+            case .thumbnail: totals.thumbnail = bytes
+            case .original: totals.original = bytes
+            }
         }
 
         if !victims.isEmpty {
@@ -1108,23 +1307,13 @@ public actor WallpaperRepository {
             }
         }
 
-        var thumbnailBytes = 0
-        var originalBytes = 0
-        for asset in next.assets.values {
-            switch asset.kind {
-            case .thumbnail:
-                thumbnailBytes += asset.byteCount
-            case .original:
-                originalBytes += asset.byteCount
-            }
-        }
-
+        indexedAssetBytes = totals
         let evicted = victims.sorted { $0.id < $1.id }
         return CacheEvictionResult(
             evictedAssets: evicted,
             evictedBytes: evicted.reduce(0) { $0 + $1.byteCount },
-            thumbnailBytesAfter: thumbnailBytes,
-            originalBytesAfter: originalBytes
+            thumbnailBytesAfter: totals.thumbnail,
+            originalBytesAfter: totals.original
         )
     }
 
@@ -1189,17 +1378,18 @@ public actor WallpaperRepository {
     func commit(_ next: RepositoryIndex) throws {
         try store.write(next, previous: index)
         index = next
+        sortedRows = nil
+        originalsByPath = nil
+        indexedAssetBytes = nil
+    }
+
+    private func isMissing(_ asset: CachedImageAsset) -> Bool {
+        guard let url = store.assetURL(relativePath: asset.relativePath) else { return true }
+        return !FileManager.default.fileExists(atPath: url.path)
     }
 
     private func computeMissingAssets() -> [CachedImageAsset] {
-        let fileManager = FileManager.default
-        return index.assets.values.filter { asset in
-            guard let url = store.assetURL(relativePath: asset.relativePath) else {
-                return true
-            }
-            return !fileManager.fileExists(atPath: url.path)
-        }
-        .sorted { $0.id < $1.id }
+        index.assets.values.filter(isMissing).sorted { $0.id < $1.id }
     }
 }
 

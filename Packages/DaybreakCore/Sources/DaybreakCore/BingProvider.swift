@@ -1064,30 +1064,9 @@ public actor BingProvider {
     public func fetchDailySnapshot() async throws -> BingDailySnapshot {
         let fetchedAt = now()
 
-        let archiveResult: BingComponentResult<BingArchiveSnapshot>
-        do {
-            archiveResult = .success(try await fetchArchive())
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let error as BingProviderError {
-            archiveResult = .failure(error)
-        } catch {
-            archiveResult = .failure(BingRequestExecutor.providerError(from: error))
-        }
-
-        try Task.checkCancellation()
-
-        let storyResult: BingComponentResult<BingStorySnapshot>
-        do {
-            storyResult = .success(try await fetchStories())
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let error as BingProviderError {
-            storyResult = .failure(error)
-        } catch {
-            storyResult = .failure(BingRequestExecutor.providerError(from: error))
-        }
-
+        async let archive = componentResult { try await self.fetchArchive() }
+        async let stories = componentResult { try await self.fetchStories() }
+        let (archiveResult, storyResult) = try await (archive, stories)
         try Task.checkCancellation()
 
         var diagnostics: [BingDiagnostic] = []
@@ -1121,6 +1100,21 @@ public actor BingProvider {
             joined: joined,
             diagnostics: diagnostics
         )
+    }
+
+    private func componentResult<Value: Sendable>(
+        _ operation: @Sendable () async throws -> Value
+    ) async throws -> BingComponentResult<Value> {
+        do {
+            return .success(try await operation())
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as BingProviderError {
+            return .failure(error)
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            return .failure(BingRequestExecutor.providerError(from: error))
+        }
     }
 
     // MARK: Images
