@@ -6,8 +6,8 @@ import Foundation
 ///
 /// One pass:
 /// 1. Opens the user-authorized folder and verifies the versioned folder marker.
-/// 2. Publishes every immutable local journal operation missing from the folder.
-/// 3. Scans and validates `operations/<device>/<device>.<operation>.json`.
+/// 2. Scans and validates `operations/<device>/<device>.<operation>.json`.
+/// 3. Publishes immutable local journal operations missing from the folder.
 /// 4. Reconciles the remote archive with the local repository snapshot.
 /// 5. Journals genuinely local content changes and remote-import results.
 /// 6. Publishes content-addressed blobs and verifies/materializes remote blobs.
@@ -211,9 +211,10 @@ public actor CloudSyncEngine {
         let deviceID = try await repository.syncDeviceIdentifier()
         let journal = await repository.syncLocalOperations()
 
+        let baselineEstablished = await repository.syncDidBootstrapBaseline()
         var journaledFavorites: Set<WallpaperID> = []
         var journaledPinKeys: Set<OccurrenceKey> = []
-        for operation in journal {
+        for operation in baselineEstablished ? [] : journal {
             switch operation.payload {
             case .favorite(let change):
                 journaledFavorites.insert(change.wallpaperID)
@@ -237,7 +238,7 @@ public actor CloudSyncEngine {
             stories: snapshot.stories,
             assets: localAssets.map(\.reference)
         )
-        let projected = SyncScopeProjection.local(fullLocal, scope: scope)
+        var projected = SyncScopeProjection.local(fullLocal, scope: scope)
         let projectedHasContent = !projected.occurrences.isEmpty
             || !projected.metadata.isEmpty
             || !projected.wallpapers.isEmpty
@@ -248,14 +249,30 @@ public actor CloudSyncEngine {
         // The baseline is a one-time pre-journal snapshot. Once the repository
         // records that it ran, later content — including records imported from
         // a peer — must never be re-authored as a local bootstrap operation.
-        let baselineEstablished = await repository.syncDidBootstrapBaseline()
         let needsBootstrap = !baselineEstablished
             && (projectedHasContent || hasUnjournaledState)
 
-        // Fill the one-time favorites/pins baseline for repositories that
-        // predate the journal. When the planner bootstraps content it already
-        // includes those operations, so never run both in one pass.
-        if !needsBootstrap {
+        passStage = "scan"
+        var scan = try await scanOperations(requestBudget: &operationRequestBudget)
+        try Task.checkCancellation()
+        if scan.pendingDownloadCount > 0 || scan.retryableReadFailures > 0 {
+            let pending = await repository.pendingSyncOperations()
+            let pendingReadFailed = pending.contains { operation in
+                let name = SyncOperationFile(operation: operation).fileName
+                return scan.retryableOperationPaths.contains(
+                    "\(CloudSyncFolderLayout.operationsDirectory)/\(operation.deviceID.rawValue)/\(name)"
+                )
+            }
+            return CloudSyncPassResult(
+                status: .pending,
+                issue: scan.pendingDownloadCount > 0
+                    ? .pendingDownloads : (pendingReadFailed ? .journalBacklog : .folderAccess),
+                folderName: displayName
+            )
+        }
+
+        // No unjournaled preference or projected content remains in this case.
+        if !baselineEstablished && !needsBootstrap {
             do {
                 _ = try await repository.bootstrapSyncJournal()
             } catch is CancellationError {
@@ -265,8 +282,35 @@ public actor CloudSyncEngine {
             }
         }
 
+        // A restored repository can already have a pending row whose sequence
+        // was used by a different operation in the shared folder. Never write
+        // and acknowledge that conflict merely because its filename differs.
+        let pending = await repository.pendingSyncOperations()
+        let pendingIDs = Dictionary(
+            pending.map { ($0.sequence, $0.id) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        guard !scan.operations.contains(where: { operation in
+            operation.deviceID == deviceID
+                && pendingIDs[operation.sequence].map { $0 != operation.id } == true
+        }) else {
+            throw CloudSyncAbort(status: .failed, issue: .planningFailure)
+        }
+        if !pending.isEmpty {
+            let pendingIDs = Set(pending.map(\.id))
+            let outcome = SyncMergeEngine.merge(scan.operations + pending)
+            guard !outcome.rejectedOperations.contains(where: { rejection in
+                if case .concurrentVersionLimit = rejection.reason { return true }
+                return pendingIDs.contains(rejection.operationID)
+            }) else {
+                throw CloudSyncAbort(status: .failed, issue: .planningFailure)
+            }
+        }
+        try Task.checkCancellation()
+
         passStage = "publish-journal"
         let initialPublish = try await publishJournal(
+            pending,
             deviceID: deviceID,
             requestBudget: &operationRequestBudget
         )
@@ -284,9 +328,58 @@ public actor CloudSyncEngine {
                 folderName: displayName
             )
         }
-        passStage = "scan"
-        let scan = try await scanOperations(requestBudget: &operationRequestBudget)
-        try Task.checkCancellation()
+        scan.operations.append(contentsOf: pending)
+        for row in pending where scan.invalidOperationNames.contains(SyncOperationFile(operation: row).fileName) {
+            scan.invalidFileCount -= 1
+        }
+
+        // The coordinated scan already checks path, version, checksum and bytes.
+        // Only republish missing or mismatched local rows. Never merge a partial
+        // history while a repair is blocked (in particular, a missing removal).
+        let repairs = Self.missingLocalOperations(journal, in: scan, deviceID: deviceID)
+        var repaired = 0
+        if !repairs.isEmpty {
+            let repair = try await publishJournal(
+                repairs, deviceID: deviceID, requestBudget: &operationRequestBudget,
+                acknowledge: false
+            )
+            repaired = repair.written
+            guard !repair.backlog else {
+                return CloudSyncPassResult(
+                    status: .pending,
+                    issue: repair.pendingDownloadCount > 0 || scan.pendingDownloadCount > 0
+                        ? .pendingDownloads : .journalBacklog,
+                    uploadedOperationCount: initialPublish.written + repaired,
+                    folderName: displayName
+                )
+            }
+            // Publication verified each repair under coordination. A second
+            // listing could lose a peer removal already observed in this pass.
+            scan.operations.append(contentsOf: repairs)
+            for row in repairs where scan.invalidOperationNames.contains(SyncOperationFile(operation: row).fileName) {
+                scan.invalidFileCount -= 1
+            }
+        }
+
+        var rejectedBootstrapRecords = 0
+        if needsBootstrap {
+            func syncable(_ payload: SyncOperationPayload) -> Bool {
+                (try? SyncPayloadValidation.validate(payload)) != nil
+            }
+            let originalCount = projected.occurrences.count + projected.metadata.count
+                + projected.wallpapers.count + projected.stories.count + projected.assets.count
+            projected = SyncScopeProjection.Content(
+                favorites: projected.favorites,
+                pins: projected.pins,
+                occurrences: projected.occurrences.filter { syncable(.occurrence($0)) },
+                metadata: projected.metadata.filter { syncable(.metadata($0)) },
+                wallpapers: projected.wallpapers.filter { syncable(.wallpaper($0)) },
+                stories: projected.stories.filter { syncable(.story($0)) },
+                assets: projected.assets.filter { syncable(.assets([$0])) }
+            )
+            rejectedBootstrapRecords = originalCount - projected.occurrences.count - projected.metadata.count
+                - projected.wallpapers.count - projected.stories.count - projected.assets.count
+        }
 
         let planLocal: SyncLocalSnapshot
         if needsBootstrap {
@@ -295,17 +388,71 @@ public actor CloudSyncEngine {
                 pinnedOccurrences: Set(fullLocal.pinnedOccurrences.filter {
                     !journaledPinKeys.contains($0.key)
                 }),
-                occurrences: fullLocal.occurrences,
-                metadata: fullLocal.metadata,
-                wallpapers: fullLocal.wallpapers,
-                stories: fullLocal.stories,
-                assets: fullLocal.assets
+                occurrences: projected.occurrences,
+                metadata: projected.metadata,
+                wallpapers: projected.wallpapers,
+                stories: projected.stories,
+                assets: projected.assets
             )
         } else {
             planLocal = fullLocal
         }
 
-        let nextLocalSequence = await repository.syncNextLocalSequence()
+        // Older checkpoints stored the complete wire payload hash. Recover its
+        // business-content hash from the original operation before comparing
+        // the current snapshot, so a fetch-only refresh is not republished.
+        var legacyKeys = Set(state.publishedRecordDigests.compactMap { key, value in
+            !value.hasPrefix("content:") && !key.hasPrefix("o:") ? key : nil
+        })
+        // The validated scan includes our own journal. Try newest revisions first.
+        for operation in scan.operations.reversed() {
+            if legacyKeys.isEmpty { break }
+            guard let key = Self.contentRecordKey(operation.payload), legacyKeys.contains(key),
+                  state.publishedRecordDigests[key] == Self.digest(operation.payload)
+            else { continue }
+            state.publishedRecordDigests[key] = Self.contentDigest(operation.payload)
+            legacyKeys.remove(key)
+        }
+
+        let candidates = needsBootstrap
+            ? []
+            : incrementalChanges(local: fullLocal, scope: scope, state: state)
+        var incrementalChanges: [IncrementalChange] = []
+        var rejectedLocalRecords = rejectedBootstrapRecords
+        for change in candidates {
+            try Task.checkCancellation()
+            do {
+                try SyncPayloadValidation.validate(change.payload)
+                incrementalChanges.append(change)
+            } catch is SyncProtocolError {
+                rejectedLocalRecords += 1
+            }
+        }
+
+        // Reserve against every scanned row, including rows the merge may
+        // reject: a restored checkpoint must never reuse an archived sequence.
+        let ownMaximum = scan.operations.lazy.filter { $0.deviceID == deviceID }
+            .map(\.sequence).max() ?? 0
+        guard ownMaximum < SyncWireProtocol.maxSequence else {
+            throw CloudSyncAbort(status: .failed, issue: .planningFailure)
+        }
+        let staged: StagedLocalSyncOperations
+        do {
+            staged = try await repository.stageLocalSyncOperations(
+                incrementalChanges.map(\.payload), minimumSequence: ownMaximum + 1
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw CloudSyncAbort(status: .failed, issue: .repositoryFailure)
+        }
+        scan.operations.append(contentsOf: staged.operations)
+        try Task.checkCancellation()
+
+        let nextLocalSequence = max(
+            await repository.syncNextLocalSequence(),
+            (staged.operations.last?.sequence ?? ownMaximum) + 1
+        )
         let input = SyncReconciliationInput(
             deviceID: deviceID,
             local: planLocal,
@@ -330,16 +477,32 @@ public actor CloudSyncEngine {
                     + "\(SyncWireProtocol.maxConcurrentVersionsPerKey)"
             )
         }
-
+        let stagedIDs = Set(staged.operations.map(\.id))
+        if plan.mergeOutcome.rejectedOperations.contains(where: {
+            stagedIDs.contains($0.operationID)
+        }) {
+            throw CloudSyncAbort(status: .failed, issue: .planningFailure)
+        }
         try Task.checkCancellation()
-
-        let incrementalChanges = needsBootstrap
-            ? []
-            : incrementalChanges(
-                local: fullLocal,
-                scope: scope,
-                state: state
-            )
+        do {
+            try await repository.commitStagedLocalSyncOperations(staged)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw CloudSyncAbort(status: .failed, issue: .repositoryFailure)
+        }
+        for change in incrementalChanges {
+            for update in change.recordUpdates where !update.digest.isEmpty {
+                state.publishedRecordDigests[update.key] = update.digest
+            }
+            for update in change.assetUpdates {
+                state.publishedAssetDigests[update.key] = update.digest
+            }
+        }
+        if !incrementalChanges.isEmpty {
+            try commitPassState(state)
+        }
+        try Task.checkCancellation()
 
         let importResult: RepositorySyncImportResult
         do {
@@ -351,41 +514,29 @@ public actor CloudSyncEngine {
         }
         try Task.checkCancellation()
 
-        for change in incrementalChanges {
-            try Task.checkCancellation()
-            do {
-                _ = try await repository.recordLocalSyncOperation(change.payload)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                throw CloudSyncAbort(status: .failed, issue: .repositoryFailure)
-            }
-        }
-
         // Persist the echo-suppression checkpoint before folder publication:
         // journal entries are already durable in the repository, so a partial
         // folder write must not cause duplicate operations on the next pass.
         var recordDigests = state.publishedRecordDigests
         var assetDigests = state.publishedAssetDigests
         if needsBootstrap {
-            for occurrence in projected.occurrences {
-                recordDigests[Self.occurrenceKey(occurrence.id)] = Self.digest(
-                    .occurrence(occurrence)
-                )
-            }
-            for record in projected.metadata {
-                recordDigests[Self.metadataKey(record.key)] = Self.digest(.metadata(record))
-            }
-            for record in projected.wallpapers {
-                recordDigests[Self.wallpaperKey(record.wallpaperID)] = Self.digest(
-                    .wallpaper(record)
-                )
-            }
-            for story in projected.stories {
-                recordDigests[Self.storyKey(story)] = Self.digest(.story(story))
-            }
-            for asset in projected.assets {
-                assetDigests[Self.assetKey(asset)] = asset.contentSHA256.hex
+            for operation in plan.bootstrapOperations {
+                switch operation.payload {
+                case .occurrence(let occurrence):
+                    recordDigests[Self.occurrenceKey(occurrence.id)] = Self.digest(operation.payload)
+                case .metadata(let record):
+                    recordDigests[Self.metadataKey(record.key)] = Self.contentDigest(operation.payload)
+                case .wallpaper(let record):
+                    recordDigests[Self.wallpaperKey(record.wallpaperID)] = Self.contentDigest(operation.payload)
+                case .story(let story):
+                    recordDigests[Self.storyKey(story)] = Self.contentDigest(operation.payload)
+                case .assets(let assets):
+                    for asset in assets {
+                        assetDigests[Self.assetKey(asset)] = asset.contentSHA256.hex
+                    }
+                case .favorite, .pin:
+                    break
+                }
             }
         }
         for change in incrementalChanges {
@@ -402,13 +553,13 @@ public actor CloudSyncEngine {
             recordDigests[Self.occurrenceKey(occurrence.id)] = Self.digest(.occurrence(occurrence))
         }
         for record in plan.repositoryMutation.metadataToUpsert {
-            recordDigests[Self.metadataKey(record.key)] = Self.digest(.metadata(record))
+            recordDigests[Self.metadataKey(record.key)] = Self.contentDigest(.metadata(record))
         }
         for record in plan.repositoryMutation.wallpapersToUpsert {
-            recordDigests[Self.wallpaperKey(record.wallpaperID)] = Self.digest(.wallpaper(record))
+            recordDigests[Self.wallpaperKey(record.wallpaperID)] = Self.contentDigest(.wallpaper(record))
         }
         for story in plan.repositoryMutation.storiesToUpsert {
-            recordDigests[Self.storyKey(story)] = Self.digest(.story(story))
+            recordDigests[Self.storyKey(story)] = Self.contentDigest(.story(story))
         }
         for asset in localAssets {
             if plan.archive.assetReference(for: asset.reference.id)?.contentSHA256
@@ -426,6 +577,7 @@ public actor CloudSyncEngine {
 
         passStage = "final-publish"
         let finalPublish = try await publishJournal(
+            await repository.pendingSyncOperations(),
             deviceID: deviceID,
             requestBudget: &operationRequestBudget
         )
@@ -473,13 +625,13 @@ public actor CloudSyncEngine {
                 + blobPublish.pendingDownloadCount
                 + materialized.pendingDownloadCount,
             journalBacklog: initialPublish.backlog || finalPublish.backlog,
-            rejectedRecords: importResult.rejectedRecords,
+            rejectedRecords: importResult.rejectedRecords + rejectedLocalRecords,
             rejectedAssets: materialized.rejectedCount
         )
         return CloudSyncPassResult(
             status: status,
             issue: issue,
-            uploadedOperationCount: initialPublish.written + finalPublish.written,
+            uploadedOperationCount: initialPublish.written + repaired + finalPublish.written,
             uploadedAssetCount: blobPublish.writtenCount,
             importedOperationCount: plan.mergeOutcome.acceptedCount,
             importedRecordCount: Self.changeCount(of: importResult),
@@ -487,7 +639,7 @@ public actor CloudSyncEngine {
             pendingAssetCount: blobPublish.pendingCount + materialized.pendingCount,
             rejectedAssetCount: materialized.rejectedCount,
             rejectedFileCount: scan.invalidFileCount,
-            rejectedRecordCount: importResult.rejectedRecords,
+            rejectedRecordCount: importResult.rejectedRecords + rejectedLocalRecords,
             folderName: displayName,
             finishedAt: finishedAt
         )
@@ -611,11 +763,32 @@ public actor CloudSyncEngine {
         let pendingDownloadCount: Int
     }
 
+    private static func missingLocalOperations(
+        _ journal: [SyncOperation], in scan: ScanResult, deviceID: SyncDeviceID
+    ) -> [SyncOperation] {
+        // Both inputs are in sequence order for this device. A duplicate sequence
+        // from another writer must still reach the merge planner for validation.
+        var remote = scan.operations.lazy.filter { $0.deviceID == deviceID }.makeIterator()
+        var candidate = remote.next()
+        var missing: [SyncOperation] = []
+        for operation in journal {
+            while let row = candidate, row.sequence < operation.sequence {
+                candidate = remote.next()
+            }
+            while let row = candidate, row.sequence == operation.sequence, row != operation {
+                candidate = remote.next()
+            }
+            if candidate != operation { missing.append(operation) }
+        }
+        return missing
+    }
+
     private func publishJournal(
+        _ journal: [SyncOperation],
         deviceID: SyncDeviceID,
-        requestBudget: inout Int
+        requestBudget: inout Int,
+        acknowledge: Bool = true
     ) async throws -> JournalPublishResult {
-        let journal = await repository.syncLocalOperations()
         guard !journal.isEmpty else {
             return JournalPublishResult(
                 written: 0,
@@ -627,8 +800,6 @@ public actor CloudSyncEngine {
                 pendingDownloadCount: 0
             )
         }
-        let pending = await repository.pendingSyncOperations()
-        var verifiedOperations: Set<SyncOperationID> = []
         var written = 0
         var unverifiedCount = 0
         var conflictCount = 0
@@ -636,7 +807,7 @@ public actor CloudSyncEngine {
         var unsupportedCount = 0
         var pendingDownloadCount = 0
 
-        for operation in journal.sorted(by: { $0.sequence < $1.sequence }) {
+        for operation in journal {
             try Task.checkCancellation()
             let file = SyncOperationFile(operation: operation)
             guard CloudSyncFolderLayout.isSafeLeafName(file.fileName) else {
@@ -719,9 +890,8 @@ public actor CloudSyncEngine {
             switch writeResult {
             case .written:
                 written += 1
-                verifiedOperations.insert(operation.id)
             case .matched:
-                verifiedOperations.insert(operation.id)
+                break
             case .conflict:
                 unverifiedCount += 1
                 conflictCount += 1
@@ -734,8 +904,7 @@ public actor CloudSyncEngine {
             }
         }
 
-        if let lastPending = pending.last?.sequence,
-           pending.allSatisfy({ verifiedOperations.contains($0.id) }) {
+        if acknowledge, unverifiedCount == 0, let lastPending = journal.last?.sequence {
             do {
                 try await repository.acknowledgeSyncOperationsPublished(through: lastPending)
             } catch is CancellationError {
@@ -747,7 +916,7 @@ public actor CloudSyncEngine {
 
         return JournalPublishResult(
             written: written,
-            backlog: unverifiedCount > 0 || verifiedOperations.count < pending.count,
+            backlog: unverifiedCount > 0,
             unverifiedCount: unverifiedCount,
             conflictCount: conflictCount,
             deferredCount: deferredCount,
@@ -760,10 +929,12 @@ public actor CloudSyncEngine {
     // MARK: Operation scan
 
     private struct ScanResult: Sendable {
-        let operations: [SyncOperation]
-        let invalidFileCount: Int
+        var operations: [SyncOperation]
+        var invalidFileCount: Int
+        let invalidOperationNames: Set<String>
         let pendingDownloadCount: Int
         let retryableReadFailures: Int
+        let retryableOperationPaths: Set<String>
     }
 
     private struct OperationDirectoryListing: Sendable {
@@ -787,8 +958,10 @@ public actor CloudSyncEngine {
                 return ScanResult(
                     operations: [],
                     invalidFileCount: 0,
+                    invalidOperationNames: [],
                     pendingDownloadCount: 0,
-                    retryableReadFailures: 0
+                    retryableReadFailures: 0,
+                    retryableOperationPaths: []
                 )
             }
             throw error
@@ -862,8 +1035,10 @@ public actor CloudSyncEngine {
 
         var operations: [SyncOperation] = []
         var invalidFileCount = 0
+        var invalidOperationNames = Set<String>()
         var pendingDownloadCount = 0
         var retryableReadFailures = 0
+        var retryableOperationPaths = Set<String>()
         for directory in directories {
             try Task.checkCancellation()
             let relativeDirectory = "\(CloudSyncFolderLayout.operationsDirectory)/\(directory.name)"
@@ -888,6 +1063,7 @@ public actor CloudSyncEngine {
                 if let size = entry.byteCount,
                    size <= 0 || size > SyncWireProtocol.maxOperationFileBytes {
                     invalidFileCount += 1
+                    invalidOperationNames.insert(entry.name)
                     continue
                 }
                 let data: Data
@@ -902,6 +1078,7 @@ public actor CloudSyncEngine {
                     switch error {
                     case .tooLarge, .invalidPath:
                         invalidFileCount += 1
+                        invalidOperationNames.insert(entry.name)
                     case .notDownloaded:
                         pendingDownloadCount += 1
                         await requestDownload(
@@ -912,10 +1089,12 @@ public actor CloudSyncEngine {
                         throw error
                     case .notFound, .retryable, .other:
                         retryableReadFailures += 1
+                        retryableOperationPaths.insert(relativePath)
                     }
                     continue
                 } catch {
                     retryableReadFailures += 1
+                    retryableOperationPaths.insert(relativePath)
                     continue
                 }
                 do {
@@ -955,9 +1134,11 @@ public actor CloudSyncEngine {
                         )
                     default:
                         invalidFileCount += 1
+                        invalidOperationNames.insert(entry.name)
                     }
                 } catch {
                     invalidFileCount += 1
+                    invalidOperationNames.insert(entry.name)
                 }
             }
         }
@@ -970,8 +1151,10 @@ public actor CloudSyncEngine {
         return ScanResult(
             operations: operations,
             invalidFileCount: invalidFileCount,
+            invalidOperationNames: invalidOperationNames,
             pendingDownloadCount: pendingDownloadCount,
-            retryableReadFailures: retryableReadFailures
+            retryableReadFailures: retryableReadFailures,
+            retryableOperationPaths: retryableOperationPaths
         )
     }
 
@@ -1095,8 +1278,9 @@ public actor CloudSyncEngine {
         }
         for record in projected.metadata {
             let key = Self.metadataKey(record.key)
-            let digest = Self.digest(.metadata(record))
-            guard publishedRecords[key] != digest else {
+            let digest = Self.contentDigest(.metadata(record))
+            guard publishedRecords[key] != digest,
+                  publishedRecords[key] != Self.digest(.metadata(record)) else {
                 continue
             }
             changes.append(IncrementalChange(
@@ -1107,8 +1291,9 @@ public actor CloudSyncEngine {
         }
         for record in projected.wallpapers {
             let key = Self.wallpaperKey(record.wallpaperID)
-            let digest = Self.digest(.wallpaper(record))
-            guard publishedRecords[key] != digest else {
+            let digest = Self.contentDigest(.wallpaper(record))
+            guard publishedRecords[key] != digest,
+                  publishedRecords[key] != Self.digest(.wallpaper(record)) else {
                 continue
             }
             changes.append(IncrementalChange(
@@ -1119,8 +1304,9 @@ public actor CloudSyncEngine {
         }
         for story in projected.stories {
             let key = Self.storyKey(story)
-            let digest = Self.digest(.story(story))
-            guard publishedRecords[key] != digest else {
+            let digest = Self.contentDigest(.story(story))
+            guard publishedRecords[key] != digest,
+                  publishedRecords[key] != Self.digest(.story(story)) else {
                 continue
             }
             changes.append(IncrementalChange(
@@ -1469,6 +1655,51 @@ public actor CloudSyncEngine {
 
     private static func digest(_ payload: SyncOperationPayload) -> String {
         CloudSyncContentHashing.digest(of: payload) ?? ""
+    }
+
+    private static func contentRecordKey(_ payload: SyncOperationPayload) -> String? {
+        switch payload {
+        case .metadata(let record): metadataKey(record.key)
+        case .wallpaper(let record): wallpaperKey(record.wallpaperID)
+        case .story(let story): storyKey(story)
+        default: nil
+        }
+    }
+
+    // Only the checkpoint comparison strips fetch time; operations and merge
+    // ordering continue to carry the original timestamp unchanged.
+    private static func contentDigest(_ payload: SyncOperationPayload) -> String {
+        let epoch = Date(timeIntervalSince1970: 0)
+        let normalized: SyncOperationPayload
+        switch payload {
+        case .metadata(let record):
+            normalized = .metadata(WallpaperMetadataRecord(
+                key: record.key, wallpaperID: record.wallpaperID, title: record.title,
+                copyright: record.copyright, sourceURL: record.sourceURL,
+                originalLocale: record.originalLocale, fetchedAt: epoch,
+                contentHash: record.contentHash, variants: record.variants
+            ))
+        case .wallpaper(let record):
+            normalized = .wallpaper(WallpaperRecord(
+                source: record.source, wallpaperID: record.wallpaperID,
+                canonicalTitle: record.canonicalTitle, copyright: record.copyright,
+                sourceURL: record.sourceURL, fetchedAt: epoch, variants: record.variants
+            ))
+        case .story(let story):
+            guard let record = DailyStoryRecord(
+                id: story.id, source: story.source, market: story.market, date: story.date,
+                associatedWallpaperID: story.associatedWallpaperID, title: story.title,
+                headline: story.headline, body: story.body, quickFact: story.quickFact,
+                copyright: story.copyright, originalLocale: story.originalLocale,
+                sourceURL: story.sourceURL, fetchedAt: epoch, contentHash: story.contentHash,
+                sourceFields: story.sourceFields, availability: story.availability
+            ) else { return digest(payload) }
+            normalized = .story(record)
+        default:
+            return digest(payload)
+        }
+        let value = digest(normalized)
+        return value.isEmpty ? "" : "content:\(value)"
     }
 
     private static func occurrenceKey(_ key: OccurrenceKey) -> String {

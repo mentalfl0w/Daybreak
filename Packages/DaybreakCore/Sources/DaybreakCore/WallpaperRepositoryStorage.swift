@@ -38,7 +38,7 @@ struct RepositoryIndexFile: Codable, Sendable {
     }
 
     init(index: RepositoryIndex) {
-        self.schemaVersion = RepositorySchema.currentVersion
+        self.schemaVersion = index.storageVersion
         self.occurrences = OccurrenceIndex.latest(Array(index.occurrences.values))
         self.metadata = index.metadata.values.sorted { $0.key < $1.key }
         self.wallpapers = index.wallpapers.values.sorted { $0.id < $1.id }
@@ -170,6 +170,9 @@ struct RepositoryIndexFile: Codable, Sendable {
         }
         result.observationStartedAt = observationStartedAt
         result.sync = try (sync ?? RepositorySyncState()).validated()
+        guard (schemaVersion >= 4) == result.sync.usesBlocks else {
+            throw RepositoryError.invalidRecord("sync history does not match index version")
+        }
         return result
     }
 }

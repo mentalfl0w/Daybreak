@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Testing
-import DaybreakCore
+@testable import DaybreakCore
 
 // MARK: - Fixtures
 
@@ -247,6 +247,7 @@ private actor TestCloudFolderStore: CloudSyncFolderAccessing {
     private(set) var writeCount = 0
     private(set) var operationListings = 0
     private(set) var operationReads = 0
+    private(set) var operationPublications = 0
     private(set) var downloadRequests: [String] = []
     private(set) var blobListings = 0
     private var notDownloadedPaths: Set<String> = []
@@ -289,6 +290,7 @@ private actor TestCloudFolderStore: CloudSyncFolderAccessing {
         writeCount = 0
         operationListings = 0
         operationReads = 0
+        operationPublications = 0
         downloadRequests = []
         blobListings = 0
     }
@@ -366,6 +368,7 @@ private actor TestCloudFolderStore: CloudSyncFolderAccessing {
         relativePath: String,
         classifyExisting: @escaping @Sendable (URL) -> CloudSyncPublicationFileDisposition
     ) async throws -> CloudSyncPublicationWriteResult {
+        if relativePath.hasPrefix("operations/") { operationPublications += 1 }
         if let gate, gatePrefix.map({ relativePath.hasPrefix($0) }) ?? true {
             await gate.wait()
         }
@@ -418,6 +421,9 @@ private actor TestCloudFolderStore: CloudSyncFolderAccessing {
         }
         if relativePath == CloudSyncFolderLayoutForTests.blobsDirectory {
             blobListings += 1
+        }
+        if let gate, let gatePrefix, relativePath == gatePrefix {
+            await gate.wait()
         }
         if let synthetic = syntheticListings[relativePath] {
             return synthetic
@@ -583,6 +589,446 @@ private func waitUntil(
 // MARK: - Engine tests
 
 struct CloudSyncEngineTests {
+    private func changing<T: Codable>(_ value: T, fields: [String: Any]) throws -> T {
+        let data = try JSONEncoder().encode(value)
+        var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        for (key, field) in fields { object[key] = field }
+        return try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    @Test func publishedJournalIsRevalidatedOnceAndRepairsMissingOrCorruptFiles() async throws {
+        let root = try CloudSyncFixture.makeDirectory("journal-revalidation")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared")
+        let repository = try makeRepository(at: root.appendingPathComponent("repository"))
+        _ = try await SyncSeeder.populate(repository)
+        let store = TestCloudFolderStore(root: shared)
+        await store.setState(.active(displayName: "Shared"))
+        let engine = makeEngine(
+            repository: repository, folder: store, stateDirectory: root.appendingPathComponent("state")
+        )
+        let scope = SyncScope(markets: [], includesOriginals: false)
+        #expect(await engine.synchronize(scope: scope).status == .completed)
+        let file = try #require(operationFiles(in: shared).first)
+        let original = try Data(contentsOf: file)
+        try FileManager.default.removeItem(at: file)
+        await store.resetCounters()
+        #expect(await engine.synchronize(scope: scope).status == .completed)
+        #expect(try Data(contentsOf: file) == original)
+        #expect(await store.operationPublications == 1)
+        await store.resetCounters()
+        #expect(await engine.synchronize(scope: scope).status == .completed)
+        #expect(await store.operationPublications == 0)
+
+        try Data("corrupt".utf8).write(to: file)
+        await store.resetCounters()
+        #expect(await engine.synchronize(scope: scope).status == .completed)
+        #expect(try Data(contentsOf: file) == original)
+        #expect(await store.operationPublications == 1)
+
+        // A stale directory listing can omit an existing, valid local file.
+        // A coordinated exact match is sufficient even if the listing stays stale.
+        let directory = "operations/" + file.deletingLastPathComponent().lastPathComponent
+        let listing = try await store.directoryEntries(relativePath: directory)
+        await store.setSyntheticListing(listing.filter { $0.name != file.lastPathComponent }, at: directory)
+        await store.resetCounters()
+        let verified = await engine.synchronize(scope: scope)
+        #expect(verified.status == .completed)
+        #expect(verified.uploadedOperationCount == 0)
+        #expect(await store.operationListings == 1)
+        #expect(await store.operationPublications == 1)
+    }
+
+    @Test func legacyCheckpointIgnoresFetchRefreshButPublishesRealEdits() async throws {
+        let root = try CloudSyncFixture.makeDirectory("legacy-content-digest")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared")
+        let repository = try makeRepository(at: root.appendingPathComponent("repository"))
+        let seed = try await SyncSeeder.populate(repository)
+        let store = TestCloudFolderStore(root: shared)
+        await store.setState(.active(displayName: "Shared"))
+        let stateDirectory = root.appendingPathComponent("state")
+        let engine = makeEngine(repository: repository, folder: store, stateDirectory: stateDirectory)
+        let scope = SyncScope(markets: [], includesOriginals: false)
+        #expect(await engine.synchronize(scope: scope).status == .completed)
+
+        let checkpoint = stateDirectory.appendingPathComponent("daybreak-sync-state.json")
+        var state = try #require(
+            JSONSerialization.jsonObject(with: Data(contentsOf: checkpoint)) as? [String: Any]
+        )
+        var digests = try #require(state["publishedRecordDigests"] as? [String: String])
+        for key in digests.keys {
+            if key.hasPrefix("m:") {
+                digests[key] = try #require(CloudSyncContentHashing.digest(of: .metadata(seed.metadata)))
+            } else if key.hasPrefix("w:") {
+                digests[key] = try #require(CloudSyncContentHashing.digest(of: .wallpaper(seed.wallpaper)))
+            } else if key.hasPrefix("s:") {
+                digests[key] = try #require(CloudSyncContentHashing.digest(of: .story(seed.story)))
+            }
+        }
+        state["publishedRecordDigests"] = digests
+        try JSONSerialization.data(withJSONObject: state).write(to: checkpoint)
+
+        let later = CloudSyncFixture.fetchedAt.addingTimeInterval(100).timeIntervalSinceReferenceDate
+        let metadata: WallpaperMetadataRecord = try changing(seed.metadata, fields: ["fetchedAt": later])
+        let wallpaper: WallpaperRecord = try changing(seed.wallpaper, fields: ["fetchedAt": later])
+        let story: DailyStoryRecord = try changing(seed.story, fields: ["fetchedAt": later])
+        _ = try await repository.upsertMetadata([metadata])
+        _ = try await repository.upsertWallpapers([wallpaper])
+        _ = try await repository.upsertStories([story])
+        let before = await repository.syncLocalOperations().count
+        let restarted = makeEngine(repository: repository, folder: store, stateDirectory: stateDirectory)
+        #expect(await restarted.synchronize(scope: scope).status == .completed)
+        #expect(await repository.syncLocalOperations().count == before)
+
+        let edited: WallpaperMetadataRecord = try changing(metadata, fields: [
+            "fetchedAt": later + 100, "title": "A real edit"
+        ])
+        _ = try await repository.upsertMetadata([edited])
+        #expect(await restarted.synchronize(scope: scope).status == .completed)
+        let operations = await repository.syncLocalOperations()
+        #expect(operations.count == before + 1)
+        #expect(operations.contains {
+            if case .metadata(let value) = $0.payload { return value == edited }
+            return false
+        })
+    }
+
+    @Test(arguments: [0.0, 100.0])
+    func oversizedLocalStoryDoesNotLoseCompetingMetadataOrOtherChanges(remoteOffset: TimeInterval) async throws {
+        let root = try CloudSyncFixture.makeDirectory("oversized-story-conflict")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared")
+        let local = try makeRepository(at: root.appendingPathComponent("local"))
+        let seed = try await SyncSeeder.populate(local)
+        let localStore = TestCloudFolderStore(root: shared)
+        await localStore.setState(.active(displayName: "Shared"))
+        let localEngine = makeEngine(
+            repository: local, folder: localStore, stateDirectory: root.appendingPathComponent("local-state")
+        )
+        let scope = SyncScope(markets: [], includesOriginals: false)
+        #expect(await localEngine.synchronize(scope: scope).status == .completed)
+
+        let remote = try makeRepository(at: root.appendingPathComponent("remote"))
+        let remoteStore = TestCloudFolderStore(root: shared)
+        await remoteStore.setState(.active(displayName: "Shared"))
+        let remoteEngine = makeEngine(
+            repository: remote, folder: remoteStore, stateDirectory: root.appendingPathComponent("remote-state")
+        )
+        #expect(await remoteEngine.synchronize(scope: scope).status == .completed)
+        let base = CloudSyncFixture.fetchedAt.timeIntervalSinceReferenceDate
+        let remoteMetadata: WallpaperMetadataRecord = try changing(seed.metadata, fields: [
+            "title": "Remote edit", "fetchedAt": base + 200 + remoteOffset
+        ])
+        _ = try await remote.upsertMetadata([remoteMetadata])
+        #expect(await remoteEngine.synchronize(scope: scope).status == .completed)
+
+        let localMetadata: WallpaperMetadataRecord = try changing(seed.metadata, fields: [
+            "title": "Local edit", "fetchedAt": base + 200
+        ])
+        let localWallpaper: WallpaperRecord = try changing(seed.wallpaper, fields: [
+            "canonicalTitle": "Local wallpaper edit", "fetchedAt": base + 200
+        ])
+        let oversized: DailyStoryRecord = try changing(seed.story, fields: [
+            "body": String(repeating: "x", count: SyncProtocolValidation.maxBodyBytes + 1),
+            "contentHash": "oversized-story", "fetchedAt": base + 200
+        ])
+        _ = try await local.upsertMetadata([localMetadata])
+        _ = try await local.upsertWallpapers([localWallpaper])
+        _ = try await local.upsertStories([oversized])
+
+        let result = await localEngine.synchronize(scope: scope)
+        #expect(result.status == .completed)
+        #expect(result.issue == .rejectedRecords)
+        #expect(result.rejectedRecordCount == 1)
+        let journal = await local.syncLocalOperations()
+        #expect(journal.contains { if case .metadata(let value) = $0.payload { value == localMetadata } else { false } })
+        #expect(journal.contains { if case .wallpaper(let value) = $0.payload { value == localWallpaper } else { false } })
+        #expect(!journal.contains { if case .story(let value) = $0.payload { value == oversized } else { false } })
+        #expect(await local.snapshot().stories.contains(oversized))
+        #expect(await local.pendingSyncOperations().isEmpty)
+        #expect(result.uploadedOperationCount >= 2)
+
+        let repeatResult = await localEngine.synchronize(scope: scope)
+        #expect(repeatResult.issue == .rejectedRecords)
+        #expect(await local.syncLocalOperations().count == journal.count)
+        #expect(await remoteEngine.synchronize(scope: scope).status == .completed)
+        #expect(await remote.snapshot().wallpapers.contains(localWallpaper))
+    }
+
+    @Test func oversizedStoryDoesNotBlockBootstrapOfValidContent() async throws {
+        let root = try CloudSyncFixture.makeDirectory("oversized-bootstrap")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try makeRepository(at: root.appendingPathComponent("repository"))
+        let seed = try await SyncSeeder.populate(repository)
+        let oversized: DailyStoryRecord = try changing(seed.story, fields: [
+            "body": String(repeating: "x", count: SyncProtocolValidation.maxBodyBytes + 1),
+            "contentHash": "oversized-story",
+            "fetchedAt": CloudSyncFixture.fetchedAt.addingTimeInterval(100).timeIntervalSinceReferenceDate
+        ])
+        _ = try await repository.upsertStories([oversized])
+        let store = TestCloudFolderStore(root: root.appendingPathComponent("shared"))
+        await store.setState(.active(displayName: "Shared"))
+        let engine = makeEngine(
+            repository: repository, folder: store, stateDirectory: root.appendingPathComponent("state")
+        )
+        let result = await engine.synchronize(scope: SyncScope(markets: [], includesOriginals: false))
+        #expect(result.status == .completed)
+        #expect(result.issue == .rejectedRecords)
+        #expect(result.rejectedRecordCount == 1)
+        #expect(await repository.snapshot().stories.contains(oversized))
+        #expect(await repository.syncLocalOperations().contains {
+            if case .metadata(let value) = $0.payload { value == seed.metadata } else { false }
+        })
+        #expect(await repository.pendingSyncOperations().isEmpty)
+    }
+
+    @Test func restoredCheckpointReservesSequencesFromScannedHistory() async throws {
+        let root = try CloudSyncFixture.makeDirectory("restored-sequence")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try makeRepository(at: root.appendingPathComponent("repository"))
+        let seed = try await SyncSeeder.populate(repository)
+        let store = TestCloudFolderStore(root: root.appendingPathComponent("shared"))
+        await store.setState(.active(displayName: "Shared"))
+        let engine = makeEngine(repository: repository, folder: store, stateDirectory: root.appendingPathComponent("state"))
+        let scope = SyncScope(markets: [], includesOriginals: false)
+        #expect(await engine.synchronize(scope: scope).status == .completed)
+
+        let device = try await repository.syncDeviceIdentifier()
+        let reserved = await repository.syncNextLocalSequence()
+        let restoredOperation = try SyncOperationFactory.metadata(
+            seed.metadata, deviceID: device, sequence: reserved,
+            knownContext: await repository.syncCausalContext()
+        )
+        let file = SyncOperationFile(operation: restoredOperation)
+        try await store.writeFile(
+            file.encoded(), relativePath: "operations/\(device.rawValue)/\(file.fileName)"
+        )
+        let edited: WallpaperRecord = try changing(seed.wallpaper, fields: [
+            "canonicalTitle": "After restore",
+            "fetchedAt": CloudSyncFixture.fetchedAt.addingTimeInterval(100).timeIntervalSinceReferenceDate
+        ])
+        _ = try await repository.upsertWallpapers([edited])
+        let result = await engine.synchronize(scope: scope)
+        #expect(result.status == .completed)
+        let local = try #require(await repository.syncLocalOperations().first {
+            if case .wallpaper(let record) = $0.payload { return record == edited }
+            return false
+        })
+        #expect(local.sequence > reserved)
+        #expect(await repository.pendingSyncOperations().isEmpty)
+        #expect(SyncMergeEngine.merge(await repository.syncLocalOperations() + [restoredOperation])
+            .rejectedOperations.isEmpty)
+        #expect(await engine.synchronize(scope: scope).status == .completed)
+    }
+
+    @Test func restoredCheckpointDoesNotPublishConflictingPendingOperation() async throws {
+        let root = try CloudSyncFixture.makeDirectory("restored-pending-conflict")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try makeRepository(at: root.appendingPathComponent("repository"))
+        let store = TestCloudFolderStore(root: root.appendingPathComponent("shared"))
+        await store.setState(.active(displayName: "Shared"))
+        let engine = makeEngine(repository: repository, folder: store, stateDirectory: root.appendingPathComponent("state"))
+        let scope = SyncScope(markets: [], includesOriginals: false)
+        #expect(await engine.synchronize(scope: scope).status == .completed)
+        _ = try await repository.setFavorite(CloudSyncFixture.image("pending"), isFavorite: true)
+        let pending = try #require(await repository.pendingSyncOperations().first)
+        let remote = try SyncOperationFactory.favorite(
+            wallpaperID: CloudSyncFixture.image("archived"), isFavorite: true,
+            deviceID: pending.deviceID, sequence: pending.sequence, knownContext: SyncVersionVector()
+        )
+        let remoteFile = SyncOperationFile(operation: remote)
+        try await store.writeFile(
+            remoteFile.encoded(),
+            relativePath: "operations/\(pending.deviceID.rawValue)/\(remoteFile.fileName)"
+        )
+        let result = await engine.synchronize(scope: scope)
+        #expect(result.status == .failed)
+        #expect(result.issue == .planningFailure)
+        #expect(await repository.pendingSyncOperations() == [pending])
+        let pendingFile = SyncOperationFile(operation: pending)
+        let path = root.appendingPathComponent("shared/operations/\(pending.deviceID.rawValue)/\(pendingFile.fileName)")
+        #expect(!FileManager.default.fileExists(atPath: path.path))
+        #expect(await repository.syncPublishedThroughSequence() < pending.sequence)
+    }
+
+    @Test func bootstrapDoesNotCheckpointDependenciesDroppedWithOversizedStory() async throws {
+        let root = try CloudSyncFixture.makeDirectory("bootstrap-dependencies")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try makeRepository(at: root.appendingPathComponent("repository"))
+        let wallpaper = CloudSyncFixture.wallpaper("story-only")
+        let validStory = CloudSyncFixture.story("2026-11-24", imageID: nil)
+        let story = CloudSyncFixture.story("2026-11-23", imageID: "story-only")
+        let oversized: DailyStoryRecord = try changing(story, fields: [
+            "body": String(repeating: "x", count: SyncProtocolValidation.maxBodyBytes + 1),
+            "contentHash": "oversized"
+        ])
+        _ = try await repository.upsertWallpapers([wallpaper])
+        _ = try await repository.upsertStories([validStory, oversized])
+        _ = try await repository.storeAsset(
+            CloudSyncFixture.pngData, kind: .thumbnail, for: wallpaper.wallpaperID, fileExtension: "png"
+        )
+        let store = TestCloudFolderStore(root: root.appendingPathComponent("shared"))
+        await store.setState(.active(displayName: "Shared"))
+        let engine = makeEngine(repository: repository, folder: store, stateDirectory: root.appendingPathComponent("state"))
+        let scope = SyncScope(markets: [.zhCN], includesOriginals: false)
+        let first = await engine.synchronize(scope: scope)
+        #expect(first.status == .completed)
+        #expect(first.issue == .rejectedRecords)
+        let firstJournal = await repository.syncLocalOperations()
+        #expect(!firstJournal.contains {
+            if case .wallpaper(let value) = $0.payload { return value == wallpaper }
+            return false
+        })
+        #expect(!firstJournal.contains {
+            if case .assets(let assets) = $0.payload { return assets.contains { $0.wallpaperID == wallpaper.wallpaperID } }
+            return false
+        })
+
+        let fixed: DailyStoryRecord = try changing(story, fields: [
+            "contentHash": "fixed", "fetchedAt": CloudSyncFixture.fetchedAt.addingTimeInterval(100).timeIntervalSinceReferenceDate
+        ])
+        _ = try await repository.upsertStories([fixed])
+        #expect(await engine.synchronize(scope: scope).status == .completed)
+        let journal = await repository.syncLocalOperations()
+        #expect(journal.contains {
+            if case .wallpaper(let value) = $0.payload { return value == wallpaper }
+            return false
+        })
+        #expect(journal.contains {
+            if case .assets(let assets) = $0.payload { return assets.contains { $0.wallpaperID == wallpaper.wallpaperID } }
+            return false
+        })
+        let peer = try makeRepository(at: root.appendingPathComponent("peer"))
+        let peerEngine = makeEngine(repository: peer, folder: store, stateDirectory: root.appendingPathComponent("peer-state"))
+        #expect(await peerEngine.synchronize(scope: scope).status == .completed)
+        #expect(await peer.snapshot().wallpapers.contains(wallpaper))
+        #expect(await peer.assetURL(kind: .thumbnail, for: wallpaper.wallpaperID) != nil)
+    }
+
+    @Test(arguments: [false, true])
+    func rejectedStagedUnionNeverPublishesOnRetry(cancelBeforeValidation: Bool) async throws {
+        let root = try CloudSyncFixture.makeDirectory("staged-limit")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try makeRepository(at: root.appendingPathComponent("repository"))
+        let seed = try await SyncSeeder.populate(repository)
+        let store = TestCloudFolderStore(root: root.appendingPathComponent("shared"))
+        await store.setState(.active(displayName: "Shared"))
+        let engine = makeEngine(repository: repository, folder: store, stateDirectory: root.appendingPathComponent("state"))
+        let scope = SyncScope(markets: [], includesOriginals: false)
+        #expect(await engine.synchronize(scope: scope).status == .completed)
+        let context = await repository.syncCausalContext()
+        for index in 0..<64 {
+            let device = try #require(SyncDeviceID("staged-peer-\(index)"))
+            let operation = try SyncOperationFactory.metadata(
+                seed.metadata, deviceID: device, sequence: 1, knownContext: context
+            )
+            let file = SyncOperationFile(operation: operation)
+            try await store.writeFile(
+                file.encoded(), relativePath: "operations/\(device.rawValue)/\(file.fileName)"
+            )
+        }
+        let local: WallpaperMetadataRecord = try changing(seed.metadata, fields: [
+            "title": "Unvalidated local edit",
+            "fetchedAt": CloudSyncFixture.fetchedAt.addingTimeInterval(100).timeIntervalSinceReferenceDate
+        ])
+        _ = try await repository.upsertMetadata([local])
+        let before = await repository.syncLocalOperations()
+        if cancelBeforeValidation {
+            let gate = TestGate()
+            await store.setGate(gate, prefix: "operations")
+            let task = Task { await engine.synchronize(scope: scope) }
+            #expect(await waitUntil { await gate.waiting() > 0 })
+            task.cancel()
+            await gate.open()
+            #expect(await task.value.status == .cancelled)
+            await store.setGate(nil)
+            #expect(await repository.syncLocalOperations() == before)
+            #expect(await repository.pendingSyncOperations().isEmpty)
+        }
+        for _ in 0..<2 {
+            let result = await engine.synchronize(scope: scope)
+            #expect(result.status == .failed)
+            #expect(result.issue == .planningFailure)
+            #expect(await repository.syncLocalOperations() == before)
+            #expect(await repository.pendingSyncOperations().isEmpty)
+            #expect(await repository.snapshot().metadata.contains(local))
+        }
+    }
+
+    @Test func previouslyPendingOverLimitOperationIsNotPublished() async throws {
+        let root = try CloudSyncFixture.makeDirectory("pending-limit")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try makeRepository(at: root.appendingPathComponent("repository"))
+        let seed = try await SyncSeeder.populate(repository)
+        let store = TestCloudFolderStore(root: root.appendingPathComponent("shared"))
+        await store.setState(.active(displayName: "Shared"))
+        let engine = makeEngine(repository: repository, folder: store, stateDirectory: root.appendingPathComponent("state"))
+        let scope = SyncScope(markets: [], includesOriginals: false)
+        #expect(await engine.synchronize(scope: scope).status == .completed)
+        let context = await repository.syncCausalContext()
+        for index in 0..<64 {
+            let device = try #require(SyncDeviceID("pending-peer-\(index)"))
+            let operation = try SyncOperationFactory.metadata(
+                seed.metadata, deviceID: device, sequence: 1, knownContext: context
+            )
+            let file = SyncOperationFile(operation: operation)
+            try await store.writeFile(
+                file.encoded(), relativePath: "operations/\(device.rawValue)/\(file.fileName)"
+            )
+        }
+        let edited: WallpaperMetadataRecord = try changing(seed.metadata, fields: [
+            "title": "Previously staged",
+            "fetchedAt": CloudSyncFixture.fetchedAt.addingTimeInterval(100).timeIntervalSinceReferenceDate
+        ])
+        let staged = try await repository.stageLocalSyncOperations(
+            [.metadata(edited)], minimumSequence: await repository.syncNextLocalSequence()
+        )
+        try await repository.commitStagedLocalSyncOperations(staged)
+        let pending = try #require(staged.operations.first)
+        let cursor = await repository.syncPublishedThroughSequence()
+        for _ in 0..<2 {
+            let result = await engine.synchronize(scope: scope)
+            #expect(result.status == .failed)
+            #expect(result.issue == .planningFailure)
+            #expect(await repository.pendingSyncOperations() == [pending])
+            #expect(await repository.syncPublishedThroughSequence() == cursor)
+        }
+        let file = SyncOperationFile(operation: pending)
+        let path = root.appendingPathComponent("shared/operations/\(pending.deviceID.rawValue)/\(file.fileName)")
+        #expect(!FileManager.default.fileExists(atPath: path.path))
+    }
+
+    @Test func importedContentRefreshIsNotRepublished() async throws {
+        let root = try CloudSyncFixture.makeDirectory("import-refresh")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared")
+        let source = try makeRepository(at: root.appendingPathComponent("source"))
+        let seed = try await SyncSeeder.populate(source)
+        let sourceStore = TestCloudFolderStore(root: shared)
+        await sourceStore.setState(.active(displayName: "Shared"))
+        let scope = SyncScope(markets: [], includesOriginals: false)
+        let sourceEngine = makeEngine(
+            repository: source, folder: sourceStore, stateDirectory: root.appendingPathComponent("source-state")
+        )
+        #expect(await sourceEngine.synchronize(scope: scope).status == .completed)
+
+        let receiver = try makeRepository(at: root.appendingPathComponent("receiver"))
+        let receiverStore = TestCloudFolderStore(root: shared)
+        await receiverStore.setState(.active(displayName: "Shared"))
+        let receiverEngine = makeEngine(
+            repository: receiver, folder: receiverStore, stateDirectory: root.appendingPathComponent("receiver-state")
+        )
+        #expect(await receiverEngine.synchronize(scope: scope).status == .completed)
+        let count = await receiver.syncLocalOperations().count
+        let refreshed: DailyStoryRecord = try changing(seed.story, fields: [
+            "fetchedAt": CloudSyncFixture.fetchedAt.addingTimeInterval(100).timeIntervalSinceReferenceDate
+        ])
+        _ = try await receiver.upsertStories([refreshed])
+        #expect(await receiverEngine.synchronize(scope: scope).status == .completed)
+        #expect(await receiver.syncLocalOperations().count == count)
+    }
+
     @Test func bootstrapRoundTripRestoresPeerContentAndThumbnail() async throws {
         let root = try CloudSyncFixture.makeDirectory("roundtrip")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1958,6 +2404,86 @@ struct DaybreakSyncControllerTests {
     }
 
     @MainActor
+    @Test func automaticBurstEventuallyRunsOnePass() async throws {
+        let root = try CloudSyncFixture.makeDirectory("controller-automatic-coalesce")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try makeRepository(at: root.appendingPathComponent("repository"))
+        let seed = try await SyncSeeder.populate(repository)
+        let store = TestCloudFolderStore(root: root.appendingPathComponent("shared"))
+        let controller = DaybreakSyncController(
+            repository: repository,
+            stateDirectory: root.appendingPathComponent("state"),
+            folderStore: store,
+            now: { CloudSyncFixture.fixedNow }
+        )
+        await controller.selectFolder(root.appendingPathComponent("shared"))
+        await controller.syncNow()
+        await store.resetCounters()
+
+        _ = try await repository.setFavorite(seed.wallpaperID, isFavorite: false)
+        for _ in 0..<5 {
+            await controller.noteForegroundActivity()
+        }
+        let completed = await waitUntil {
+            await store.operationListings > 0 && controller.status == .completed
+        }
+        #expect(completed)
+        #expect(await store.operationListings == 1)
+        #expect(await repository.syncPublishedThroughSequence() > 0)
+    }
+
+    @MainActor
+    @Test func automaticBurstIsAbsorbedByManualSync() async throws {
+        let root = try CloudSyncFixture.makeDirectory("controller-automatic-burst")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try makeRepository(at: root.appendingPathComponent("repository"))
+        let seed = try await SyncSeeder.populate(repository)
+        let store = TestCloudFolderStore(root: root.appendingPathComponent("shared"))
+        let controller = DaybreakSyncController(
+            repository: repository,
+            stateDirectory: root.appendingPathComponent("state"),
+            folderStore: store,
+            now: { CloudSyncFixture.fixedNow }
+        )
+        await controller.selectFolder(root.appendingPathComponent("shared"))
+        await controller.syncNow()
+        await store.resetCounters()
+
+        _ = try await repository.setFavorite(seed.wallpaperID, isFavorite: false)
+        for _ in 0..<5 {
+            await controller.noteForegroundActivity()
+        }
+        await controller.syncNow()
+        #expect(controller.status == .completed)
+        #expect(await store.operationListings == 1)
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        #expect(await store.operationListings == 1)
+    }
+
+    @MainActor
+    @Test func disablingCancelsQueuedAutomaticSync() async throws {
+        let root = try CloudSyncFixture.makeDirectory("controller-automatic-disable")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try makeRepository(at: root.appendingPathComponent("repository"))
+        let store = TestCloudFolderStore(root: root.appendingPathComponent("shared"))
+        let controller = DaybreakSyncController(
+            repository: repository,
+            stateDirectory: root.appendingPathComponent("state"),
+            folderStore: store,
+            now: { CloudSyncFixture.fixedNow }
+        )
+        await controller.selectFolder(root.appendingPathComponent("shared"))
+        await controller.syncNow()
+        await store.resetCounters()
+
+        await controller.noteForegroundActivity()
+        await controller.setEnabled(false)
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        #expect(controller.status == .disabled)
+        #expect(await store.operationListings == 0)
+    }
+
+    @MainActor
     @Test func foregroundTriggersCoalesceIntoAtMostOneExtraPass() async throws {
         let root = try CloudSyncFixture.makeDirectory("controller-coalesce")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1993,6 +2519,41 @@ struct DaybreakSyncControllerTests {
         #expect(listings <= 2)
         #expect(controller.status == .completed)
         await store.setGate(nil)
+    }
+
+    @MainActor
+    @Test func localChangeDuringPassGetsFollowUp() async throws {
+        let root = try CloudSyncFixture.makeDirectory("controller-inflight-change")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try makeRepository(at: root.appendingPathComponent("repository"))
+        let seed = try await SyncSeeder.populate(repository)
+        let store = TestCloudFolderStore(root: root.appendingPathComponent("shared"))
+        let controller = DaybreakSyncController(
+            repository: repository,
+            stateDirectory: root.appendingPathComponent("state"),
+            folderStore: store,
+            now: { CloudSyncFixture.fixedNow }
+        )
+        await controller.selectFolder(root.appendingPathComponent("shared"))
+        await controller.syncNow()
+        await store.resetCounters()
+
+        let gate = TestGate()
+        await store.setGate(gate, prefix: CloudSyncFolderLayoutForTests.operationsDirectory)
+        await controller.noteForegroundActivity()
+        let blocked = await waitUntil { await gate.waiting() > 0 }
+        #expect(blocked)
+        _ = try await repository.setFavorite(seed.wallpaperID, isFavorite: false)
+        let changedSequence = await repository.syncNextLocalSequence() - 1
+        await controller.noteForegroundActivity()
+        await store.setGate(nil)
+        await gate.open()
+
+        let completed = await waitUntil {
+            await store.operationListings >= 2 && controller.status == .completed
+        }
+        #expect(completed)
+        #expect(await repository.syncPublishedThroughSequence() >= changedSequence)
     }
 
     @MainActor
@@ -2178,8 +2739,21 @@ struct DaybreakSyncControllerTests {
         #expect(await receiver.snapshot().favoriteWallpaperIDs.contains(seed.wallpaperID))
 
         await store.setNotDownloadedPaths([relativeOperationPath])
-        await controller.syncNow()
-        #expect(controller.status == .pending)
+        let gate = TestGate()
+        await store.setGate(gate, prefix: CloudSyncFolderLayoutForTests.operationsDirectory)
+        let listingsBeforePendingPass = await store.operationListings
+        await controller.noteForegroundActivity()
+        let blocked = await waitUntil { await gate.waiting() > 0 }
+        #expect(blocked)
+        await controller.noteForegroundActivity()
+        await store.setGate(nil)
+        await gate.open()
+        let followedUp = await waitUntil(timeout: 0.8) {
+            await store.operationListings >= listingsBeforePendingPass + 2
+        }
+        #expect(followedUp)
+        let pendingAgain = await waitUntil { controller.status == .pending }
+        #expect(pendingAgain)
         let listingsBeforeDisable = await store.operationListings
         await controller.setEnabled(false)
         #expect(controller.status == .disabled)

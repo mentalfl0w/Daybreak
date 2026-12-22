@@ -37,6 +37,7 @@ public enum DaybreakSyncStatus: String, Hashable, Sendable, Codable {
 public final class DaybreakSyncController {
     // Allow iCloud time to materialize requested files before three bounded retries.
     private static let pendingDownloadRetryLimit = 3
+    private static let automaticSyncCoalescingDelay: UInt64 = 250_000_000
 
     private static func pendingDownloadRetryDelay(for attempt: Int) -> UInt64 {
         switch attempt {
@@ -64,6 +65,7 @@ public final class DaybreakSyncController {
     @ObservationIgnored private let engine: CloudSyncEngine
     @ObservationIgnored private let market: @Sendable () -> Market
     @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var automaticSyncTask: Task<Void, Never>?
     @ObservationIgnored private var pendingDownloadRetryTask: Task<Void, Never>?
     @ObservationIgnored private var pendingDownloadRetryAttempt = 0
     @ObservationIgnored private var pendingDownloadRetryID: UInt64 = 0
@@ -158,6 +160,7 @@ public final class DaybreakSyncController {
         isTransitioning = true
         generation &+= 1
         needsAnotherPass = false
+        cancelAutomaticSync()
         cancelPendingDownloadRetry()
         await cancelInFlightPass()
         status = .syncing
@@ -194,11 +197,26 @@ public final class DaybreakSyncController {
     }
 
     /// Fire-and-forget trigger for launch, foreground, wake and local
-    /// mutations. Coalesces with any in-flight pass.
+    /// mutations. Coalesces bursts and preserves a follow-up for in-flight work.
     public func noteForegroundActivity() async {
         await prepare()
-        guard enabled else { return }
-        await triggerSync(waitForCompletion: false)
+        guard enabled, !isTransitioning else { return }
+        if syncTask != nil {
+            await triggerSync(waitForCompletion: false)
+        } else if automaticSyncTask == nil {
+            let startedGeneration = generation
+            automaticSyncTask = Task { [weak self] in
+                do {
+                    try await Task.sleep(nanoseconds: Self.automaticSyncCoalescingDelay)
+                } catch {
+                    return
+                }
+                guard let self, !Task.isCancelled,
+                      self.generation == startedGeneration else { return }
+                self.automaticSyncTask = nil
+                await self.triggerSync(waitForCompletion: false)
+            }
+        }
     }
 
     public func setSyncOriginals(_ value: Bool) async {
@@ -284,6 +302,7 @@ public final class DaybreakSyncController {
         isPendingDownloadRetry: Bool = false
     ) async {
         guard enabled, !isTransitioning else { return }
+        cancelAutomaticSync()
         if !isPendingDownloadRetry {
             cancelPendingDownloadRetry()
         }
@@ -305,7 +324,7 @@ public final class DaybreakSyncController {
         while !Task.isCancelled, startedGeneration == generation, enabled {
             needsAnotherPass = false
             shouldRetryPendingDownloads = await performPass(generation: startedGeneration)
-            if shouldRetryPendingDownloads || !needsAnotherPass {
+            if !needsAnotherPass {
                 break
             }
         }
@@ -428,6 +447,7 @@ public final class DaybreakSyncController {
 
     private func stopAndDisable() async {
         isTransitioning = true
+        cancelAutomaticSync()
         cancelPendingDownloadRetry()
         try? await engine.setEnabled(false)
         generation &+= 1
@@ -439,6 +459,7 @@ public final class DaybreakSyncController {
     }
 
     private func forceDisabled(status newStatus: DaybreakSyncStatus) async {
+        cancelAutomaticSync()
         cancelPendingDownloadRetry()
         if enabled {
             enabled = false
@@ -453,6 +474,11 @@ public final class DaybreakSyncController {
         await task?.value
         syncTask = nil
     }
+    private func cancelAutomaticSync() {
+        automaticSyncTask?.cancel()
+        automaticSyncTask = nil
+    }
+
     private func cancelPendingDownloadRetry() {
         pendingDownloadRetryID &+= 1
         pendingDownloadRetryTask?.cancel()

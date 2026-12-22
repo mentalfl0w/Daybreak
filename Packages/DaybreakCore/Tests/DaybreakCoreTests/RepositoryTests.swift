@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import DaybreakCore
+@testable import DaybreakCore
 
 // MARK: - Synthetic fixtures
 
@@ -253,6 +253,84 @@ struct RepositoryTests {
         #expect(await repository.appliedWallpaperIDs(forAssetURLs: [url, newURL]) == [newURL: id])
         #expect(await repository.snapshot().assets == [replacement])
     }
+    @Test func journalBatchRejectsInvalidSuffixWithoutConsumingSequence() async throws {
+        let directory = try RepositoryFixture.makeDirectory()
+        defer { RepositoryFixture.remove(directory) }
+        let repository = try WallpaperRepository(directory: directory)
+        let good = SyncOperationPayload.occurrence(RepositoryFixture.occurrence("2026-11-23", imageID: "good"))
+        let invalid = SyncOperationPayload.occurrence(RepositoryFixture.occurrence("2026-11-24", imageID: ""))
+        await #expect(throws: RepositoryError.self) {
+            _ = try await repository.stageLocalSyncOperations([good, invalid], minimumSequence: 1)
+        }
+        let empty = try await repository.stageLocalSyncOperations([], minimumSequence: 1)
+        try await repository.commitStagedLocalSyncOperations(empty)
+        #expect(await repository.syncNextLocalSequence() == 1)
+        #expect(await repository.syncLocalOperations().isEmpty)
+        let staged = try await repository.stageLocalSyncOperations([good, good], minimumSequence: 1)
+        try await repository.commitStagedLocalSyncOperations(staged)
+        let reopened = try WallpaperRepository(directory: directory)
+        let rows = await reopened.pendingSyncOperations()
+        #expect(rows.map(\.sequence) == [1, 2])
+        let context = await reopened.syncCausalContext()
+        #expect(rows.last?.context == context)
+    }
+
+    @Test func largeLegacyJournalMigratesWithoutLosingRemovalsOrPendingOperations() async throws {
+        let directory = try RepositoryFixture.makeDirectory()
+        defer { RepositoryFixture.remove(directory) }
+        let url = directory.appendingPathComponent("repository.json")
+        let image = RepositoryFixture.image("legacy")
+        var legacy = RepositoryIndex()
+        for i in 0..<259 {
+            _ = try legacy.sync.recordFavorite(image, isFavorite: i.isMultiple(of: 2))
+        }
+        legacy.sync.publishedThroughSequence = 128
+        let operations = legacy.sync.localOperations
+        let legacyData = try JSONEncoder().encode(RepositoryIndexFile(index: legacy))
+        try legacyData.write(to: url)
+        let repository = try WallpaperRepository(directory: directory)
+        #expect(await repository.snapshot().schemaVersion == 3)
+        try await repository.applyRemoteSyncChanges(acceptedOperationIDs: operations.map(\.id))
+        let migrated = try WallpaperRepository(directory: directory)
+        #expect(await migrated.snapshot().schemaVersion == 4)
+        #expect(await migrated.syncLocalOperations() == operations)
+        #expect(await migrated.syncAppliedOperationIDs() == operations.map(\.id))
+        #expect(await migrated.pendingSyncOperations() == Array(operations.dropFirst(128)))
+        #expect(await migrated.syncNextLocalSequence() == 260)
+        try await migrated.setFavorite(image, isFavorite: true)
+        let reopened = try WallpaperRepository(directory: directory)
+        #expect(await reopened.syncLocalOperations().last?.sequence == 260)
+        #expect(await reopened.syncPublishedThroughSequence() == 128)
+
+        var object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var sync = try #require(object["sync"] as? [String: Any])
+        var journal = try #require(sync["localOperations"] as? [String: Any])
+        var blocks = try #require(journal["blocks"] as? [[String: Any]])
+        blocks[0]["checksum"] = Data(repeating: 0, count: 32).base64EncodedString()
+        journal["blocks"] = blocks
+        sync["localOperations"] = journal
+        object["sync"] = sync
+        try JSONSerialization.data(withJSONObject: object).write(to: url, options: .atomic)
+        let recovered = try WallpaperRepository(directory: directory)
+        #expect(await recovered.snapshot().loadState == .recoveredFromBackup)
+        #expect(await recovered.syncLocalOperations() == operations)
+        #expect(await recovered.syncAppliedOperationIDs() == operations.map(\.id))
+    }
+
+    @Test func acceptedHistoryCanPrecedeCreationOfLocalDeviceIdentity() async throws {
+        let directory = try RepositoryFixture.makeDirectory()
+        defer { RepositoryFixture.remove(directory) }
+        let repository = try WallpaperRepository(directory: directory)
+        var remote = RepositorySyncState()
+        let ids = try (0..<128).map {
+            try remote.recordFavorite(RepositoryFixture.image("remote-\($0)"), isFavorite: true).id
+        }
+        try await repository.applyRemoteSyncChanges(acceptedOperationIDs: ids)
+        let reopened = try WallpaperRepository(directory: directory)
+        #expect(await reopened.syncAppliedOperationIDs() == ids)
+        #expect(await reopened.syncLocalOperations().isEmpty)
+    }
+
     @Test func version192ArchiveSurvivesTwoOfflineOpens() async throws {
         let directory = try RepositoryFixture.makeDirectory()
         defer { RepositoryFixture.remove(directory) }
@@ -299,7 +377,7 @@ struct RepositoryTests {
         let usage = await repository.storageUsage()
 
         #expect(snapshot.loadState == .empty)
-        #expect(snapshot.schemaVersion == RepositorySchema.currentVersion)
+        #expect(snapshot.schemaVersion == 3)
         #expect(snapshot.occurrences.isEmpty)
         #expect(snapshot.stories.isEmpty)
         #expect(snapshot.favoriteWallpaperIDs.isEmpty)
@@ -1702,7 +1780,7 @@ struct RepositoryTests {
         )
         let indexObject = try JSONSerialization.jsonObject(with: indexData)
         let index = try #require(indexObject as? [String: Any])
-        #expect(index["schemaVersion"] as? Int == RepositorySchema.currentVersion)
+        #expect(index["schemaVersion"] as? Int == 3)
 
         // A recorded removal is a tombstone: neither a second bootstrap nor a
         // restart may re-add the image.
@@ -1794,7 +1872,7 @@ struct RepositoryTests {
         let repository = try WallpaperRepository(directory: directory)
         let snapshot = await repository.snapshot()
         #expect(snapshot.loadState == .loaded)
-        #expect(snapshot.schemaVersion == RepositorySchema.currentVersion)
+        #expect(snapshot.schemaVersion == 3)
         #expect(snapshot.occurrences == [occurrence])
         #expect(snapshot.favoriteWallpaperIDs == Set([occurrence.wallpaperID]))
         // Version 1's historical applied set is never protection after load.
@@ -1810,7 +1888,7 @@ struct RepositoryTests {
         )
         let indexObject = try JSONSerialization.jsonObject(with: indexData)
         let index = try #require(indexObject as? [String: Any])
-        #expect(index["schemaVersion"] as? Int == RepositorySchema.currentVersion)
+        #expect(index["schemaVersion"] as? Int == 3)
     }
 
     @Test func importedHistoricalOccurrenceExpandsObservationRangeWithoutCompleteCoverage() async throws {

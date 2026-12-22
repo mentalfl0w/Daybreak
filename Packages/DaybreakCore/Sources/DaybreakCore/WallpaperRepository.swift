@@ -15,7 +15,10 @@ public enum RepositorySchema {
     /// immutable local operations, publish cursor). The field is optional on
     /// read, so version 1 and version 2 indexes still load; the next commit
     /// rewrites them as version 3. No data is dropped by that migration.
-    public static let currentVersion = 3
+    /// Version 4 stores sealed local history blocks. Keep writing v3 until
+    /// there is a full block, so smaller repositories need no migration.
+    public static let currentVersion = 4
+    static let uncompressedVersion = 3
 
     /// A reservation only has to survive one system wallpaper write. A crash
     /// can leave a reservation behind, but it must not protect an image
@@ -504,7 +507,7 @@ public actor WallpaperRepository {
         let rows = sortedRows ?? SortedRows(index)
         sortedRows = rows
         return RepositorySnapshot(
-            schemaVersion: RepositorySchema.currentVersion,
+            schemaVersion: index.storageVersion,
             loadState: initialLoadState,
             occurrences: rows.occurrences,
             metadata: rows.metadata,
@@ -1376,6 +1379,8 @@ public actor WallpaperRepository {
     // MARK: Internals
 
     func commit(_ next: RepositoryIndex) throws {
+        var next = next
+        try next.sync.sealHistory()
         try store.write(next, previous: index)
         index = next
         sortedRows = nil
@@ -1422,6 +1427,10 @@ struct RepositoryIndex: Equatable, Sendable {
     /// user-visible preference change without its causal journal entry (or the
     /// journal entry without the preference change).
     var sync: RepositorySyncState = RepositorySyncState()
+
+    var storageVersion: Int {
+        sync.usesBlocks ? RepositorySchema.currentVersion : RepositorySchema.uncompressedVersion
+    }
 }
 
 extension RepositoryIndex {

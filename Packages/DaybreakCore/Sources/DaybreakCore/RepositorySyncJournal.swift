@@ -24,7 +24,8 @@ struct RepositorySyncState: Equatable, Sendable, Codable {
     /// Append-only local operations, in sequence order. Entries are immutable
     /// and are retained after publishing, so favorite/pin removals remain
     /// durable tombstones instead of disappearing with an export checkpoint.
-    var localOperations: [SyncOperation]
+    fileprivate var journal = RepositoryJournalColumn<SyncOperation>()
+    var localOperations: [SyncOperation] { journal.rows }
     /// Highest local sequence durably written to the shared folder. Pending
     /// operations are those above this cursor; the cursor only trims the
     /// publish queue, never the journal.
@@ -32,7 +33,15 @@ struct RepositorySyncState: Equatable, Sendable, Codable {
     /// Content-addressed operation IDs already accepted by the merge engine.
     /// Used for diagnostics and cheap replay suppression; merge correctness
     /// does not depend on this set.
-    var appliedOperationIDs: [SyncOperationID]
+    fileprivate var accepted = RepositoryJournalColumn<SyncOperationID>()
+    var appliedOperationIDs: [SyncOperationID] { accepted.rows }
+
+    var usesBlocks: Bool { journal.hasBlocks || accepted.hasBlocks }
+
+    mutating func sealHistory() throws {
+        try journal.seal()
+        try accepted.seal()
+    }
     /// True after the one-time baseline for pre-existing local favorites/pins
     /// has been written. The baseline deliberately carries only local sequence
     /// context so it cannot override remote tombstones.
@@ -42,9 +51,7 @@ struct RepositorySyncState: Equatable, Sendable, Codable {
         self.deviceID = nil
         self.nextLocalSequence = 1
         self.causalContext = SyncVersionVector()
-        self.localOperations = []
         self.publishedThroughSequence = 0
-        self.appliedOperationIDs = []
         self.didBootstrap = false
     }
 
@@ -52,9 +59,9 @@ struct RepositorySyncState: Equatable, Sendable, Codable {
         case deviceID
         case nextLocalSequence
         case causalContext
-        case localOperations
+        case journal = "localOperations"
         case publishedThroughSequence
-        case appliedOperationIDs
+        case accepted = "appliedOperationIDs"
         case didBootstrap
     }
 
@@ -69,22 +76,30 @@ struct RepositorySyncState: Equatable, Sendable, Codable {
             SyncVersionVector.self,
             forKey: .causalContext
         ) ?? SyncVersionVector()
-        self.localOperations = try container.decodeIfPresent(
-            [SyncOperation].self,
-            forKey: .localOperations
-        ) ?? []
+        self.journal = try container.decodeIfPresent(
+            RepositoryJournalColumn<SyncOperation>.self, forKey: .journal
+        ) ?? .init()
         self.publishedThroughSequence = try container.decodeIfPresent(
             UInt64.self,
             forKey: .publishedThroughSequence
         ) ?? 0
-        self.appliedOperationIDs = try container.decodeIfPresent(
-            [SyncOperationID].self,
-            forKey: .appliedOperationIDs
-        ) ?? []
+        self.accepted = try container.decodeIfPresent(
+            RepositoryJournalColumn<SyncOperationID>.self, forKey: .accepted
+        ) ?? .init()
         self.didBootstrap = try container.decodeIfPresent(
             Bool.self,
             forKey: .didBootstrap
         ) ?? false
+        if usesBlocks {
+            guard container.contains(.journal), container.contains(.accepted),
+                  try !container.decodeNil(forKey: .journal), try !container.decodeNil(forKey: .accepted),
+                  try !container.decodeNil(forKey: .causalContext),
+                  try !container.decodeNil(forKey: .nextLocalSequence),
+                  try !container.decodeNil(forKey: .publishedThroughSequence),
+                  try !container.decodeNil(forKey: .didBootstrap) else {
+                throw RepositoryError.invalidRecord("incomplete sync checkpoint")
+            }
+        }
     }
 
     /// Rejects internally inconsistent state instead of silently choosing a
@@ -99,12 +114,11 @@ struct RepositorySyncState: Equatable, Sendable, Codable {
 
         if let deviceID {
             var lastSequence: UInt64 = 0
-            var seen: Set<UInt64> = []
             for operation in localOperations {
                 guard operation.deviceID == deviceID else {
                     throw RepositoryError.invalidRecord("sync journal contains an operation from another device")
                 }
-                guard operation.sequence > lastSequence, seen.insert(operation.sequence).inserted else {
+                guard operation.sequence > lastSequence else {
                     throw RepositoryError.invalidRecord("sync journal sequence is not strictly increasing")
                 }
                 lastSequence = operation.sequence
@@ -191,7 +205,7 @@ struct RepositorySyncState: Equatable, Sendable, Codable {
                 knownContext: knownContext
             )
         }
-        localOperations.append(operation)
+        journal.append(operation)
         nextLocalSequence = operation.sequence + 1
         causalContext = operation.context
         return operation
@@ -246,7 +260,7 @@ struct RepositorySyncState: Equatable, Sendable, Codable {
             }
             let lastSequence = localOperations.last?.sequence ?? 0
             guard operation.sequence > lastSequence else { continue }
-            localOperations.append(operation)
+            journal.append(operation)
             if operation.sequence >= nextLocalSequence {
                 nextLocalSequence = operation.sequence + 1
             }
@@ -318,6 +332,11 @@ public struct RepositorySyncImportResult: Hashable, Sendable {
 
 // MARK: - Repository sync API
 
+struct StagedLocalSyncOperations: Sendable {
+    let originalState: RepositorySyncState
+    let operations: [SyncOperation]
+}
+
 extension WallpaperRepository {
     /// Returns the stable local device identity, creating and persisting it on
     /// first use. This is a repository-local random value, not a hardware ID.
@@ -362,9 +381,18 @@ extension WallpaperRepository {
 
     /// Local operations not yet acknowledged as written to the shared folder.
     public func pendingSyncOperations() -> [SyncOperation] {
-        index.sync.localOperations.filter {
-            $0.sequence > index.sync.publishedThroughSequence
+        let journal = index.sync.localOperations
+        let cursor = index.sync.publishedThroughSequence
+        guard let last = journal.last, last.sequence > cursor else { return [] }
+        guard cursor > 0 else { return journal }
+        // The journal is strictly increasing, but imported frontiers can leave gaps.
+        var low = 0
+        var high = journal.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if journal[mid].sequence <= cursor { low = mid + 1 } else { high = mid }
         }
+        return Array(journal[low...])
     }
 
     public func pendingSyncOperationFiles() -> [SyncOperationFile] {
@@ -487,6 +515,41 @@ extension WallpaperRepository {
         return operation
     }
 
+    /// Stage against a private state copy. The caller must validate the complete
+    /// archive union before making these operations publishable.
+    func stageLocalSyncOperations(
+        _ payloads: [SyncOperationPayload], minimumSequence: UInt64
+    ) throws -> StagedLocalSyncOperations {
+        let original = index.sync
+        var staged = original
+        staged.nextLocalSequence = max(staged.nextLocalSequence, minimumSequence)
+        var operations: [SyncOperation] = []
+        for payload in payloads {
+            try Task.checkCancellation()
+            try validateLocalSyncPayload(payload)
+            operations.append(try staged.record(payload))
+        }
+        return StagedLocalSyncOperations(originalState: original, operations: operations)
+    }
+
+    func commitStagedLocalSyncOperations(_ staged: StagedLocalSyncOperations) throws {
+        guard !staged.operations.isEmpty else { return }
+        try Task.checkCancellation()
+        guard index.sync == staged.originalState else {
+            throw RepositoryError.invalidRecord("sync state changed while planning")
+        }
+        var next = index
+        if next.sync.deviceID == nil {
+            next.sync.deviceID = staged.operations[0].deviceID
+        }
+        let appended = try next.sync.appendAuthorizedLocalOperations(staged.operations)
+        guard appended == staged.operations.count else {
+            throw RepositoryError.invalidRecord("staged sync operations could not be appended")
+        }
+        try Task.checkCancellation()
+        try commit(next)
+    }
+
     /// One-time baseline for favorites and pins that existed before the local
     /// journal was introduced. Baseline operations carry only this device's
     /// sequence context (never a remote frontier), so a concurrent remote
@@ -528,7 +591,7 @@ extension WallpaperRepository {
                 sequence: sequence,
                 knownContext: baselineContext
             )
-            next.sync.localOperations.append(operation)
+            next.sync.journal.append(operation)
             baselineContext = operation.context
             sequence = operation.sequence + 1
             created.append(operation)
@@ -547,7 +610,7 @@ extension WallpaperRepository {
                 sequence: sequence,
                 knownContext: baselineContext
             )
-            next.sync.localOperations.append(operation)
+            next.sync.journal.append(operation)
             baselineContext = operation.context
             sequence = operation.sequence + 1
             created.append(operation)
@@ -805,7 +868,7 @@ extension WallpaperRepository {
         if !acceptedOperationIDs.isEmpty {
             var known = Set(next.sync.appliedOperationIDs)
             for operationID in acceptedOperationIDs where known.insert(operationID).inserted {
-                next.sync.appliedOperationIDs.append(operationID)
+                next.sync.accepted.append(operationID)
             }
         }
 
