@@ -14,8 +14,10 @@ struct SettingsScreen: View {
     let navigation: MobileNavigationState
 
     @Environment(\.locale) private var locale
+    @Environment(\.tabBarPlacement) private var tabBarPlacement
     /// Shared by both layouts so resizing preserves explicit navigation.
     @Binding private var selection: SettingsCategory?
+    private let usesSplitLayout: Bool
     @State private var isChangingLanguage = false
     @State private var isChangingQuality = false
     @State private var isReadingCache = false
@@ -28,30 +30,22 @@ struct SettingsScreen: View {
     init(
         store: MobileStore,
         navigation: MobileNavigationState,
-        selection: Binding<SettingsCategory?>
+        selection: Binding<SettingsCategory?>,
+        usesSplitLayout: Bool
     ) {
         self.store = store
         self.navigation = navigation
         _selection = selection
+        self.usesSplitLayout = usesSplitLayout
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            Group {
-                if MobileSplitLayout.fits(proxy.size) {
-                    splitLayout
-                } else {
-                    compactLayout
-                }
+        Group {
+            if usesSplitLayout {
+                splitLayout
+            } else {
+                compactLayout
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
-        }
-        // The split view's sidebar material is translucent over the window.
-        // Extending the grouped base into the status bar keeps that band from
-        // reading as a separate, unlit strip above the sidebar.
-        .background {
-            Color(uiColor: .systemGroupedBackground)
-                .ignoresSafeArea(edges: .top)
         }
         .alert(
             "无法更新内容",
@@ -94,31 +88,24 @@ struct SettingsScreen: View {
             get: { SettingsNavigationMapping.detail(for: selection) },
             set: { selection = $0 }
         )
-        return NavigationSplitView {
-            List(SettingsCategory.allCases, selection: sidebarSelection) { category in
-                Label(category.title, systemImage: category.systemImage)
+        let detail = SettingsNavigationMapping.detail(for: selection)
+        return SettingsSplitView(
+            category: detail,
+            sidebar: List(SettingsCategory.allCases, selection: sidebarSelection) { category in
+                Label(MobileLocalizedString.resolve(category.title, locale: locale), systemImage: category.systemImage)
                     .tag(category)
             }
-            .navigationTitle("设置", locale: locale)
-            .toolbarTitleDisplayMode(.inlineLarge)
             .listStyle(.sidebar)
-        } detail: {
-            NavigationStack {
-                destination(for: SettingsNavigationMapping.detail(for: selection))
-                    .toolbarTitleDisplayMode(.inlineLarge)
-            }
-            // Discard a pushed subpage (such as the capacity picker) when
-            // the sidebar or a sync link selects a different category.
-            .id(SettingsNavigationMapping.detail(for: selection))
-            .background {
-                Color(uiColor: .systemGroupedBackground)
-                    .ignoresSafeArea()
-            }
-        }
-        .navigationSplitViewStyle(.balanced)
-        .containerBackground(for: .navigationSplitView) {
-            Color(uiColor: .systemGroupedBackground)
-        }
+            .scrollContentBackground(.hidden),
+            detail: destination(for: detail)
+        )
+        .ignoresSafeArea(.container, edges: Self.splitEdges(for: tabBarPlacement))
+    }
+
+    static func splitEdges(for placement: TabBarPlacement?) -> Edge.Set {
+        // A top bar shares the navigation area. For a side or bottom bar,
+        // let UIKit account for the system rail and home indicator together.
+        placement == .topBar ? .top : .all
     }
 
     // MARK: Root list
@@ -196,7 +183,6 @@ struct SettingsScreen: View {
 
     @ViewBuilder
     private func destination(for category: SettingsCategory) -> some View {
-        Group {
         switch category {
         case .language:
             LanguageSettingsView(
@@ -269,9 +255,6 @@ struct SettingsScreen: View {
         case .about:
             AboutSettingsView()
         }
-        }
-        .frame(maxWidth: 720)
-        .frame(maxWidth: .infinity)
     }
 
     private var cacheDestination: some View {
@@ -518,7 +501,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable, Sendable {
 
     var id: String { rawValue }
 
-    var title: LocalizedStringKey {
+    var title: String.LocalizationValue {
         switch self {
         case .language: return "界面语言"
         case .market: return "内容地区"

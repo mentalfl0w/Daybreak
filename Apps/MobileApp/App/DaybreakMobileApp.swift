@@ -33,6 +33,7 @@ private struct MobileSceneRoot: View {
         // immediately. The locale is a persisted preference, not view
         // identity, so no screen, tab or navigation state is replaced.
         let interfaceLocale = store.interfaceLocale
+        let pageBackground = navigation.selectedSection.pageBackground
 
         MobileRootView(store: store, navigation: navigation)
             // Window-level page color. Duo's outer display can move the system
@@ -40,9 +41,9 @@ private struct MobileSceneRoot: View {
             // own background; without this the hosting window shows white
             // there and along the home-indicator strip.
             .background {
-                Color(uiColor: .systemBackground)
+                Color(uiColor: pageBackground)
                     .ignoresSafeArea()
-                WindowBackground(color: .systemBackground)
+                WindowBackground(color: pageBackground)
                     .ignoresSafeArea()
             }
             .environment(navigation)

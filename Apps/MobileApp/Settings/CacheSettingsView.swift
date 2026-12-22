@@ -81,6 +81,7 @@ struct CacheSettingsView: View {
     let onRepair: @MainActor () async -> Void
 
     @Environment(\.locale) private var locale
+    @Environment(\.settingsDetailNavigation) private var detailNavigation
     @State private var selectedCapacity: CacheCapacity
     @State private var pendingCleanup: CacheCleanupKind?
 
@@ -291,20 +292,37 @@ struct CacheSettingsView: View {
 
     // MARK: Capacity
 
+    private var capacityLabel: some View {
+        HStack(spacing: 8) {
+            Text("缓存总上限")
+            Spacer(minLength: 8)
+            Text(selectedCapacity.label)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .contentShape(Rectangle())
+    }
+
     private var capacitySection: some View {
         Section {
-            // An explicit destination instead of `.pickerStyle(.navigationLink)`:
-            // the implicit picker page rendered blank inside the settings
-            // `NavigationStack(path:)`, so the presets are a real pushed view.
-            NavigationLink {
-                CacheCapacitySelectionView(selection: $selectedCapacity)
-            } label: {
-                HStack(spacing: 8) {
-                    Text("缓存总上限")
-                    Spacer(minLength: 8)
-                    Text(selectedCapacity.label)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+            if let detailNavigation {
+                Button {
+                    detailNavigation.showCapacity($selectedCapacity, locale: locale)
+                } label: {
+                    HStack {
+                        capacityLabel
+                        Image(systemName: "chevron.forward")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .buttonStyle(.plain)
+            } else {
+                NavigationLink {
+                    CacheCapacitySelectionView(selection: $selectedCapacity)
+                } label: {
+                    capacityLabel
                 }
             }
 

@@ -114,6 +114,7 @@ struct MenuBarPanel: View {
     let onSettings: () -> Void
     let onWallpaperSettings: () -> Void
     @Environment(\.locale) private var locale
+    @Environment(\.openWindow) private var openWindow
 
     /// Starts at a typical panel height so the menu bar window has a stable
     /// size on its first layout pass; the measured content height replaces it
@@ -153,6 +154,8 @@ struct MenuBarPanel: View {
                 pendingConfirmationNotice
             }
             quickActions
+            Divider()
+            utilityActions
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -334,12 +337,27 @@ struct MenuBarPanel: View {
                     .controlSize(.mini)
                     .accessibilityLabel("正在更新壁纸设置")
             } else if issue == .retryDisable {
-                Button("重试关闭自动同步") { model.setAutoSync(false) }
-                    .controlSize(.small)
+                Button("重试关闭自动同步", systemImage: "arrow.counterclockwise") {
+                    model.setAutoSync(false)
+                }
+                .controlSize(.small)
             } else if issue == .wallpaperSettings {
-                Button("壁纸设置", action: openWallpaperSettings)
+                Button("壁纸设置", systemImage: "gearshape", action: openWallpaperSettings)
                     .controlSize(.small)
             }
+
+            Button {
+                model.refreshNow()
+            } label: {
+                Label("刷新", systemImage: "arrow.clockwise")
+                    .labelStyle(.titleAndIcon)
+                    .fixedSize()
+                    .frame(minHeight: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .disabled(model.isRefreshing || isLoadingContent)
+            .help("刷新")
         }
     }
 
@@ -376,9 +394,7 @@ struct MenuBarPanel: View {
         HStack(spacing: 6) {
             Text("壁纸操作等待确认")
             Spacer(minLength: 8)
-            Button("打开主窗口", action: openMainWindow)
-                .controlSize(.small)
-            Button("取消") {
+            Button("取消", systemImage: "xmark") {
                 model.cancelPendingWallpaperConfirmation()
             }
             .controlSize(.small)
@@ -400,21 +416,20 @@ struct MenuBarPanel: View {
     }
 
     private var quickActionButtons: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Button(action: applyWallpaper) {
-                if model.isApplyingWallpaper {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel(Text("正在应用壁纸"))
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        Label("设为壁纸", systemImage: "photo.on.rectangle")
+                HStack(spacing: 6) {
+                    if model.isApplyingWallpaper {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityLabel(Text("正在应用壁纸"))
+                    } else {
                         Image(systemName: "photo.on.rectangle")
                     }
-                    .frame(maxWidth: .infinity)
+                    Text("设为壁纸")
                 }
+                .frame(maxWidth: .infinity)
             }
-            .frame(minWidth: 52, maxWidth: .infinity)
             .modifier(MenuBarPrimaryActionStyle())
             .disabled(
                 !model.canApplyWallpaper
@@ -425,60 +440,38 @@ struct MenuBarPanel: View {
             .help(applyHelp)
             .accessibilityLabel(Text("设为壁纸"))
 
-            Button {
-                model.refreshNow()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-            }
-            .modifier(MenuBarSecondaryActionStyle())
-            .disabled(model.isRefreshing || isLoadingContent)
-            .help("刷新")
-            .accessibilityLabel(Text("刷新"))
-
-            Button {
-                openSettingsPanel()
-            } label: {
-                ViewThatFits(in: .horizontal) {
-                    Label("设置", systemImage: "gearshape")
-                    Image(systemName: "gearshape")
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .frame(minWidth: 44, maxWidth: .infinity)
-            .modifier(MenuBarSecondaryActionStyle())
-            .help("打开 Daybreak 设置")
-            .accessibilityLabel(Text("设置"))
-
             Button(action: openMainWindow) {
-                ViewThatFits(in: .horizontal) {
-                    Label("主窗口", systemImage: "macwindow")
-                    Image(systemName: "macwindow")
-                }
-                .frame(maxWidth: .infinity)
+                Label("主窗口", systemImage: "macwindow")
+                    .frame(maxWidth: .infinity)
             }
-            .frame(minWidth: 52, maxWidth: .infinity)
             .modifier(MenuBarSecondaryActionStyle())
             .help("打开 Daybreak 主窗口")
-            .accessibilityLabel(Text("主窗口"))
+        }
+        .labelStyle(.titleAndIcon)
+        .controlSize(.large)
+    }
 
-            // Hiding the Dock icon also hides the app menu bar, so the only
-            // guaranteed quit affordance sits on the action row. Command-Q
-            // still works while the panel is open.
-            Button {
-                NSApplication.shared.terminate(nil)
-            } label: {
-                ViewThatFits(in: .horizontal) {
-                    Label("退出", systemImage: "power")
-                    Image(systemName: "power")
-                }
-                .frame(maxWidth: .infinity)
+    private var utilityActions: some View {
+        HStack(spacing: 16) {
+            Button("设置", systemImage: "gearshape", action: openSettingsPanel)
+                .help("打开 Daybreak 设置")
+            Button("关于", systemImage: "info.circle") {
+                NSApp.activate()
+                openWindow(id: "about")
             }
-            .frame(minWidth: 44, maxWidth: .infinity)
-            .modifier(MenuBarSecondaryActionStyle())
+            .help("关于 Daybreak")
+
+            Spacer(minLength: 8)
+
+            Button("退出", systemImage: "power") {
+                NSApplication.shared.terminate(nil)
+            }
             .keyboardShortcut("q", modifiers: .command)
             .help("退出 Daybreak；隐藏 Dock 图标后应用菜单栏不可见")
-            .accessibilityLabel(Text("退出"))
         }
+        .buttonStyle(.borderless)
+        .labelStyle(.titleAndIcon)
+        .padding(.horizontal, 4)
     }
 
     private var applyHelp: String {

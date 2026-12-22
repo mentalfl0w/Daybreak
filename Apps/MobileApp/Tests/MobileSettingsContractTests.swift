@@ -2,12 +2,40 @@ import CoreGraphics
 import DaybreakCore
 import Foundation
 import ImageIO
+import SwiftUI
 import Testing
+import UIKit
 import UniformTypeIdentifiers
 @testable import DaybreakMobile
 
 @Suite("Mobile settings contract")
 struct MobileSettingsContractTests {
+    @MainActor
+    @Test("A top tab bar extends only the top edge; other placements leave the rail and bottom inset to UIKit")
+    func splitSettingsTabBarEdges() {
+        #expect(SettingsScreen.splitEdges(for: .topBar) == .top)
+        for placement: TabBarPlacement? in [.sidebar, .bottomBar, nil] {
+            let edges = SettingsScreen.splitEdges(for: placement)
+            #expect(edges.contains(.trailing))
+            #expect(edges.contains(.bottom))
+        }
+    }
+
+    @MainActor
+    @Test("Refreshing cache keeps its picker open; switching categories returns to the detail root")
+    func splitSettingsCapacityNavigation() {
+        let coordinator = SettingsSplitView<EmptyView, EmptyView>.Coordinator()
+        coordinator.select(.storage)
+        let route = SettingsDetailNavigation(root: coordinator.detail)
+        route.showCapacity(.constant(.mb256), locale: .autoupdatingCurrent)
+        let picker = coordinator.detailNavigation.topViewController
+        #expect(picker !== coordinator.detail)
+        coordinator.select(.storage)
+        #expect(coordinator.detailNavigation.topViewController === picker)
+        coordinator.select(.sync)
+        #expect(coordinator.detailNavigation.topViewController === coordinator.detail)
+    }
+
     @Test("settings navigation keeps explicit selections across layouts")
     func settingsNavigationSelectionMapping() {
         #expect(SettingsNavigationMapping.path(for: nil).isEmpty)

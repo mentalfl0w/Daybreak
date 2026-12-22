@@ -1039,6 +1039,12 @@ private struct ContentSettingsPane: View {
 
             Form {
                 Section {
+                    Button("关于 Daybreak", systemImage: "info.circle") {
+                        openWindow(id: "about")
+                    }
+                }
+
+                Section {
                     Toggle(
                         "在 Dock 中显示 Daybreak",
                         isOn: Binding(
@@ -1124,10 +1130,6 @@ private struct ContentSettingsPane: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-
-                    if !model.showsDockIcon {
-                        Button("关于 Daybreak") { openWindow(id: "about") }
-                    }
                 } header: {
                     Text("系统行为")
                 }

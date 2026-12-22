@@ -6,6 +6,12 @@ This changelog consolidates development records. Test and build entries reflect 
 
 ## Unreleased
 
+## 2.1.1 — 2026-12-22
+
+- On Mac, menu bar actions now show both icons and labels. Refresh sits beside the update status. Set Wallpaper and Main Window have their own row, separate from Quit.
+- Open About Daybreak from the menu bar panel or the top of Settings → General, whether or not the Dock icon is visible.
+- On iPad and iPhone Duo, Settings now adjusts the split view to the system tab bar’s position. This addresses gaps around the status bar, side controls and home indicator. The selected category stays highlighted when you resize the window.
+
 ## 2.1.0 — 2026-12-22
 
 - iPhone, Duo and iPad now use system tabs. Settings keeps the selected category when the window changes between one and two columns. Timeline keeps Search visible and groups date, region and link actions under More Actions.

@@ -147,14 +147,7 @@ struct AboutSettingsView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background {
-            Color(uiColor: .systemGroupedBackground)
-                .ignoresSafeArea()
-        }
         .navigationTitle("关于", locale: locale)
-        .frame(maxWidth: 720)
-        .frame(maxWidth: .infinity)
         .task(id: avatarRetry) {
             guard authorAvatar == nil else { return }
             avatarLoadingFailed = false

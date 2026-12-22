@@ -57,7 +57,7 @@ Use natural product language in the interface. Keep implementation details, erro
 
 ## macOS and mobile composition
 
-The Mac main window switches between Today and Timeline. Press ⌘, for the separate Settings window or ⌘3 for Storage. About Daybreak opens separately. Opening the main window from the menu bar preserves the browsing position. Keep at least one entry in the Dock or menu bar.
+The Mac main window switches between Today and Timeline. Press ⌘, for the separate Settings window or ⌘3 for Storage. Open About Daybreak from the menu bar panel or Settings → General, even when the Dock icon is hidden. Opening the main window from the menu bar preserves the browsing position. Keep at least one entry in the Dock or menu bar.
 
 Mac Gallery and Calendar show details beside the selection in wide windows and in place of the list in narrow windows. With Gallery focused, use the arrow keys to select, Space to preview or close, Return for details and Escape to go back. The Photo menu acts on the selection and never substitutes today's photo. Use ⌘F to search Timeline and ⌘R to refresh the current page.
 

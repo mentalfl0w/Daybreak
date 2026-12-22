@@ -16,6 +16,7 @@ struct MobileRootView: View {
     @State private var timelinePath: [TimelineDetailRoute] = []
     @State private var showsSelectedTimelineDetail = false
     @State private var settingsSelection: SettingsCategory?
+    @State private var settingsUseSplitLayout: Bool?
     @State private var shortcutHandoff = WallpaperShortcutHandoff()
     @State private var preview = WindowWallpaperPreview()
     @Environment(\.openURL) private var openURL
@@ -60,6 +61,13 @@ struct MobileRootView: View {
     var body: some View {
         @Bindable var preview = preview
         MobileSectionTabs(navigation: navigation, locale: store.interfaceLocale, section: section)
+        // Measure the window before a tab is selected. Swapping navigation
+        // containers on first appearance changes the tab bar's safe area.
+        .onGeometryChange(for: Bool.self) { proxy in
+            MobileSplitLayout.fits(proxy.size)
+        } action: { fits in
+            settingsUseSplitLayout = fits
+        }
         .environment(shortcutHandoff)
         .daybreakActivity(
             occurrence: activeOccurrence,
@@ -288,7 +296,14 @@ struct MobileRootView: View {
                 }
             )
         case .settings:
-            SettingsScreen(store: store, navigation: navigation, selection: $settingsSelection)
+            if let settingsUseSplitLayout {
+                SettingsScreen(
+                    store: store,
+                    navigation: navigation,
+                    selection: $settingsSelection,
+                    usesSplitLayout: settingsUseSplitLayout
+                )
+            }
         }
     }
 
@@ -351,6 +366,12 @@ struct MobileRootView: View {
 
 // MARK: - System navigation
 
+extension MobileNavigationState.Section {
+    var pageBackground: UIColor {
+        self == .settings ? .systemGroupedBackground : .systemBackground
+    }
+}
+
 private struct MobileSectionTabs<Content: View>: View {
     let navigation: MobileNavigationState
     let locale: Locale
@@ -375,7 +396,7 @@ private struct MobileSectionTabs<Content: View>: View {
         // through as plain white. Paint the selected section's page color
         // under the whole shell; the screens keep their own backgrounds.
         .background {
-            Color(uiColor: navigation.selectedSection == .settings ? .systemGroupedBackground : .systemBackground)
+            Color(uiColor: navigation.selectedSection.pageBackground)
                 .ignoresSafeArea()
         }
     }

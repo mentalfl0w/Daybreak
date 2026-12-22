@@ -35,6 +35,8 @@ Calendar and Gallery group photos by source dates, not download dates. The Calen
 
 ### Window state and local records
 
+Wide Settings windows use a UIKit split view for the sidebar and navigation bars. The settings forms remain in SwiftUI. Keep the system tab bar outside the split view and never mirror navigation controls into the status area.
+
 iPhone, Duo and iPad use one system tab bar. Keeping the same navigation container across window sizes avoids rebuilding pages and estimating bottom bar height. Both Settings layouts use the same window-local category selection. The crop preview opens after the viewer closes and keeps the displayed file protected throughout the transition. When only a thumbnail is shown, the preview identifies the limited export resolution.
 
 Each mobile window owns its preview and Shortcuts handoff across layout changes. Only an explicit request in the preview can start a handoff when that preview closes. Crop settings apply to file export, not to the shortcut. The Mac storage and recap views read the same repository independently. Storage does not calculate recaps. Cleanup must still check protection for the current desktop and active writes.
