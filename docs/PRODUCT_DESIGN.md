@@ -57,7 +57,13 @@ Use natural product language in the interface. Keep implementation details, erro
 
 ## macOS and mobile composition
 
-Keep Today, Timeline and Settings as the three main destinations. Use the top control on Mac, the bottom bar in wide iPad windows and system tabs in compact windows. Do not add a navigation sidebar. Calendar and Gallery can show a selection beside its detail. Keep Settings inside the main window.
+The Mac main window switches between Today and Timeline. Press ⌘, for the separate Settings window or ⌘3 for Storage. About Daybreak opens separately. Opening the main window from the menu bar preserves the browsing position. Keep at least one entry in the Dock or menu bar.
+
+Mac Gallery and Calendar show details beside the selection in wide windows and in place of the list in narrow windows. With Gallery focused, use the arrow keys to select, Space to preview or close, Return for details and Escape to go back. The Photo menu acts on the selection and never substitutes today's photo. Use ⌘F to search Timeline and ⌘R to refresh the current page.
+
+In the Mac photo viewer, Close sits at the top left and Favorite, Info and Download Original at the top right. For collections, the bottom center shows the current position and paging buttons. Hide these for a single photo. Hovering over an icon shows its action.
+
+On iPhone, Duo and iPad, use system tabs for Today, Timeline and Settings. Let the system position the tab bar and reserve its safe area. Do not add a second bottom bar or a sidebar for primary navigation. Timeline and Settings use two columns when the window is at least 760 points wide and 500 points tall. Smaller windows show details in a navigation stack. Keep the selected settings category when resizing. If the user has not chosen a category, the second column shows Language without pushing that page when the window narrows.
 
 Use a menu for the monthly, annual and favorites views of Recap. On Mac, make the heading the menu instead of reserving a row for a picker. Keep month labels and statistics inset, but let the Favorites photo track extend to the window edges. On Mac, Command-R updates Today from the source or reloads local records in Timeline. It does neither in Settings.
 
@@ -71,7 +77,9 @@ Keep one month/year switch in Calendar. The calendar summary opens the selected 
 
 Today fills the window with the photograph. Start each launch and new window with the drawer closed. Keep its state while switching pages or resizing that window. Show the title and actual source date when closed. On mobile, include the region. Show the original Quick Fact only when the source matches the photo, region and date. On Mac, show up to three lines when closed. On mobile, fit the full Quick Fact. If space runs out, keep the handle fixed and let the summary scroll. When open, put the main actions before the credit, full Quick Fact, story and historical photos. Keep the handle accessible when a short window makes the heading scroll with the story. Support a click or tap, dragging, keyboard activation and VoiceOver.
 
-On mobile, saving or sharing a photo uses the preview crop. Set Wallpaper sends the selected photo, date and region to Shortcuts. The shortcut uses its own framing settings. Daybreak cannot confirm the final wallpaper.
+On mobile, Preview and Share opens the photo currently in the full-screen viewer. Drag or use the focus menu to adjust the crop. Saving and sharing use the preview crop. Undated favorites can be exported but cannot be sent to Shortcuts for wallpaper changes. VoiceOver actions support zoom, paging and showing or hiding controls.
+
+The wallpaper button opens the setup guide until the shortcut is configured. It then passes the photo ID, source date and market to Shortcuts. The shortcut uses its own framing settings. A request to run the shortcut does not confirm a wallpaper change. Successful saves and accepted requests show dismissible messages without requiring confirmation.
 
 Keep the mobile glass Today title fixed. Use native toolbar actions for status and refresh. Follow the system toolbar axis where supported. Start with the mobile drawer closed. Expand the drawer along the bottom in narrow windows or on the left in wide windows. Keep controls clear of system bars and scroll indicators. Use one layer of system glass and an opaque fallback for reduced transparency or increased contrast. Preserve Dynamic Type, reduced motion, cached content, offline recovery, sources and history. About uses a cached author portrait when available. Otherwise it loads the public GitHub profile photo, then tries the repository portrait via the GitHub API or jsDelivr. If all sources fail, show initials and allow a retry on mobile. Do not bundle the portrait.
 

@@ -4,6 +4,19 @@
 
 This changelog consolidates development records. Test and build entries reflect evidence recorded on the dates shown; they do not establish that later edits or every device scenario were verified.
 
+## Unreleased
+
+## 2.1.0 — 2026-12-22
+
+- iPhone, Duo and iPad now use system tabs. Settings keeps the selected category when the window changes between one and two columns. Timeline keeps Search visible and groups date, region and link actions under More Actions.
+- Open Preview and Share from a full-screen photo. VoiceOver supports zoom and paging, and a menu lets you adjust crop focus. Saving a photo or requesting a shortcut no longer requires dismissing a confirmation. Widgets indicate unavailable thumbnails.
+
+- Mac Settings and About now open separately. Settings remembers the last pane. Use General to choose which icons appear in the Dock and menu bar. The menu bar panel returns to your last browsing position.
+- Mac supports narrower windows. Use the arrow keys to select a Gallery photo and Space to preview it. The Photo menu acts on the current selection.
+
+- Mac keeps your place in Timeline when you switch pages. Calendar, Gallery, Recap and region controls now appear in the Timeline header. Search stays in the window toolbar. Both apps reuse unchanged results and release cached images under memory pressure.
+- Folder sync batches changes and skips repeat publications when only the fetch time changes. Large local histories upgrade to index v4. Older versions cannot open that local index. Devices using the same folder can update separately.
+
 ## 2.0.1 — 2026-12-21
 
 - Today shows the current photo before older thumbnails finish downloading. On Mac, Timeline reuses unchanged gallery and calendar results. Annual statistics load when you open Recap. Both apps limit the memory used by decoded photos.

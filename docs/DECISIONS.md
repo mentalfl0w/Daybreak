@@ -2,6 +2,20 @@
 
 ## Accepted decisions
 
+### Mac windows and commands
+
+Settings and About open in separate windows to preserve browsing state. The selected settings pane and menu bar preference stay on this Mac. Opening Settings does not navigate to Today. Confirm automatic overwrite in Settings. Manual wallpaper changes and enabling daily updates still use the main window’s preflight and consent flow. Photo commands use only actions from the focused window to avoid targeting the wrong photo.
+
+### Sync history and navigation
+
+A new fetch time alone does not publish metadata, wallpaper or story changes. Operations and conflict resolution retain the original timestamps. Local increments commit as a batch. The folder scan verifies published records. Only missing or damaged records need repair. A pass that cannot verify the repair stops before merging.
+
+Local index v3 upgrades to v4 on a write when either local operations or accepted IDs reach 128 entries. Lossless blocks preserve sequences, removals and publication progress. Reads validate sizes and checksums and use the existing backup recovery path. Older apps cannot open v4 directly. The folder protocol is unchanged, so other devices can upgrade independently.
+
+On Mac, Timeline retains its view structure after the first visit. Leaving Timeline suspends image tasks but keeps displayed gallery thumbnails for one second. Returning rechecks local files. Today reuses the current photo when the drawer is collapsed. Leaving an expanded drawer releases the reader and its history artwork. Hidden pages do not provide photo menu commands. The cache budget applies to reusable decoded images, not visible images or wallpaper files.
+
+On Mac, the Timeline header hosts its view selector and local actions so the window toolbar does not have to reposition them on each page switch. The toolbar keeps the main navigation and native search. Filters move to a second row when space is limited.
+
 ### Local reads and daily refresh
 
 The repository can reuse sorted records until the index changes. Each read still checks the relevant files. Cleanup checks current desktops and active writes again instead of relying on a screen snapshot. Daily photo records and stories share a write when possible. A conflict in one does not prevent saving the other. Today can display the current photo before older thumbnails arrive. The index and sync formats do not change.
@@ -20,6 +34,8 @@ Production SwiftUI surfaces keep photography content, safe interaction bounds, o
 Calendar and Gallery group photos by source dates, not download dates. The Calendar summary counts days with favorites, not unique photos. Keep coverage visible in Recap and put its calculation details behind a disclosure control. Photo tracks may extend behind system bars, but text and controls stay in the safe area.
 
 ### Window state and local records
+
+iPhone, Duo and iPad use one system tab bar. Keeping the same navigation container across window sizes avoids rebuilding pages and estimating bottom bar height. Both Settings layouts use the same window-local category selection. The crop preview opens after the viewer closes and keeps the displayed file protected throughout the transition. When only a thumbnail is shown, the preview identifies the limited export resolution.
 
 Each mobile window owns its preview and Shortcuts handoff across layout changes. Only an explicit request in the preview can start a handoff when that preview closes. Crop settings apply to file export, not to the shortcut. The Mac storage and recap views read the same repository independently. Storage does not calculate recaps. Cleanup must still check protection for the current desktop and active writes.
 
