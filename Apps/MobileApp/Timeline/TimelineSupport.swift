@@ -17,6 +17,9 @@ protocol TimelineDataStore: AnyObject {
     /// snapshot without polling.
     var dataRevision: Int { get }
 
+    /// Cache trims can also originate from a lease release outside MobileStore.
+    var timelineEvictionRevision: UInt64 { get async }
+
     /// Persists the selected content market and starts its refresh.
     func setSelectedMarket(_ market: Market) async
 

@@ -4,20 +4,11 @@ import SwiftUI
 // MARK: - Layout
 
 enum TimelineLayout {
-    /// A split is only useful when the window has room for a readable calendar
-    /// plus a detail column. Landscape phones stay single-column even though
-    /// their width can be large.
-    static func isWide(_ size: CGSize) -> Bool {
-        // Covers iPad windows and Duo unfolded windows while keeping a
-        // landscape phone (large width, short height) single-column and
-        // leaving at least 380 pt for the detail pane.
-        size.width >= 760 && size.height >= 500
-    }
     static func detailNavigationPath(
         for route: TimelineDetailRoute,
         in size: CGSize
     ) -> [TimelineDetailRoute] {
-        isWide(size) ? [] : [route]
+        MobileSplitLayout.fits(size) ? [] : [route]
     }
 
     /// Width of the calendar/gallery column in the split layout. A fixed
@@ -38,8 +29,11 @@ struct TimelineThumbnailView: View {
     let wallpaperID: WallpaperID?
     var maxPixelSize: CGFloat = 240
     var showsPlaceholder = true
+    var allowNonTimelineSection = false
 
     @Environment(TimelineModel.self) private var model
+    @Environment(MobileNavigationState.self) private var navigation
+    @Environment(\.scenePhase) private var scenePhase
     @State private var image: TimelineDecodedImage?
     @State private var displayedIdentity: String?
     @State private var loadedKey: String?
@@ -67,7 +61,9 @@ struct TimelineThumbnailView: View {
                 }
             }
             .clipped()
-            .task(id: taskID) {
+            .task(id: "\(taskID)-\(allowNonTimelineSection || navigation.selectedSection == .timeline)-\(scenePhase == .active)") {
+                guard (allowNonTimelineSection || navigation.selectedSection == .timeline),
+                      scenePhase == .active else { return }
                 await load()
             }
             .accessibilityHidden(true)

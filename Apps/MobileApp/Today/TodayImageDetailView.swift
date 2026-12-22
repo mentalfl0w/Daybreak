@@ -28,7 +28,6 @@ struct TodayImageDetailView: View {
 
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.wideShellTabBarClearance) private var tabBarClearance
     @AccessibilityFocusState private var heroFocused: Bool
     @FocusState private var heroKeyboardFocused: Bool
 
@@ -37,7 +36,6 @@ struct TodayImageDetailView: View {
             // Keep room for the photograph beside a readable column, even
             // when folding or a window resize changes the available width.
             let isWideLayout = geometry.size.width >= (dynamicTypeSize.isAccessibilitySize ? 820 : 600)
-            let bottomClearance = tabBarClearance
             let drawer = TodayImageDetailDrawer(
                 content: currentContent,
                 store: store,
@@ -55,7 +53,6 @@ struct TodayImageDetailView: View {
                 readingAnchor: readingAnchor,
                 isExpanded: $isDetailsExpanded,
                 availableSize: geometry.size,
-                wideShellTabBarClearance: tabBarClearance,
                 isWideLayout: isWideLayout
             )
 
@@ -94,7 +91,7 @@ struct TodayImageDetailView: View {
             .overlay(alignment: isWideLayout ? .bottomLeading : .bottom) {
                 drawer
                     .padding(.horizontal, 16)
-                    .padding(.bottom, bottomClearance + floatingBottomInset)
+                    .padding(.bottom, floatingBottomInset)
             }
         }
         .onChange(of: focusRestoreToken) { _, _ in
@@ -175,7 +172,6 @@ private struct TodayImageDetailDrawer: View {
     @Binding var readingAnchor: String?
     @Binding var isExpanded: Bool
     let availableSize: CGSize
-    let wideShellTabBarClearance: CGFloat
     let isWideLayout: Bool
 
     @Environment(\.locale) private var locale
@@ -201,7 +197,7 @@ private struct TodayImageDetailDrawer: View {
     private var panelBottomInset: CGFloat { 12 }
 
     private var maximumHeight: CGFloat {
-        max(0, availableSize.height - 12 - floatingBottomInset - wideShellTabBarClearance)
+        max(0, availableSize.height - 12 - floatingBottomInset)
     }
 
     private var heights: TodayDrawerHeights {
@@ -419,6 +415,21 @@ struct MobileTodayDrawerViewport<Header: View, Summary: View, Details: View>: Vi
     }
 }
 
+struct TodayToolbarTitle: View {
+    var body: some View {
+        Text("今日")
+            .font(.title2.bold())
+            .lineLimit(1)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            // A side toolbar can propose an icon-sized slot. Size the entire
+            // capsule, including its padding, from the localized title.
+            .fixedSize()
+            .background { TodayGlassSurface(shape: Capsule()) }
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
 @MainActor
 struct TodayImageDetailToolbar: ToolbarContent {
     let isStatusEnabled: Bool
@@ -439,14 +450,7 @@ struct TodayImageDetailToolbar: ToolbarContent {
 
     private var title: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Text("今日")
-                .font(.title2.bold())
-                .lineLimit(1)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 44)
-                .fixedSize(horizontal: true, vertical: false)
-                .background { TodayGlassSurface(shape: Capsule()) }
-                .accessibilityAddTraits(.isHeader)
+            TodayToolbarTitle()
         }
         .sharedBackgroundVisibility(.hidden)
     }

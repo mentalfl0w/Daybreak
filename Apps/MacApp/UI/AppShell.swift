@@ -2,13 +2,17 @@ import AppKit
 import SwiftUI
 import DaybreakCore
 
+extension EnvironmentValues {
+    @Entry var daybreakLibraryActive = true
+}
+
 enum AppPendingAction: Equatable {
     case applyWallpaper
     case enableAutoSync
 }
 
 enum AppSection: String, CaseIterable, Identifiable {
-    case today, library, settings
+    case today, library
     var id: Self { self }
     /// Resolved explicitly because AppKit controls sit outside SwiftUI's
     /// localized-string environment.
@@ -16,14 +20,12 @@ enum AppSection: String, CaseIterable, Identifiable {
         switch self {
         case .today: String(localized: LocalizedStringResource("今日", locale: locale))
         case .library: String(localized: LocalizedStringResource("时光", locale: locale))
-        case .settings: String(localized: LocalizedStringResource("设置", locale: locale))
         }
     }
     var icon: String {
         switch self {
         case .today: "sun.horizon"
         case .library: "calendar"
-        case .settings: "gearshape"
         }
     }
 }
@@ -32,15 +34,13 @@ struct AppShell: View {
     let model: AppModel
     @Binding var selection: AppSection?
     @Binding var pendingAction: AppPendingAction?
-    /// The Settings page owns its tab selection one level above the page, so
-    /// commands and cross-page entry points can target a specific tab even
-    /// when Settings is already the visible section.
     @Binding var settingsSection: SettingsSection
+    let storageRevision: Int
+    @Environment(\.openSettings) private var openSettings
     @Binding var libraryMode: LibraryBrowseMode
     @Binding var pendingWidgetDestination: DaybreakWidgetDestination?
     @State private var library: LibraryModel?
     @State private var recap: RecapScreenModel?
-    @State private var storage: StorageScreenModel?
     @State private var pendingHistoryPhoto: MemoryGalleryItem?
     @State private var pendingFavoritePhoto: WallpaperID?
     @State private var pendingFullPhoto: DaybreakWidgetDestination?
@@ -60,7 +60,8 @@ struct AppShell: View {
     @State private var libraryRecapDetailPresented = false
     @State private var libraryRecapItems: [MemoryGalleryItem]?
     @State private var returnsToToday = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hasVisitedLibrary = false
+    @State private var hasVisitedToday = false
     @Environment(\.locale) private var locale
 
     private var currentSection: AppSection { selection ?? .today }
@@ -177,32 +178,32 @@ struct AppShell: View {
 
     private var sectionPages: some View {
         ZStack {
-            page(for: currentSection)
-                .id(currentSection)
-                .transition(.opacity)
+            if hasVisitedLibrary || currentSection == .library {
+                libraryPage
+                    .opacity(currentSection == .library ? 1 : 0)
+                    .allowsHitTesting(currentSection == .library)
+                    .accessibilityHidden(currentSection != .library)
+            }
+            // The collapsed photo shares the model's hero image. Don't retain
+            // an expanded drawer with its scroll view and history artwork.
+            if currentSection == .today || (hasVisitedToday && !isTodayDrawerExpanded && model.heroImage != nil) {
+                todayPage
+                    .opacity(currentSection == .today ? 1 : 0)
+                    .allowsHitTesting(currentSection == .today)
+                    .accessibilityHidden(currentSection != .today)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(
-            reduceMotion ? nil : .easeInOut(duration: 0.22),
-            value: currentSection
-        )
-    }
-
-    @ViewBuilder
-    private func page(for section: AppSection) -> some View {
-        switch section {
-        case .today:
-            todayPage
-        case .library:
-            libraryPage
-        case .settings:
-            settingsPage
+        .onChange(of: currentSection, initial: true) { _, section in
+            if section == .library { hasVisitedLibrary = true }
+            if section == .today { hasVisitedToday = true }
         }
     }
 
     private var todayPage: some View {
         TodayView(
             model: model,
+            isActive: currentSection == .today,
             library: library,
             isInformationPanelExpanded: $isTodayDrawerExpanded,
             readingAnchor: $todayReadingAnchor,
@@ -236,8 +237,8 @@ struct AppShell: View {
                 selection = .library
             }
         )
-            .task(id: pendingAction) {
-                guard let action = pendingAction else { return }
+            .task(id: currentSection == .today ? pendingAction : nil) {
+                guard currentSection == .today, let action = pendingAction else { return }
                 pendingAction = nil
                 switch action {
                 case .applyWallpaper: model.beginApplyWallpaper()
@@ -247,10 +248,11 @@ struct AppShell: View {
     }
 
     var body: some View {
-        NavigationStack {
-            sectionPages
-                .modifier(WindowToolbarBackdrop(isToday: currentSection == .today))
-        }
+        // Sections replace one another; there is no push path to reconcile.
+        // Let the window host the toolbar directly.
+        sectionPages
+        .modifier(WindowSectionToolbar(section: currentSection, model: model, library: library))
+        .focusedSceneValue(\.mainSection, currentSection)
         .toolbar {
             if currentSection == .library && returnsToToday {
                 ToolbarItem(placement: .navigation) {
@@ -303,19 +305,6 @@ struct AppShell: View {
                     }
                 }
             )
-            storage = StorageScreenModel(
-                repository: service.repository,
-                currentWallpaperProtection: model.currentWallpaperProtection,
-                notifyWidgetDataChanged: { [model] clearThumbnails in
-                    model.noteWidgetSnapshotChange(clearThumbnails: clearThumbnails)
-                },
-                repositoryDidChange: { [selection = $selection, library, recap] in
-                    // A cleanup can finish after the user has returned to Timeline.
-                    guard selection.wrappedValue == .library else { return }
-                    await library?.reload()
-                    await recap?.reload(using: library?.snapshot)
-                }
-            )
             if let item = pendingHistoryPhoto, let key = item.occurrenceID {
                 pendingHistoryPhoto = nil
                 await library?.reveal(key: key, wallpaperID: item.wallpaperID)
@@ -342,19 +331,10 @@ struct AppShell: View {
             library?.updateMarket(market)
         }
         .onChange(of: model.syncDataRevision) { _, _ in
-            // Folder sync imported records, favorites, pins or verified assets
-            // in the background. Refresh the visible repository-backed page;
-            // the other page reloads when it next appears.
             model.noteWidgetSnapshotChange()
-            Task {
-                if selection == .library {
-                    await library?.reload()
-                    await recap?.reload(using: library?.snapshot)
-                } else if selection == .settings, settingsSection == .storage {
-                    await storage?.reload()
-                }
-            }
+            reloadVisibleLibrary()
         }
+        .onChange(of: storageRevision) { reloadVisibleLibrary() }
         .onChange(of: locale) { _, _ in
             // Model-generated feedback is resolved when it is produced. Clear
             // transient action copy and re-run the existing local read paths so
@@ -362,25 +342,17 @@ struct AppShell: View {
             // selected interface language instead of keeping the old language.
             model.interfaceLanguageDidChange()
             recap?.dismissActionFeedback()
-            storage?.dismissActionFeedback()
             library?.dismissMessages()
-            Task {
-                if selection == .library {
-                    await library?.reload()
-                    await recap?.reload(using: library?.snapshot)
-                } else if selection == .settings, settingsSection == .storage {
-                    await storage?.reload()
-                }
-            }
+            reloadVisibleLibrary()
         }
     }
 
-    /// Settings lives in the main window, so consent actions only switch the
-    /// current page back to Today. `TodayView` observes `pendingAction` and
-    /// starts the preflight there; no second window is opened.
-    private func goToToday(_ action: AppPendingAction? = nil) {
-        selection = .today
-        pendingAction = action
+    private func reloadVisibleLibrary() {
+        guard currentSection == .library else { return }
+        Task {
+            await library?.reload()
+            await recap?.reload(using: library?.snapshot, includeYear: libraryMode == .recap)
+        }
     }
 
 
@@ -415,6 +387,7 @@ struct AppShell: View {
                 model: library,
                 recap: recap,
                 appModel: model,
+                isActive: currentSection == .library,
                 favoritePhoto: $pendingFavoritePhoto,
                 pendingFullPhoto: $pendingFullPhoto,
                 pendingRecapDetail: $pendingRecapDetail,
@@ -445,28 +418,15 @@ struct AppShell: View {
                 onOpenDestination: openWidgetDestination,
                 onOpenSyncSettings: {
                     settingsSection = .sync
-                    selection = .settings
+                    openSettings()
                 },
-                mode: Binding(
-                    get: { libraryMode },
-                    set: { libraryMode = $0 }
-                )
+                mode: $libraryMode
             )
         } else {
             localDataState
         }
     }
 
-    private var settingsPage: some View {
-        SettingsView(
-            model: model,
-            storage: storage,
-            section: $settingsSection,
-            onApply: { goToToday(.applyWallpaper) },
-            onEnableAutoSync: { goToToday(.enableAutoSync) },
-            onOpen: { goToToday() }
-        )
-    }
 }
 
 // MARK: - Section tabs
@@ -590,20 +550,84 @@ struct IconSegmentedControl<Selection: Hashable>: NSViewRepresentable {
     }
 }
 
-/// The Today photograph extends behind the transparent toolbar; page controls
-/// stay in the safe content area and the drawer scrolls independently.
-private struct WindowToolbarBackdrop: ViewModifier {
-    let isToday: Bool
+/// Keep a single window title owner when switching between retained pages.
+/// The title remains available to the Window menu even when backed by glass.
+private struct WindowSectionToolbar: ViewModifier {
+    let section: AppSection
+    let model: AppModel
+    let library: LibraryModel?
+    @Environment(\.locale) private var locale
+
+    private var isToday: Bool { section == .today }
+
+    // Only replace the title over a photograph. The system title can yield
+    // space to search without pushing the section tabs out of narrow windows.
+    private var replacedTitle: ToolbarDefaultItemKind? {
+        if #available(macOS 15, *), isToday, model.payload != nil { return .title }
+        return nil
+    }
+
+    private var subtitle: String {
+        if !isToday { return library?.windowSubtitle(in: locale) ?? "" }
+        let market = model.marketChoice.displayName(in: locale)
+        return model.payload == nil ? "\(market) · \(model.statusTitle)" : market
+    }
+
+    func body(content: Content) -> some View {
+        let title = Text(section.title(in: locale))
+        let detail = Text(subtitle)
+        windowBackground(content)
+            .navigationTitle(title)
+            .navigationSubtitle(detail)
+            .toolbar(removing: replacedTitle)
+            .toolbar {
+                if replacedTitle != nil {
+                    let heading = VStack(alignment: .leading, spacing: 0) {
+                        title.font(.headline)
+                        detail.font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                    if #available(macOS 26, *) {
+                        ToolbarItem(placement: .navigation) { heading }
+                            .sharedBackgroundVisibility(.visible)
+                    } else {
+                        ToolbarItem(placement: .navigation) {
+                            PhotoInformationSurface { heading.padding(.vertical, 2) }
+                        }
+                    }
+                }
+                if isToday {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            model.refreshNow()
+                        } label: {
+                            if model.isRefreshing {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .accessibilityLabel("正在刷新")
+                            } else {
+                                Label("刷新", systemImage: "arrow.clockwise")
+                            }
+                        }
+                        .disabled(model.isRefreshing)
+                        .help("重新获取当前地区的今日图片与介绍（⌘R）")
+                    }
+                }
+            }
+    }
 
     @ViewBuilder
-    func body(content: Content) -> some View {
-        if !isToday {
-            content
-        } else if #available(macOS 15.0, *) {
-            content.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+    private func windowBackground(_ content: Content) -> some View {
+        // Keep the same modifier chain across sections. Branching on isToday
+        // here would destroy the retained Timeline, including its scroll state.
+        if #available(macOS 15.0, *) {
+            content.toolbarBackgroundVisibility(isToday ? .hidden : .automatic, for: .windowToolbar)
         } else {
             // macOS 14 cannot replace the title item with a backed heading.
-            content.toolbarBackground(.visible, for: .windowToolbar)
+            content.toolbarBackground(isToday ? .visible : .automatic, for: .windowToolbar)
         }
     }
 }

@@ -81,6 +81,7 @@ private struct LibrarySearchResultGroupView: View {
     let onSelect: () -> Void
 
     @State private var image: NSImage?
+    @Environment(\.daybreakLibraryActive) private var isActive
 
     private var representative: TimelineSearchResult? { group.results.first }
 
@@ -127,8 +128,13 @@ private struct LibrarySearchResultGroupView: View {
         .overlay(alignment: .bottom) {
             Divider()
         }
-        .task(id: group.wallpaperID) {
-            image = await model.searchThumbnail(for: group.wallpaperID)
+        .task(id: "\(group.wallpaperID)|\(isActive)") {
+            guard !Task.isCancelled else { return }
+            image = nil
+            guard isActive else { return }
+            let loaded = await model.searchThumbnail(for: group.wallpaperID)
+            guard !Task.isCancelled else { return }
+            image = loaded
         }
     }
 

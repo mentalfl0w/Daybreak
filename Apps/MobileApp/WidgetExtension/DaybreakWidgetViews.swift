@@ -32,30 +32,12 @@ struct WidgetEditorialPhotoTile: View {
     }
 
     var body: some View {
-        Group {
-            if let data {
-                WidgetImageTile(data: data, symbol: symbol, cornerRadius: isHero ? 18 : 12) {
-                    if isHero {
-                        caption
-                    }
-                }
-            } else {
-                ZStack(alignment: .bottomLeading) {
-                    RoundedRectangle(cornerRadius: isHero ? 18 : 12, style: .continuous)
-                        .fill(WidgetTheme.background)
-                    Image(systemName: symbol)
-                        .font(isHero ? .largeTitle : .title3)
-                        .foregroundStyle(WidgetTheme.accent.opacity(0.85))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if isHero {
-                        caption
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: isHero ? 18 : 12, style: .continuous))
+        WidgetImageTile(data: data, symbol: symbol, cornerRadius: isHero ? 18 : 12) {
+            if isHero {
+                caption
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: accessibilityText))
+        .photoDescription(accessibilityText)
     }
 
     private var caption: some View {
@@ -369,7 +351,7 @@ func widgetTitle(_ title: String?) -> Text {
 }
 
 struct WidgetImageTile<Content: View>: View {
-    let data: Data?
+    private let image: Image?
     let symbol: String
     let cornerRadius: CGFloat
     let content: Content
@@ -380,7 +362,7 @@ struct WidgetImageTile<Content: View>: View {
         cornerRadius: CGFloat = 12,
         @ViewBuilder content: () -> Content
     ) {
-        self.data = data
+        self.image = data.flatMap(widgetPlatformImage)
         self.symbol = symbol
         self.cornerRadius = cornerRadius
         self.content = content()
@@ -389,7 +371,7 @@ struct WidgetImageTile<Content: View>: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .bottomLeading) {
-                imageBackground(data, symbol: symbol, size: geometry.size)
+                imageBackground(image, symbol: symbol, size: geometry.size)
                 LinearGradient(
                     colors: [.clear, .black.opacity(0.86)],
                     startPoint: .center,
@@ -401,6 +383,12 @@ struct WidgetImageTile<Content: View>: View {
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         }
+    }
+
+    func photoDescription(_ description: String) -> some View {
+        accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: description))
+            .accessibilityValue(image == nil ? Text("缩略图不可用") : Text(verbatim: ""))
     }
 }
 
@@ -492,7 +480,7 @@ func emptyState(
     )
 }
 
-private func widgetPlatformImage(_ data: Data) -> Image? {
+func widgetPlatformImage(_ data: Data) -> Image? {
 #if canImport(AppKit)
     guard let image = NSImage(data: data) else { return nil }
     return Image(nsImage: image)
@@ -516,21 +504,29 @@ private func accentCompatibleImage(_ image: Image) -> some View {
 }
 
 @ViewBuilder
-func imageBackground(_ data: Data?, symbol: String, size: CGSize) -> some View {
-    if let data, let image = widgetPlatformImage(data) {
+func imageBackground(_ image: Image?, symbol: String, size: CGSize) -> some View {
+    if let image {
         accentCompatibleImage(image)
             .scaledToFill()
             .frame(width: size.width, height: size.height, alignment: .center)
             .clipped()
     } else {
-        ZStack(alignment: .topTrailing) {
+        ZStack {
             WidgetTheme.background
-            Image(systemName: symbol)
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(WidgetTheme.text.opacity(0.16))
-                .frame(width: min(size.width * 0.45, 132), height: min(size.height * 0.5, 96))
-                .padding(14)
+            ViewThatFits {
+                VStack(spacing: 4) {
+                    Image(systemName: symbol)
+                        .accessibilityHidden(true)
+                    Text("缩略图不可用")
+                        .font(.caption2.weight(.medium))
+                        .multilineTextAlignment(.center)
+                }
+                .padding(6)
+                Image(systemName: "photo.badge.exclamationmark")
+                    .accessibilityLabel("缩略图不可用")
+            }
+            .foregroundStyle(WidgetTheme.text.opacity(0.85))
+            .frame(maxHeight: .infinity, alignment: .top)
         }
         .frame(width: size.width, height: size.height)
     }

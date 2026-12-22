@@ -445,14 +445,14 @@ struct TimelinePresentationTests {
         for width: CGFloat in [759, 760, 761] {
             for height: CGFloat in [499, 500, 501] {
                 let size = CGSize(width: width, height: height)
-                #expect(TimelineLayout.isWide(size) == (width >= 760 && height >= 500))
+                #expect(MobileSplitLayout.fits(size) == (width >= 760 && height >= 500))
             }
         }
-        #expect(!TimelineLayout.isWide(CGSize(width: 759, height: 900)))
-        #expect(!TimelineLayout.isWide(CGSize(width: 844, height: 390)))
-        #expect(!TimelineLayout.isWide(CGSize(width: 1024, height: 499)))
-        #expect(TimelineLayout.isWide(CGSize(width: 760, height: 500)))
-        #expect(TimelineLayout.isWide(CGSize(width: 1024, height: 768)))
+        #expect(!MobileSplitLayout.fits(CGSize(width: 759, height: 900)))
+        #expect(!MobileSplitLayout.fits(CGSize(width: 844, height: 390)))
+        #expect(!MobileSplitLayout.fits(CGSize(width: 1024, height: 499)))
+        #expect(MobileSplitLayout.fits(CGSize(width: 760, height: 500)))
+        #expect(MobileSplitLayout.fits(CGSize(width: 1024, height: 768)))
     }
     @Test("Occurrence detail navigation follows the measured Timeline layout")
     func occurrenceDetailPathUsesTimelineLayout() {
@@ -514,13 +514,26 @@ struct TimelinePresentationTests {
 
 // MARK: - Model
 
+private final class TimelineTestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Date
+
+    init(_ value: Date) { self.value = value }
+    func now() -> Date { lock.withLock { value } }
+    func advance(by interval: TimeInterval) {
+        lock.withLock { value = value.addingTimeInterval(interval) }
+    }
+}
+
 @MainActor
 private final class TimelineFakeStore: TimelineDataStore {
     var selectedMarket: Market = .zhCN
     var dataRevision = 0
+    var timelineEvictionRevision: UInt64 = 0
     var snapshot: RepositorySnapshot
     var failEnsure = false
     private(set) var ensureCalls: [AssetKind] = []
+    private(set) var snapshotCalls = 0
 
     init(snapshot: RepositorySnapshot) {
         self.snapshot = snapshot
@@ -532,7 +545,8 @@ private final class TimelineFakeStore: TimelineDataStore {
     }
 
     func timelineSnapshot() async throws -> RepositorySnapshot {
-        snapshot
+        snapshotCalls += 1
+        return snapshot
     }
 
     func timelineAssetURL(kind: AssetKind, wallpaperID: WallpaperID) async -> URL? {
@@ -599,6 +613,78 @@ private final class TimelineFakeStore: TimelineDataStore {
 @Suite("Timeline model navigation")
 @MainActor
 struct TimelineModelTests {
+    @Test("Revisits reuse a current snapshot but revalidate images and later revisions")
+    func revisitSynchronization() async {
+        let store = TimelineFakeStore(snapshot: timelineSnapshot())
+        let model = TimelineModel(store: store, now: timelineNow)
+        await model.synchronize()
+        let selected = model.detail?.key
+        let imageRevision = model.imageRevision
+
+        await model.synchronize(refreshImages: true)
+        #expect(store.snapshotCalls == 1)
+        #expect(model.imageRevision != imageRevision)
+        #expect(model.detail?.key == selected)
+
+        let image = WallpaperID(source: .bing, sourceImageID: "B")
+        store.replaceSnapshot(favorites: [image])
+        store.dataRevision += 1
+        await model.synchronize()
+        #expect(store.snapshotCalls == 2)
+        #expect(model.isFavorite(image))
+        #expect(model.detail?.key == selected)
+
+        store.selectedMarket = .enUS
+        await model.synchronize()
+        #expect(store.snapshotCalls == 3)
+        #expect(model.market == .enUS)
+    }
+
+    @Test("Revisit drops an evicted original without a content change")
+    func revisitAfterEviction() async {
+        let store = TimelineFakeStore(snapshot: timelineSnapshot())
+        let id = WallpaperID(source: .bing, sourceImageID: "B")
+        store.replaceSnapshot(assets: [CachedImageAsset(
+            wallpaperID: id, kind: .original, relativePath: "b.jpg",
+            byteCount: 100, lastAccessedAt: Date(timeIntervalSince1970: 1)
+        )])
+        let model = TimelineModel(store: store, now: timelineNow)
+        await model.synchronize()
+        #expect(model.detail?.hasOriginal == true)
+        store.replaceSnapshot(assets: [])
+        store.timelineEvictionRevision += 1
+        await model.synchronize(refreshImages: true)
+        #expect(model.detail?.hasOriginal == false)
+    }
+
+    @Test("Revisit checks the market-local day even without a revision")
+    func revisitAfterDayChange() async {
+        let store = TimelineFakeStore(snapshot: timelineSnapshot())
+        let clock = TimelineTestClock(timelineNow())
+        let model = TimelineModel(store: store, now: { clock.now() })
+        await model.synchronize()
+        let selected = model.detail?.key
+
+        clock.advance(by: 24 * 60 * 60)
+        await model.synchronize()
+        #expect(store.snapshotCalls == 2)
+        #expect(model.asOf == timelineDate(2026, 11, 26))
+        #expect(model.detail?.key == selected)
+    }
+
+    @Test("Explicit refresh reads changes even when the revision is unchanged")
+    func explicitRefreshWithoutRevision() async {
+        let store = TimelineFakeStore(snapshot: timelineSnapshot())
+        let model = TimelineModel(store: store, now: timelineNow)
+        await model.load()
+        let image = WallpaperID(source: .bing, sourceImageID: "B")
+        store.replaceSnapshot(favorites: [image])
+
+        await model.refresh()
+        #expect(store.snapshotCalls == 2)
+        #expect(model.isFavorite(image))
+    }
+
     @Test("Asset-only refresh preserves search and favorite changes invalidate it")
     func searchRefreshDependencies() async throws {
         let id = WallpaperID(source: .bing, sourceImageID: "B")

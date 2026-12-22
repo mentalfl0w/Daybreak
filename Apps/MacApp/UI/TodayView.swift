@@ -24,6 +24,31 @@ struct MacTodayPhotoButton: View {
     }
 }
 
+struct PhotoInformationSurface<Content: View>: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        if #available(macOS 26.0, *), !reduceTransparency, colorSchemeContrast != .increased {
+            content.glassEffect(.regular, in: shape)
+        } else if reduceTransparency || colorSchemeContrast == .increased {
+            content
+                .background(Color(nsColor: .controlBackgroundColor), in: shape)
+                .overlay {
+                    shape.strokeBorder(Color.primary.opacity(0.24), lineWidth: 1)
+                }
+        } else {
+            content
+                .background(.regularMaterial, in: shape)
+                .overlay {
+                    shape.strokeBorder(Color.primary.opacity(0.16), lineWidth: 1)
+                }
+        }
+    }
+}
+
 /// Today keeps the source photograph primary and fills the available content
 /// viewport with a cropped panorama. Wide windows place its metadata and
 /// controls in a left-side floating panel; compact windows move that panel
@@ -33,6 +58,7 @@ struct MacTodayPhotoButton: View {
 /// panel fully opaque or suppress its collapse animation.
 struct TodayView: View {
     let model: AppModel
+    let isActive: Bool
     var library: LibraryModel? = nil
     @Binding var isInformationPanelExpanded: Bool
     @Binding var readingAnchor: String?
@@ -52,9 +78,13 @@ struct TodayView: View {
     @GestureState private var informationPanelDragOffset: CGFloat = 0
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var suppressesPhotoActivity: Bool {
+        !isActive || overwriteCandidate != nil || isShowingStatusDetails
+            || model.isPreparingConsent || model.pendingWallpaperConfirmation != nil
+            || model.isApplyingWallpaper
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -62,7 +92,7 @@ struct TodayView: View {
 
             Group {
                 if let payload = model.payload {
-                    photoFirstContent(payload)
+                    photoStage(payload)
                 } else if isLoadingWithoutContent {
                     loadingState
                 } else {
@@ -70,21 +100,19 @@ struct TodayView: View {
                 }
             }
         }
-        .navigationTitle("今日")
-        .navigationSubtitle(Text(subtitle))
-        .toolbar(removing: replacedTitle)
-        .toolbar { toolbarContent }
+        .disabled(!isActive)
+        .focusedSceneValue(\.todayPhotoActions, isActive ? todayPhotoActions : nil)
         .daybreakActivity(
             occurrence: model.payload?.occurrence,
-            active: viewedPhoto == nil && !model.isPreparingConsent
-                && model.pendingWallpaperConfirmation == nil && !model.isApplyingWallpaper
-                && overwriteCandidate == nil && !isShowingStatusDetails
+            active: viewedPhoto == nil && !suppressesPhotoActivity
         )
         .photoViewerOverlay(item: $viewedPhoto, onDismiss: {
             openingImage = nil
             viewedPayload = nil
-            photoFocused = true
-            photoAccessibilityFocused = true
+            if isActive {
+                photoFocused = true
+                photoAccessibilityFocused = true
+            }
         }) { item, close in
             FullPhotoViewer(
                 items: [item],
@@ -111,10 +139,19 @@ struct TodayView: View {
                 onClose: close,
                 initialImage: openingImage
             )
+            .environment(\.daybreakActivitySuppressed, suppressesPhotoActivity)
         }
-        .task { model.start() }
-        .task(id: historyTaskIdentity) {
+        .task(id: isActive ? historyTaskIdentity : nil) {
+            guard isActive else { return }
             await loadHistoryItems()
+        }
+        .onChange(of: isActive) { _, active in
+            guard !active else { return }
+            photoFocused = false
+            photoAccessibilityFocused = false
+            isShowingStatusDetails = false
+            overwriteCandidate = nil
+            viewedPhoto = nil
         }
         .onChange(of: model.payload?.key) { _, _ in
             isShowingStatusDetails = false
@@ -139,10 +176,53 @@ struct TodayView: View {
                 "\(block.displayName)\n\n\(block.reason)\n\n当前壁纸：\(block.observedImageURL?.lastPathComponent ?? MacLocalizedString.resolve("无法读取", locale: WallpaperInterfaceLocale.current))\n将替换为：\(block.desiredImageURL?.lastPathComponent ?? MacLocalizedString.resolve("目标壁纸", locale: WallpaperInterfaceLocale.current))\n\n仅修改当前可访问的桌面；如果当前壁纸已经变化，写入会被拒绝。"
             )
         }
-        .environment(\.daybreakActivitySuppressed,
-                     overwriteCandidate != nil || isShowingStatusDetails
-                     || model.isPreparingConsent || model.pendingWallpaperConfirmation != nil
-                     || model.isApplyingWallpaper)
+    }
+
+    private var todayPhotoActions: MacPhotoActions? {
+        guard let payload = model.payload, model.heroImage != nil, viewedPhoto == nil else { return nil }
+        let favorite: @MainActor () -> Void = {
+            guard model.payload?.key == payload.key else { return }
+            toggleFavorite(payload.wallpaperID)
+        }
+        let download: @MainActor () -> Void = {
+            guard let current = model.payload, current.key == payload.key,
+                  !current.hasOriginal, !model.isDownloadingOriginal else { return }
+            model.downloadOriginal()
+        }
+        let apply: @MainActor () -> Void = {
+            guard model.payload?.key == payload.key, canApplyWallpaper else { return }
+            model.beginApplyWallpaper()
+        }
+        return MacPhotoActions(
+            preview: {
+                guard let current = model.payload, current.key == payload.key,
+                      let image = model.heroImage else { return }
+                openPhoto(current, image: image)
+            },
+            favorite: library == nil ? nil : favorite,
+            isFavorite: favoriteWallpaperIDs.contains(payload.wallpaperID),
+            download: !payload.hasOriginal && !model.isDownloadingOriginal ? download : nil,
+            apply: canApplyWallpaper ? apply : nil
+        )
+    }
+
+    private var canApplyWallpaper: Bool {
+        model.canApplyWallpaper && !model.isPreparingConsent && !model.displays.isEmpty
+            && model.pendingWallpaperConfirmation == nil
+    }
+
+    private func openPhoto(_ payload: TodayPayload, image: NSImage) {
+        viewedPayload = payload
+        openingImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        viewedPhoto = MemoryGalleryItem(
+            id: payload.key.description,
+            occurrenceID: payload.key,
+            wallpaperID: payload.wallpaperID,
+            dateText: payload.sourceDate.iso8601,
+            title: payload.title,
+            sourceText: LocalePresentation.marketName(for: payload.market, in: locale),
+            isFavorite: favoriteWallpaperIDs.contains(payload.wallpaperID)
+        )
     }
 
     private var overwriteAlertBinding: Binding<Bool> {
@@ -152,64 +232,6 @@ struct TodayView: View {
                 if !newValue { overwriteCandidate = nil }
             }
         )
-    }
-
-    // MARK: Toolbar
-
-    // Keep the window title for the Window menu, replacing only its visual item.
-    private var replacedTitle: ToolbarDefaultItemKind? {
-        if #available(macOS 15.0, *), model.payload != nil { return .title }
-        return nil
-    }
-
-    private var photoHeading: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("今日").font(.headline)
-            Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
-        }
-        .lineLimit(1)
-        .padding(.horizontal, 10)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
-        if replacedTitle != nil {
-            if #available(macOS 26.0, *) {
-                ToolbarItem(placement: .navigation) {
-                    photoHeading
-                }
-                .sharedBackgroundVisibility(.visible)
-            } else {
-                ToolbarItem(placement: .navigation) {
-                    photoInformationSurface { photoHeading.padding(.vertical, 2) }
-                }
-            }
-        }
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button {
-                model.refreshNow()
-            } label: {
-                if model.isRefreshing {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel("正在刷新")
-                } else {
-                    Label("刷新", systemImage: "arrow.clockwise")
-                }
-            }
-            .disabled(model.isRefreshing)
-            .help("重新获取当前地区的今日图片与介绍（⌘R）")
-        }
-    }
-
-    private var subtitle: String {
-        var parts = [model.marketChoice.displayName(in: locale)]
-        if model.payload == nil {
-            parts.append(model.statusTitle)
-        }
-        return parts.joined(separator: " · ")
     }
 
     // MARK: Banner area
@@ -235,16 +257,6 @@ struct TodayView: View {
     }
 
     // MARK: Content
-
-    private func photoFirstContent(_ payload: TodayPayload) -> some View {
-        GeometryReader { geometry in
-            photoStage(
-                image: model.heroImage,
-                payload: payload,
-                height: max(geometry.size.height, 1)
-            )
-        }
-    }
 
     @ViewBuilder
     private func panelContent(for payload: TodayPayload) -> some View {
@@ -345,17 +357,14 @@ struct TodayView: View {
 
     // MARK: Hero
 
-    private func photoStage(
-        image: NSImage?,
-        payload: TodayPayload,
-        height: CGFloat
-    ) -> some View {
+    private func photoStage(_ payload: TodayPayload) -> some View {
         GeometryReader { geometry in
+            let height = max(geometry.size.height, 1)
             let usableHeight = max(0, height - 32)
             let wide = geometry.size.width >= 800 && !dynamicTypeSize.isAccessibilitySize
             let heights = TodayDrawerHeights(
                 summary: max(94, panelSummaryHeight + 56),
-                preferred: wide ? usableHeight : usableHeight * 0.82,
+                preferred: wide ? usableHeight : usableHeight * 0.72,
                 available: usableHeight
             )
             let panelWidth = wide
@@ -363,19 +372,9 @@ struct TodayView: View {
                 : min(max(geometry.size.width - 32, 0), 640)
 
             ZStack(alignment: wide ? .bottomLeading : .bottom) {
-                if let image {
+                if let image = model.heroImage {
                     MacTodayPhotoButton(image: image) {
-                        viewedPayload = payload
-                        openingImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-                        viewedPhoto = MemoryGalleryItem(
-                            id: payload.key.description,
-                            occurrenceID: payload.key,
-                            wallpaperID: payload.wallpaperID,
-                            dateText: payload.sourceDate.iso8601,
-                            title: payload.title,
-                            sourceText: LocalePresentation.marketName(for: payload.market, in: locale),
-                            isFavorite: favoriteWallpaperIDs.contains(payload.wallpaperID)
-                        )
+                        openPhoto(payload, image: image)
                     }
                     .focused($photoFocused)
                     .accessibilityFocused($photoAccessibilityFocused)
@@ -395,8 +394,6 @@ struct TodayView: View {
                     .padding(14)
             }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: height)
     }
 
     private func photoInformationPanel(for payload: TodayPayload, heights: TodayDrawerHeights) -> some View {
@@ -407,7 +404,7 @@ struct TodayView: View {
                                       preferred: chromeHeight + panelBodyHeight,
                                       available: heights.expanded)
         let height = stops.height(isExpanded: isInformationPanelExpanded, translation: informationPanelDragOffset)
-        return photoInformationSurface {
+        return PhotoInformationSurface {
             VStack(alignment: .leading, spacing: 8) {
                 Button { settleInformationPanel(to: !isInformationPanelExpanded) } label: {
                     Capsule()
@@ -502,29 +499,6 @@ struct TodayView: View {
                 TodaySourceQuickFactView(text: fact, compact: true)
                     .padding(.top, 4)
             }
-        }
-    }
-
-    @ViewBuilder
-    private func photoInformationSurface<Content: View>(
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        if #available(macOS 26.0, *), !reduceTransparency, colorSchemeContrast != .increased {
-            content()
-                .glassEffect(.regular, in: shape)
-        } else if reduceTransparency || colorSchemeContrast == .increased {
-            content()
-                .background(Color(nsColor: .controlBackgroundColor), in: shape)
-                .overlay {
-                    shape.strokeBorder(Color.primary.opacity(0.24), lineWidth: 1)
-                }
-        } else {
-            content()
-                .background(.regularMaterial, in: shape)
-                .overlay {
-                    shape.strokeBorder(Color.primary.opacity(0.16), lineWidth: 1)
-                }
         }
     }
 
@@ -659,17 +633,16 @@ struct TodayView: View {
 
     private var applyWallpaperButton: some View {
         Button(action: model.beginApplyWallpaper) {
-            Label("设为壁纸…", systemImage: "photo.on.rectangle")
+            Label {
+                Text("设为壁纸…")
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "photo.on.rectangle")
+            }
         }
         .modifier(TodayPrimaryActionStyle())
         .controlSize(.regular)
-        .fixedSize()
-        .disabled(
-            !model.canApplyWallpaper
-                || model.isPreparingConsent
-                || model.displays.isEmpty
-                || model.pendingWallpaperConfirmation != nil
-        )
+        .disabled(!canApplyWallpaper)
         .help("打开一次确认并应用到当前桌面")
     }
 
@@ -684,7 +657,7 @@ struct TodayView: View {
             }
             .font(.caption)
             .foregroundStyle(.secondary)
-            .fixedSize()
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -699,7 +672,7 @@ struct TodayView: View {
     }
 
     private func sourceDateLabel(for payload: TodayPayload) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        TodayFlowLayout(spacing: 6, rowSpacing: 2) {
             Text(verbatim: historyDateText(for: payload.sourceDate))
                 .font(.caption)
                 .monospacedDigit()
@@ -718,7 +691,12 @@ struct TodayView: View {
         if !payload.hasOriginal {
             HStack(spacing: 8) {
                 Button(action: model.downloadOriginal) {
-                    Label("下载原图", systemImage: "arrow.down.circle")
+                    Label {
+                        Text("下载原图")
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "arrow.down.circle")
+                    }
                 }
                 .modifier(TodaySecondaryActionStyle())
                 .disabled(model.isDownloadingOriginal)
@@ -1352,7 +1330,9 @@ private struct TodayFlowLayout: Layout {
         var leading: CGFloat = 0
 
         for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(.unspecified)
+            let size = subviews[index].sizeThatFits(
+                ProposedViewSize(width: maxWidth, height: nil)
+            )
             if !current.indices.isEmpty, leading + size.width > maxWidth {
                 rows.append(current)
                 current = Row()
@@ -1401,7 +1381,9 @@ private struct TodayFlowLayout: Layout {
             let centerY = y + row.height / 2
 
             for index in row.indices {
-                let size = subviews[index].sizeThatFits(.unspecified)
+                let size = subviews[index].sizeThatFits(
+                    ProposedViewSize(width: bounds.width, height: nil)
+                )
                 subviews[index].place(
                     at: CGPoint(x: leading, y: centerY),
                     anchor: .leading,

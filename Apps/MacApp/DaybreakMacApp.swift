@@ -9,7 +9,8 @@ struct DaybreakMacApp: App {
     @State private var loginItem = LoginItemController()
     @State private var selection: AppSection? = .today
     @State private var pendingAction: AppPendingAction?
-    @State private var settingsSection: SettingsSection = .wallpaper
+    @AppStorage("daybreak.settingsSection") private var settingsSection: SettingsSection = .general
+    @State private var storageRevision = 0
     @State private var libraryMode: LibraryBrowseMode = .gallery
     @State private var pendingWidgetDestination: DaybreakWidgetDestination?
     @AppStorage("daybreak.interfaceLanguage") private var interfaceLanguage = "system"
@@ -25,10 +26,11 @@ struct DaybreakMacApp: App {
                 selection: $selection,
                 pendingAction: $pendingAction,
                 settingsSection: $settingsSection,
+                storageRevision: storageRevision,
                 libraryMode: $libraryMode,
                 pendingWidgetDestination: $pendingWidgetDestination
             )
-            .frame(minWidth: 960, minHeight: 680)
+            .frame(minWidth: 700, minHeight: 600)
             .loginItemConsentSheet(loginItem)
             .environment(\.locale, interfaceLocale)
             .onOpenURL { url in
@@ -56,17 +58,89 @@ struct DaybreakMacApp: App {
             DaybreakCommands(
                 model: model,
                 selection: $selection,
-                pendingAction: $pendingAction,
                 settingsSection: $settingsSection
             )
         }
-        MenuBarExtra("Daybreak", systemImage: "sunrise") {
-            SceneActions(model: model, selection: $selection, pendingAction: $pendingAction)
+        Settings {
+            SettingsWindow(
+                model: model,
+                section: $settingsSection,
+                storageRevision: $storageRevision,
+                onToday: showToday
+            )
+            .environment(\.locale, interfaceLocale)
+        }
+        Window("关于 Daybreak", id: "about") {
+            AboutSettingsPane()
+                .environment(\.locale, interfaceLocale)
+        }
+        .windowResizability(.contentSize)
+        .commandsRemoved()
+        MenuBarExtra("Daybreak", systemImage: "sunrise", isInserted: Binding(
+            get: { model.showsMenuBarIcon },
+            set: { model.menuBarInsertionChanged($0) }
+        )) {
+            SceneActions(model: model, settingsSection: $settingsSection, onToday: showToday)
                 .environment(\.locale, interfaceLocale)
         }
         .menuBarExtraStyle(.window)
     }
 
+    private func showToday(_ action: AppPendingAction?) {
+        selection = .today
+        pendingAction = action
+        MainWindowAccess.shared.presentMainWindow()
+    }
+}
+
+private struct SettingsWindow: View {
+    let model: AppModel
+    @Binding var section: SettingsSection
+    @Binding var storageRevision: Int
+    let onToday: (AppPendingAction?) -> Void
+    @State private var storage: StorageScreenModel?
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        SettingsView(
+            model: model,
+            storage: storage,
+            section: $section,
+            onApply: { onToday(.applyWallpaper) },
+            onEnableAutoSync: { onToday(.enableAutoSync) },
+            onOpen: { onToday(nil) }
+        )
+        .wallpaperConfirmationDialog(model: model, inSettings: true)
+        .onDisappear {
+            if model.pendingWallpaperConfirmation?.action == .automaticOverwrite {
+                model.cancelPendingWallpaperConfirmation()
+            }
+        }
+        .task(id: model.service != nil) {
+            model.start()
+            guard let service = model.service, storage == nil else { return }
+            storage = StorageScreenModel(
+                repository: service.repository,
+                currentWallpaperProtection: model.currentWallpaperProtection,
+                notifyWidgetDataChanged: { [model] clear in
+                    model.noteWidgetSnapshotChange(clearThumbnails: clear)
+                },
+                repositoryDidChange: { [revision = $storageRevision] in
+                    revision.wrappedValue += 1
+                }
+            )
+        }
+        .onChange(of: model.syncDataRevision) { reloadStorageIfVisible() }
+        .onChange(of: locale) {
+            storage?.dismissActionFeedback()
+            reloadStorageIfVisible()
+        }
+    }
+
+    private func reloadStorageIfVisible() {
+        guard section == .storage else { return }
+        Task { await storage?.reload() }
+    }
 }
 
 /// Attaches the startup login-item consent sheet to the main window. The
@@ -215,24 +289,27 @@ extension View {
 
 struct SceneActions: View {
     let model: AppModel
-    @Binding var selection: AppSection?
-    @Binding var pendingAction: AppPendingAction?
+    @Binding var settingsSection: SettingsSection
+    let onToday: (AppPendingAction?) -> Void
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
-    private func openToday(_ action: AppPendingAction? = nil) {
-        selection = .today
-        pendingAction = action
-        MainWindowAccess.shared.presentMainWindow()
+    private func showSettings() {
+        NSApp.activate()
+        openSettings()
     }
 
     var body: some View {
-        MenuBarPanel(model: model,
-                     onApply: { openToday(.applyWallpaper) },
-                     onOpen: { openToday() },
-                     onSettings: {
-                         selection = .settings
-                         MainWindowAccess.shared.presentMainWindow()
-                     })
+        MenuBarPanel(
+            model: model,
+            onApply: { onToday(.applyWallpaper) },
+            onOpen: { MainWindowAccess.shared.presentMainWindow() },
+            onSettings: showSettings,
+            onWallpaperSettings: {
+                settingsSection = .wallpaper
+                showSettings()
+            }
+        )
             .task {
                 // The menu bar scene lives for the whole process and is the
                 // fallback entry point while the Dock icon is hidden. Register
@@ -249,20 +326,22 @@ struct SceneActions: View {
 /// `SceneActions` registers the same action from the menu bar scene; this
 /// earlier registration keeps external reopen events working even when the
 /// menu bar panel has not been opened yet. Invisible and non-interactive.
-private struct MainWindowRegistration: View {
+private struct MainWindowRegistration: NSViewRepresentable {
     @Environment(\.openWindow) private var openWindow
 
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
-            .task {
-                MainWindowAccess.shared.register {
-                    openWindow(id: "main")
-                }
-                MainWindowAccess.shared.raiseRegisteredWindow()
-            }
+    final class Anchor: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { MainWindowAccess.shared.mainWindow = window }
+        }
     }
+
+    func makeNSView(context: Context) -> Anchor {
+        MainWindowAccess.shared.register { openWindow(id: "main") }
+        return Anchor()
+    }
+
+    func updateNSView(_ nsView: Anchor, context: Context) {}
 }
 
 /// Pure rule for keeping the main window available across an activation-policy
@@ -316,27 +395,14 @@ final class MainWindowAccess {
         openWindowAction = openWindow
     }
 
-    /// Raises the registered main window after SwiftUI has attached the scene.
-    /// Launch callbacks can arrive before the Window scene creates its NSWindow.
-    func raiseRegisteredWindow() {
-        let application = NSApplication.shared
-        let windows = Self.mainWindows(in: application)
-        guard !windows.isEmpty else { return }
-        _ = Self.present(windows, in: application)
-    }
+    // Settings and About can also become main. Only the main scene's
+    // attached view identifies the window to raise on an external reopen.
+    fileprivate weak var mainWindow: NSWindow?
 
-    /// Main-scene windows only: `NSPanel` excludes the menu bar extra and its
-    /// popover, and `canBecomeMain` excludes sheets and alerts that belong to
-    /// the main window.
-    private static func mainWindows(in application: NSApplication) -> [NSWindow] {
-        application.windows.filter { !($0 is NSPanel) && $0.canBecomeMain }
-    }
-
-    /// Only windows the user can see right now. Minimized, hidden, and closed
-    /// windows are deliberately excluded: a Dock toggle must not restore a
-    /// state the user chose before toggling.
-    private static func visibleMainWindows(in application: NSApplication) -> [NSWindow] {
-        mainWindows(in: application).filter(\.isVisible)
+    private func visibleMainWindows(in application: NSApplication) -> [NSWindow] {
+        guard let mainWindow, mainWindow.isVisible, !mainWindow.isMiniaturized,
+              !application.isHidden else { return [] }
+        return [mainWindow]
     }
 
     /// Applies the saved Dock choice while preserving the window the user
@@ -352,7 +418,7 @@ final class MainWindowAccess {
         let policyWillChange = application.activationPolicy()
             != DockIconVisibility.activationPolicy(showDockIcon: showDockIcon)
         let windowsToRestore = policyWillChange
-            ? Self.visibleMainWindows(in: application)
+            ? visibleMainWindows(in: application)
             : []
 
         guard DockIconVisibility.apply(showDockIcon: showDockIcon) else {
@@ -372,7 +438,8 @@ final class MainWindowAccess {
     @discardableResult
     func applyActivationPolicy(showDockIcon: Bool) -> Bool {
         let application = NSApplication.shared
-        let visibleWindows = Self.visibleMainWindows(in: application)
+        let visibleWindows = visibleMainWindows(in: application)
+        let keyWindow = application.keyWindow
 
         guard DockIconVisibility.apply(showDockIcon: showDockIcon) else {
             return false
@@ -381,6 +448,9 @@ final class MainWindowAccess {
         // `activationPolicy()` is not reliable enough across OS releases to
         // skip this when it reports that the policy did not change.
         restore(visibleWindows, in: application)
+        if let keyWindow, keyWindow !== mainWindow, keyWindow.canBecomeMain {
+            keyWindow.makeKeyAndOrderFront(nil)
+        }
         return true
     }
 
@@ -392,7 +462,7 @@ final class MainWindowAccess {
         // change, no restorable window remains and the scene window is
         // recreated once.
         let restorableWindows = visibleWindows.filter { window in
-            Self.mainWindows(in: application).contains { $0 === window }
+            application.windows.contains { $0 === window }
         }
         switch MainWindowRestoration.selection(
             hadVisibleMainWindow: !visibleWindows.isEmpty,
@@ -414,8 +484,8 @@ final class MainWindowAccess {
     /// the menu bar panel and by AppKit reopen/open events.
     func presentMainWindow() {
         let application = NSApplication.shared
-        let windows = Self.mainWindows(in: application)
-        if !windows.isEmpty, Self.present(windows, in: application) {
+        if let mainWindow, application.windows.contains(where: { $0 === mainWindow }),
+           Self.present([mainWindow], in: application) {
             return
         }
         presentNewMainWindow(in: application)
@@ -499,13 +569,58 @@ final class DaybreakAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+struct MacPhotoActions {
+    let preview: @MainActor () -> Void
+    let favorite: (@MainActor () -> Void)?
+    let isFavorite: Bool
+    let download: (@MainActor () -> Void)?
+    let apply: (@MainActor () -> Void)?
+}
+
+private struct FindInLibraryKey: FocusedValueKey {
+    typealias Value = @MainActor () -> Void
+}
+
+private struct JumpToSourceDateKey: FocusedValueKey {
+    typealias Value = @MainActor () -> Void
+}
+
+extension FocusedValues {
+    @Entry var mainSection: AppSection?
+    @Entry var todayPhotoActions: MacPhotoActions?
+    @Entry var libraryPhotoActions: MacPhotoActions?
+    @Entry var libraryBrowseMode: Binding<LibraryBrowseMode>?
+    var findInLibrary: (@MainActor () -> Void)? {
+        get { self[FindInLibraryKey.self] }
+        set { self[FindInLibraryKey.self] = newValue }
+    }
+    var jumpToSourceDate: (@MainActor () -> Void)? {
+        get { self[JumpToSourceDateKey.self] }
+        set { self[JumpToSourceDateKey.self] = newValue }
+    }
+}
+
 struct DaybreakCommands: Commands {
     let model: AppModel
-    @FocusedValue(\.refreshLocalLibrary) private var refreshLocalLibrary
     @Binding var selection: AppSection?
-    @Binding var pendingAction: AppPendingAction?
     @Binding var settingsSection: SettingsSection
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+    @FocusedValue(\.mainSection) private var mainSection
+    @FocusedValue(\.todayPhotoActions) private var todayPhotoActions
+    @FocusedValue(\.libraryPhotoActions) private var libraryPhotoActions
+    @FocusedValue(\.libraryBrowseMode) private var browseMode
+    @FocusedValue(\.refreshLocalLibrary) private var refreshLocalLibrary
+    @FocusedValue(\.findInLibrary) private var findInLibrary
+    @FocusedValue(\.jumpToSourceDate) private var jumpToSourceDate
+
+    private var photo: MacPhotoActions? {
+        switch mainSection {
+        case .today: todayPhotoActions
+        case .library: libraryPhotoActions
+        case nil: nil
+        }
+    }
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -516,7 +631,7 @@ struct DaybreakCommands: Commands {
         }
         CommandGroup(replacing: .appInfo) {
             Button("About Daybreak…") {
-                navigate(to: .settings, settingsTab: .about)
+                openWindow(id: "about")
             }
         }
         CommandGroup(after: .appInfo) {
@@ -524,7 +639,7 @@ struct DaybreakCommands: Commands {
                 if MacSparkleUpdaterController.shared.isConfigured {
                     MacSparkleUpdaterController.shared.checkForUpdates()
                 } else {
-                    navigate(to: .settings, settingsTab: .about)
+                    openWindow(id: "about")
                     Task { await MacUpdateController.shared.check() }
                 }
             }
@@ -535,64 +650,60 @@ struct DaybreakCommands: Commands {
             )
         }
 
-        // The standard Settings item is replaced so Command-, selects the
-        // in-window settings page directly instead of creating a window.
-        CommandGroup(replacing: .appSettings) {
-            Button("设置…") { navigate(to: .settings) }
-                .keyboardShortcut(",", modifiers: .command)
+        CommandGroup(after: .toolbar) {
+            Divider()
+            ForEach(LibraryBrowseMode.allCases) { mode in
+                Toggle(isOn: Binding(
+                    get: { browseMode?.wrappedValue == mode },
+                    set: { if $0 { browseMode?.wrappedValue = mode } }
+                )) {
+                    Text(mode.title(in: WallpaperInterfaceLocale.current))
+                }
+                .disabled(browseMode == nil)
+            }
         }
         CommandMenu("前往") {
             Button("今日") { navigate(to: .today) }
-                .keyboardShortcut("1", modifiers: .command)
+                .keyboardShortcut("1")
             Button("时光") { navigate(to: .library) }
-                .keyboardShortcut("2", modifiers: .command)
-            Button("存储") { navigate(to: .settings, settingsTab: .storage) }
-                .keyboardShortcut("3", modifiers: .command)
+                .keyboardShortcut("2")
+            Button("跳到来源今天") { jumpToSourceDate?() }
+                .disabled(jumpToSourceDate == nil)
             Divider()
-            Button("设置") { navigate(to: .settings) }
+            Button("存储") {
+                settingsSection = .storage
+                openSettings()
+            }
+            .keyboardShortcut("3")
         }
-        CommandMenu("今日") {
-            if selection == .library {
+        CommandMenu("照片") {
+            Button("快速查看") { photo?.preview() }
+                .disabled(photo == nil)
+            Button(photo?.isFavorite == true ? "取消收藏" : "收藏") { photo?.favorite?() }
+                .disabled(photo?.favorite == nil)
+            Button("下载原图") { photo?.download?() }
+                .disabled(photo?.download == nil)
+            Button("设为壁纸…") { photo?.apply?() }
+                .disabled(photo?.apply == nil)
+            Divider()
+            Button("在时光中查找") { findInLibrary?() }
+                .keyboardShortcut("f")
+                .disabled(findInLibrary == nil)
+            if mainSection == .library {
                 Button("刷新本地记录") { refreshLocalLibrary?() }
                     .keyboardShortcut("r")
                     .disabled(refreshLocalLibrary == nil)
             } else {
                 Button("刷新今日") { model.refreshNow() }
                     .keyboardShortcut("r")
-                    .disabled(selection == .settings || model.isRefreshing)
+                    .disabled(mainSection != .today || model.isRefreshing)
             }
-
-            Button("下载原图") {
-                model.downloadOriginal()
-            }
-            .disabled(
-                model.payload == nil
-                    || model.payload?.hasOriginal == true
-                    || model.isDownloadingOriginal
-            )
-
-            Divider()
-
-            Button("设为壁纸…") {
-                navigate(to: .today)
-                pendingAction = .applyWallpaper
-            }
-            .disabled(
-                !model.canApplyWallpaper
-                    || model.isPreparingConsent
-                    || model.displays.isEmpty
-            )
         }
     }
 
-    private func navigate(to section: AppSection, settingsTab: SettingsSection? = nil) {
-        // Assign the tab before the section so the command still works when
-        // Settings is already visible and only its tab needs to change.
-        if let settingsTab {
-            settingsSection = settingsTab
-        }
+    private func navigate(to section: AppSection) {
         selection = section
         openWindow(id: "main")
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
     }
 }

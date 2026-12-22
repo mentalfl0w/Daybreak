@@ -36,6 +36,7 @@ struct RecapView: View {
     @State private var viewportWidth: CGFloat = 0
     @State private var viewportHeight: CGFloat?
     @Environment(\.locale) private var locale
+    @Environment(\.daybreakLibraryActive) private var isActive
 
     init(
         model: RecapScreenModel,
@@ -73,8 +74,8 @@ struct RecapView: View {
             }
             content
         }
-        .task(id: favoritePhoto) {
-            guard let id = favoritePhoto else { return }
+        .task(id: "\(String(describing: favoritePhoto))|\(isActive)") {
+            guard isActive, let id = favoritePhoto else { return }
             await model.reload()
             guard !Task.isCancelled, favoritePhoto == id,
                   model.loadError == nil, model.snapshot != nil else { return }
@@ -94,7 +95,10 @@ struct RecapView: View {
             viewedFavorite = nil
             viewedFavoriteCollection = []
         }
-        .photoViewerOverlay(item: $viewedFavorite) { item, close in
+        .photoViewerOverlay(item: Binding(
+            get: { isActive ? viewedFavorite : nil },
+            set: { if isActive { viewedFavorite = $0 } }
+        )) { item, close in
             FullPhotoViewer(
                 items: viewedFavoriteCollection.isEmpty ? [item] : viewedFavoriteCollection,
                 initial: item,
@@ -138,43 +142,15 @@ struct RecapView: View {
                     viewportWidth = size.width
                     viewportHeight = size.height
                 }
-                .task(id: "\(model.section)-\(model.isLoading)-\(model.selectedYear)") {
-                    guard model.section == .yearly, !model.isLoading, let month = returnMonth else { return }
+                .task(id: "\(model.section)-\(model.isLoading)-\(model.selectedYear)-\(isActive)") {
+                    guard isActive, model.section == .yearly, !model.isLoading, let month = returnMonth else { return }
                     await Task.yield()
+                    guard !Task.isCancelled else { return }
                     proxy.scrollTo(AnnualMonthAnchor(year: model.selectedYear, month: month), anchor: .center)
                     returnMonth = nil
                 }
             }
         }
-    }
-
-    private var sectionMenu: some View {
-        Menu {
-            Picker("回顾视图", selection: Binding(
-                get: { model.section },
-                set: { model.selectSection($0) }
-            )) {
-                ForEach(RecapSection.allCases) { section in
-                    Text(verbatim: section.title(in: locale)).tag(section)
-                }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        } label: {
-            if model.section == .favorites {
-                Text("收藏图片")
-            } else {
-                Text(verbatim: model.section.title(in: locale))
-            }
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.visible)
-        .font(.title2.weight(.semibold))
-        .fixedSize()
-        .frame(minHeight: 32)
-        .accessibilityLabel("回顾视图")
-        .accessibilityValue(Text(verbatim: model.section.title(in: locale)))
-        .help("回顾视图")
     }
 
     private var horizontalPadding: CGFloat {
@@ -200,14 +176,6 @@ struct RecapView: View {
         case .yearly:
             insetContent(VStack(alignment: .leading, spacing: 26) { yearlyContent() })
         case .favorites:
-            insetContent(HStack(spacing: 10) {
-                sectionMenu
-                if let count = model.favoriteRecap?.favoriteImageCount {
-                    Text("\(count) 张")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-            })
             favoritesContent()
         }
     }
@@ -361,8 +329,6 @@ struct RecapView: View {
 
     private var monthNavigator: some View {
         HStack(alignment: .center, spacing: 12) {
-            sectionMenu
-            Spacer(minLength: 10)
             Text(RecapCopy.monthTitle(year: model.selectedYear, month: model.selectedMonth, locale: locale))
                 .font(.headline)
                 .monospacedDigit()
@@ -510,8 +476,6 @@ struct RecapView: View {
 
     private var yearNavigator: some View {
         HStack(alignment: .center, spacing: 12) {
-            sectionMenu
-            Spacer(minLength: 10)
             Text("\(String(model.selectedYear))年")
                 .font(.headline)
                 .monospacedDigit()
@@ -1446,11 +1410,12 @@ private struct FavoriteEntryControls: View {
 struct RecapThumbnail: View {
     let url: URL?
     let fallbackURL: URL?
-    private static let loader = ImageAssetLoader()
+    private static let loader = ImageAssetLoader(category: .gallery)
     let maxPixelSize: Int
     let cornerRadius: CGFloat
 
     @State private var image: NSImage? = nil
+    @Environment(\.daybreakLibraryActive) private var isActive
 
     init(
         url: URL?,
@@ -1493,7 +1458,12 @@ struct RecapThumbnail: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .task(id: "\(url?.path ?? "nil")-\(fallbackURL?.path ?? "nil")-\(maxPixelSize)") {
+        .task(id: "\(url?.path ?? "nil")-\(fallbackURL?.path ?? "nil")-\(maxPixelSize)-\(isActive)") {
+            guard !Task.isCancelled else { return }
+            guard isActive else {
+                image = nil
+                return
+            }
             await load()
         }
         .accessibilityHidden(true)

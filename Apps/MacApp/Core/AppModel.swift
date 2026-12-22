@@ -17,11 +17,20 @@ enum TodayLoadState: Equatable {
     case failed(message: String)
 }
 
-// MARK: - Dock icon visibility
+// MARK: - Application entry points
 
-/// Persisted Dock icon choice and the activation-policy mapping that applies
-/// it. The default is visible so upgrades from builds without this setting do
-/// not unexpectedly hide the Dock icon.
+enum MenuBarIconVisibility {
+    static let defaultsKey = "daybreak.showMenuBarIcon"
+
+    static func isEnabled(in defaults: UserDefaults) -> Bool {
+        (defaults.object(forKey: defaultsKey) as? Bool) ?? true
+    }
+
+    static func store(_ enabled: Bool, in defaults: UserDefaults) {
+        defaults.set(enabled, forKey: defaultsKey)
+    }
+}
+
 enum DockIconVisibility {
     static let defaultsKey = "daybreak.showDockIcon"
 
@@ -422,6 +431,7 @@ final class AppModel {
     /// Saved Dock icon choice. The app delegate applies the same value before
     /// the first window is created; the model owns runtime changes.
     private(set) var showsDockIcon: Bool
+    private(set) var showsMenuBarIcon: Bool
     /// Non-nil when the last activation-policy change was rejected. The
     /// persisted choice and `showsDockIcon` stay unchanged in that case.
     private(set) var dockIconError: String?
@@ -588,7 +598,13 @@ final class AppModel {
         self.marketChoice = effectiveChoice
         self.syncMarketContext = SyncMarketContext(effectiveChoice.market)
         self.discardedMarketPreference = storedPreference.unsupportedRawValue
-        self.showsDockIcon = DockIconVisibility.isEnabled(in: defaults)
+        let showsDockIcon = DockIconVisibility.isEnabled(in: defaults)
+        let showsMenuBarIcon = MenuBarIconVisibility.isEnabled(in: defaults)
+        self.showsDockIcon = showsDockIcon
+        self.showsMenuBarIcon = showsMenuBarIcon || !showsDockIcon
+        if !showsDockIcon && !showsMenuBarIcon {
+            MenuBarIconVisibility.store(true, in: defaults)
+        }
         let protectionGate = CurrentWallpaperProtectionGate()
         self.currentWallpaperProtection = protectionGate
         // Older builds kept an unbounded set of every image ever applied.
@@ -912,11 +928,35 @@ final class AppModel {
         guard visible != showsDockIcon else { return }
         dockIconError = nil
         guard MainWindowAccess.shared.applyActivationPolicy(showDockIcon: visible) else {
-            dockIconError = MacLocalizedString.resolve("无法更改 Dock 图标显示，当前状态未改变。Daybreak 仍可通过菜单栏访问。", locale: WallpaperInterfaceLocale.current)
+            dockIconError = MacLocalizedString.resolve("无法更改 Dock 图标显示，当前状态未改变。", locale: WallpaperInterfaceLocale.current)
             return
+        }
+        if !visible && !showsMenuBarIcon {
+            showsMenuBarIcon = true
+            MenuBarIconVisibility.store(true, in: defaults)
         }
         showsDockIcon = visible
         DockIconVisibility.store(visible, in: defaults)
+    }
+
+    /// Unlike the Settings switch, this callback can arrive after macOS has
+    /// already removed the extra. Restore access before accepting that removal.
+    func menuBarInsertionChanged(_ inserted: Bool) {
+        if !inserted && !showsDockIcon {
+            setShowsDockIcon(true)
+            if !showsDockIcon {
+                MainWindowAccess.shared.presentMainWindow()
+                return
+            }
+        }
+        setShowsMenuBarIcon(inserted)
+    }
+
+    func setShowsMenuBarIcon(_ visible: Bool) {
+        guard visible != showsMenuBarIcon else { return }
+        guard visible || showsDockIcon else { return }
+        showsMenuBarIcon = visible
+        MenuBarIconVisibility.store(visible, in: defaults)
     }
 
     func selectDisplay(_ id: DesktopDisplayID?) {

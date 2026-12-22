@@ -18,11 +18,15 @@ struct TodayWidgetView: View {
                 isSmallFamily: family == .systemSmall
             )
             ZStack(alignment: .bottomLeading) {
-                imageBackground(
-                    entry.snapshot?.today.flatMap { entry.thumbnailDataByID[$0.wallpaperID] },
-                    symbol: "sun.horizon.fill",
-                    size: geometry.size
-                )
+                if let today = entry.snapshot?.today {
+                    imageBackground(
+                        entry.thumbnailDataByID[today.wallpaperID].flatMap(widgetPlatformImage),
+                        symbol: "sun.horizon.fill",
+                        size: geometry.size
+                    )
+                } else {
+                    WidgetTheme.background
+                }
                 LinearGradient(
                     colors: [.clear, .black.opacity(0.84)],
                     startPoint: .center,

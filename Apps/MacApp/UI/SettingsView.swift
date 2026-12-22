@@ -4,7 +4,7 @@ import DaybreakCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Settings page embedded in the main window's navigation.
+/// Settings content shared by the native Settings scene and its callers.
 ///
 /// Most pane tabs reuse the grouped `Form` layout their settings area needs;
 /// the Storage tab embeds the full `StorageView` management surface.
@@ -13,17 +13,11 @@ import UniformTypeIdentifiers
 /// and `onEnableAutoSync` instead of starting a write from Settings. The
 /// auto-overwrite switch shows its own one-step confirmation in place.
 ///
-/// `AppShell` supplies the main window's frosted backdrop. Pane content
-/// therefore stays transparent, while every custom card, chip and icon plate
-/// uses an opaque semantic fill: stacking a material on the window blur makes
-/// text unreadable. Grouped `Form` pages hide only their scroll background so
-/// the frost shows between their native section cards.
 struct SettingsView: View {
     let model: AppModel
     /// The storage model uses the same repository as the library and recap.
     let storage: StorageScreenModel?
-    /// Owned by the app shell so menu commands and the Recap storage button can
-    /// select the Storage tab even if Settings is already visible.
+    /// Shared by every entry point, including commands issued while Settings is open.
     @Binding var section: SettingsSection
     /// Parent switches navigation to `.today` and requests the apply
     /// preflight. The consent sheet lives in `TodayView`, so a write must never
@@ -44,6 +38,10 @@ struct SettingsView: View {
         // focus traversal; the app supplies only the icon-and-title labels and
         // the selection binding.
         TabView(selection: $section) {
+            ContentSettingsPane(model: model)
+                .tabItem { tabLabel(for: .general) }
+                .tag(SettingsSection.general)
+
             WallpaperSettingsPane(model: model, onApply: onApply, onOpen: onOpen)
                 .tabItem { tabLabel(for: .wallpaper) }
                 .tag(SettingsSection.wallpaper)
@@ -56,10 +54,6 @@ struct SettingsView: View {
             .tabItem { tabLabel(for: .automation) }
             .tag(SettingsSection.automation)
 
-            ContentSettingsPane(model: model)
-                .tabItem { tabLabel(for: .content) }
-                .tag(SettingsSection.content)
-
             SyncSettingsPane(model: model)
                 .tabItem { tabLabel(for: .sync) }
                 .tag(SettingsSection.sync)
@@ -68,15 +62,18 @@ struct SettingsView: View {
                 .tabItem { tabLabel(for: .storage) }
                 .tag(SettingsSection.storage)
 
-            AboutSettingsPane(model: model)
-                .tabItem { tabLabel(for: .about) }
-                .tag(SettingsSection.about)
         }
-        // Keep the grouped forms near their native Settings width inside a
-        // wide main window; the native tab bar centers with that column.
-        .frame(maxWidth: 780, maxHeight: .infinity)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle("设置")
+        .frame(minWidth: 600, idealWidth: 740, maxWidth: 780,
+               minHeight: 360, idealHeight: paneHeight, maxHeight: paneHeight)
+        .navigationTitle(section.title(in: locale))
+    }
+
+    private var paneHeight: CGFloat {
+        switch section {
+        case .general, .automation: 540
+        case .wallpaper, .sync: 580
+        case .storage: 620
+        }
     }
 
     /// Titles are resolved through the interface locale so switching
@@ -108,36 +105,33 @@ extension TodayPayload {
 
 /// Identifies one Settings tab. The app shell owns the value so navigation
 /// from commands and cross-page buttons can address a tab directly.
-enum SettingsSection: Hashable, CaseIterable {
+enum SettingsSection: String, Hashable, CaseIterable {
+    case general
     case wallpaper
     case automation
-    case content
     case sync
     case storage
-    case about
 
     /// Resolved through the interface locale so the native tab bar follows an
     /// in-app language change without relaunching.
     func title(in locale: Locale) -> String {
         switch self {
+        case .general: String(localized: LocalizedStringResource("通用", locale: locale))
         case .wallpaper: String(localized: LocalizedStringResource("壁纸", locale: locale))
         case .automation: String(localized: LocalizedStringResource("自动同步", locale: locale))
-        case .content: String(localized: LocalizedStringResource("内容", locale: locale))
         case .sync: String(localized: LocalizedStringResource("同步", locale: locale))
         case .storage: String(localized: LocalizedStringResource("存储", locale: locale))
-        case .about: String(localized: LocalizedStringResource("关于", locale: locale))
         }
     }
 
     /// Matches the symbol each category used in the previous tab labels.
     var systemImage: String {
         switch self {
+        case .general: "gearshape"
         case .wallpaper: "photo.on.rectangle.angled"
         case .automation: "arrow.triangle.2.circlepath"
-        case .content: "globe.asia.australia"
         case .sync: "icloud"
         case .storage: "internaldrive"
-        case .about: "info.circle"
         }
     }
 }
@@ -490,7 +484,7 @@ private struct WallpaperSettingsPane: View {
                 }
 
                 Section {
-                    DesktopDisplayStatusList(model: model, compact: false)
+                    DesktopDisplayStatusList(model: model)
                 } header: {
                     Text("各显示器状态")
                 }
@@ -524,9 +518,6 @@ private struct WallpaperSettingsPane: View {
 
             }
             .formStyle(.grouped)
-            // The main window supplies the frost; keep only the native
-            // grouped section cards opaque and let the window blur show in
-            // the gaps instead of painting a second surface here.
             .scrollContentBackground(.hidden)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -812,9 +803,6 @@ private struct AutomationSettingsPane: View {
 
             }
             .formStyle(.grouped)
-            // The main window supplies the frost; keep only the native
-            // grouped section cards opaque and let the window blur show in
-            // the gaps instead of painting a second surface here.
             .scrollContentBackground(.hidden)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -1034,20 +1022,116 @@ private struct NotificationSettingsSection: View {
 // MARK: - Content
 
 private struct ContentSettingsPane: View {
+    @Environment(\.openWindow) private var openWindow
     let model: AppModel
     @State private var languagePreference = AppLanguagePreference()
+    @State private var loginItem = LoginItemController()
     @Environment(\.locale) private var locale
 
     var body: some View {
         VStack(spacing: 0) {
             SettingsPaneHeader(
-                systemImage: "globe.asia.australia",
-                title: "内容",
-                subtitle: "选择界面语言与 Bing 内容地区。",
+                systemImage: "gearshape",
+                title: "通用",
+                subtitle: "选择界面语言、内容地区与系统行为。",
                 status: headerStatus
             )
 
             Form {
+                Section {
+                    Toggle(
+                        "在 Dock 中显示 Daybreak",
+                        isOn: Binding(
+                            get: { model.showsDockIcon },
+                            set: { model.setShowsDockIcon($0) }
+                        )
+                    )
+                    .toggleStyle(.switch)
+                    .disabled(model.showsDockIcon && !model.showsMenuBarIcon)
+
+                    Toggle(
+                        "在菜单栏中显示 Daybreak",
+                        isOn: Binding(
+                            get: { model.showsMenuBarIcon },
+                            set: { model.setShowsMenuBarIcon($0) }
+                        )
+                    )
+                    .toggleStyle(.switch)
+                    .disabled(model.showsMenuBarIcon && !model.showsDockIcon)
+
+                    Text("Dock 图标和菜单栏图标至少保留一个，以便打开 Daybreak 和设置。隐藏 Dock 图标后，Daybreak 不再显示在 Command-Tab 与应用菜单栏中。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let error = model.dockIconError {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Toggle(
+                        "登录时启动 Daybreak",
+                        isOn: Binding(
+                            get: { loginItem.isEnabled },
+                            set: { loginItem.setEnabled($0) }
+                        )
+                    )
+                    .toggleStyle(.switch)
+                    .disabled(loginItem.isUpdating || !loginItem.canToggle)
+
+                    LabeledContent("登录项状态") {
+                        Text(loginItem.statusText)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if loginItem.requiresApproval || loginItem.canRecheck || loginItem.errorMessage != nil {
+                        HStack(spacing: 12) {
+                            Button("打开登录项设置") {
+                                loginItem.openSystemSettings()
+                            }
+                            if loginItem.requiresApproval {
+                                Button("移除登录项") {
+                                    loginItem.setEnabled(false)
+                                }
+                            }
+                            if loginItem.canRecheck {
+                                Button("重新检测") {
+                                    loginItem.refresh()
+                                }
+                            }
+                        }
+                    }
+
+                    if let guidance = loginItem.recoveryGuidance {
+                        Text(guidance)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if let error = loginItem.errorMessage {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Text("只注册 Daybreak 本身，不会改动其他登录项；可以随时在系统设置的登录项中停用。壁纸写入仍需要先完成确认。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if !model.showsDockIcon {
+                        Button("关于 Daybreak") { openWindow(id: "about") }
+                    }
+                } header: {
+                    Text("系统行为")
+                }
+
                 Section {
                     Picker("界面语言", selection: languageBinding) {
                         ForEach(AppLanguage.allCases) { language in
@@ -1222,11 +1306,13 @@ private struct ContentSettingsPane: View {
                 }
             }
             .formStyle(.grouped)
-            // The main window supplies the frost; keep only the native
-            // grouped section cards opaque and let the window blur show in
-            // the gaps instead of painting a second surface here.
             .scrollContentBackground(.hidden)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                Task { @MainActor in
+                    loginItem.refresh()
+                }
+            }
         }
     }
 
@@ -1812,11 +1898,9 @@ private struct StorageSettingsTab: View {
 
 // MARK: - About
 
-private struct AboutSettingsPane: View {
+struct AboutSettingsPane: View {
     private static let authorGitHubURL = URL(string: "https://github.com/mentalfl0w")!
     private static let authorEmailURL = URL(string: "mailto:mentalflow@ourdocs.cn")!
-    let model: AppModel
-    @State private var loginItem = LoginItemController()
     @State private var authorAvatar: CGImage?
 
     var body: some View {
@@ -1880,7 +1964,7 @@ private struct AboutSettingsPane: View {
                 }
 
                 Section {
-                    Text("图片、图片信息与来源介绍只保存在本机；Daybreak 不上传浏览记录，也没有账号系统或后台服务。")
+                    Text("图片、图片信息与来源介绍默认保存在本机。iCloud 同步默认关闭；开启后，Daybreak 只读写所选 iCloud Drive 文件夹中的 Daybreak 同步文件。Daybreak 不上传浏览记录，也没有账号系统或后台服务。")
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("Bing 图片与文字版权归原权利人；应用源代码以 MIT 许可发布。")
@@ -1903,125 +1987,14 @@ private struct AboutSettingsPane: View {
                     Text("运行环境")
                 }
 
-                Section {
-                    Toggle(
-                        "在 Dock 中显示 Daybreak",
-                        isOn: Binding(
-                            get: { model.showsDockIcon },
-                            set: { model.setShowsDockIcon($0) }
-                        )
-                    )
-                    .toggleStyle(.switch)
-                    .accessibilityHint("隐藏后仍可从菜单栏打开主窗口和设置")
-
-                    LabeledContent("Dock 图标状态") {
-                        Text(
-                            model.showsDockIcon
-                                ? MacLocalizedString.resolve("显示", locale: WallpaperInterfaceLocale.current)
-                                : MacLocalizedString.resolve("已隐藏", locale: WallpaperInterfaceLocale.current)
-                        )
-                        .foregroundStyle(.secondary)
-                    }
-
-                    if let error = model.dockIconError {
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Text("隐藏后 Dock、Command-Tab 与应用菜单栏不再显示 Daybreak；菜单栏右侧图标仍可打开主窗口、设置，并可通过此开关重新显示 Dock 图标。更改立即生效，只影响 Daybreak，不修改系统设置。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Toggle(
-                        "登录时启动 Daybreak",
-                        isOn: Binding(
-                            get: { loginItem.isEnabled },
-                            set: { loginItem.setEnabled($0) }
-                        )
-                    )
-                    .toggleStyle(.switch)
-                    .disabled(loginItem.isUpdating || !loginItem.canToggle)
-
-                    LabeledContent("登录项状态") {
-                        Text(loginItem.statusText)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.trailing)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    if loginItem.requiresApproval || loginItem.canRecheck || loginItem.errorMessage != nil {
-                        HStack(spacing: 12) {
-                            Button("打开登录项设置") {
-                                loginItem.openSystemSettings()
-                            }
-                            if loginItem.requiresApproval {
-                                Button("移除登录项") {
-                                    loginItem.setEnabled(false)
-                                }
-                            }
-                            if loginItem.canRecheck {
-                                Button("重新检测") {
-                                    loginItem.refresh()
-                                }
-                            }
-                        }
-                    }
-
-                    if let guidance = loginItem.recoveryGuidance {
-                        Text(guidance)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    if let error = loginItem.errorMessage {
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Text("只注册 Daybreak 本身，不会改动其他登录项；可以随时在系统设置的登录项中停用。壁纸写入仍需要先完成确认。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    // Hiding the Dock icon also removes the app menu bar, so
-                    // the standard Quit command may be unavailable. Keep one
-                    // explicit quit affordance reachable from the menu bar.
-                    HStack {
-                        Spacer(minLength: 8)
-                        Button("退出 Daybreak", role: .destructive) {
-                            NSApplication.shared.terminate(nil)
-                        }
-                        .help("退出 Daybreak；隐藏 Dock 图标后应用菜单栏不可见")
-                    }
-                } header: {
-                    Text("系统行为")
-                }
             }
             .formStyle(.grouped)
-            // The main window supplies the frost; keep only the native
-            // grouped section cards opaque and let the window blur show in
-            // the gaps instead of painting a second surface here.
             .scrollContentBackground(.hidden)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onReceive(
-                NotificationCenter.default.publisher(
-                    for: NSApplication.didBecomeActiveNotification
-                )
-            ) { _ in
-                // Login items can also be approved or disabled in System
-                // Settings. Re-read the live registration status when the
-                // user returns; this never registers anything.
-                Task { @MainActor in
-                    loginItem.refresh()
-                }
-            }
         }
+        .frame(minWidth: 500, idealWidth: 680, maxWidth: 780,
+               minHeight: 360, idealHeight: 620, maxHeight: 760)
+        .navigationTitle("关于 Daybreak")
         .task {
             guard authorAvatar == nil else { return }
             authorAvatar = await AuthorAvatarImageLoader.load()

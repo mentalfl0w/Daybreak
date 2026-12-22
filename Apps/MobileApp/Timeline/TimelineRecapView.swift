@@ -56,7 +56,6 @@ struct TimelineRecapView: View {
         .refreshable {
             await model.refresh()
         }
-        .wideShellTabBarInset()
         }
     }
 

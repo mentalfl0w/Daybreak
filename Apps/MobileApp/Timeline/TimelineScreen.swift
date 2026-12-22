@@ -32,9 +32,6 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
     @State private var isLinkSheetPresented = false
-    /// Clearance kept by the wide shell's floating tab bar; zero in the
-    /// compact shell, where the system tab bar reserves its own space.
-    @Environment(\.wideShellTabBarClearance) private var tabBarClearance
 
     init(
         store: Store,
@@ -64,7 +61,7 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let isWide = TimelineLayout.isWide(proxy.size)
+            let isWide = MobileSplitLayout.fits(proxy.size)
             Group {
                 if isWide {
                     wideLayout(availableWidth: proxy.size.width)
@@ -148,7 +145,7 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
                         navigation.missingRequestID = nil
                         activatePendingFullPhoto(for: detail)
                         showsSelectedDetail = true
-                        if !TimelineLayout.isWide(currentWindowSize) || model.section == .recap {
+                        if !MobileSplitLayout.fits(currentWindowSize) || model.section == .recap {
                             path = [.occurrence(detail.key)]
                         }
                     }
@@ -179,7 +176,7 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
                 navigation.fullPhotoRequest = nil
                 model.acceptChangedPhoto()
                 showsSelectedDetail = true
-                if (!TimelineLayout.isWide(currentWindowSize) || model.section == .recap), let detail = model.detail {
+                if (!MobileSplitLayout.fits(currentWindowSize) || model.section == .recap), let detail = model.detail {
                     path = [.occurrence(detail.key)]
                 }
             }
@@ -191,39 +188,21 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
                 }
             }
         }
-        .task(id: "\(navigation.timelineRequest?.id.uuidString ?? "")-\(navigation.widgetTimelineRequest?.id.uuidString ?? "")-\(preview.presentation != nil)-\(preview.isPreparing)-\(navigation.isPhotoViewerPresented)-\(isTimelineSearchPresented)-\(isLinkSheetPresented)") {
-            guard preview.presentation == nil, !preview.isPreparing, preview.alert == nil,
+        .task(id: "\(navigation.selectedSection == .timeline)-\(scenePhase == .active)-\(store.dataRevision)-\(store.selectedMarket.rawValue)-\(navigation.timelineRequest?.id.uuidString ?? "")-\(navigation.widgetTimelineRequest?.id.uuidString ?? "")-\(preview.presentation != nil)-\(preview.isPreparing)-\(preview.alert != nil)-\(navigation.isPhotoViewerPresented)-\(isTimelineSearchPresented)-\(isLinkSheetPresented)") {
+            guard navigation.selectedSection == .timeline, scenePhase == .active,
+                  preview.presentation == nil, !preview.isPreparing, preview.alert == nil,
                   !navigation.isPhotoViewerPresented, !isTimelineSearchPresented, !isLinkSheetPresented else { return }
             if navigation.widgetTimelineRequest != nil { return }
+            await model.synchronize(refreshImages: true)
+            guard !Task.isCancelled else { return }
             if let request = navigation.timelineRequest, request.id != navigation.missingRequestID {
                 await consumeTimelineRequest()
-            } else if !model.hasLoadedOnce {
-                await model.load()
-            }
-        }
-        .onChange(of: store.dataRevision) { _, revision in
-            Task {
-                await model.storeDidChange(revision)
-            }
-        }
-        .onChange(of: store.selectedMarket) { _, _ in
-            Task {
-                await model.refresh()
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
-            Task {
-                await model.refresh()
             }
         }
         .overlay(alignment: .bottom) {
             if let banner = model.banner {
                 TimelineBannerView(banner: banner)
-                    // The banner is drawn above the scroll content, so it has
-                    // to clear the floating bar explicitly; the scroll
-                    // content margin does not move overlays.
-                    .padding(.bottom, 18 + tabBarClearance)
+                    .padding(.bottom, 18)
                     .transition(.opacity)
                     .onTapGesture {
                         model.dismissBanner()
@@ -306,17 +285,6 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
     private var timelineToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) { returnButton }
         ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                Button {
-                    isLinkSheetPresented = true
-                } label: {
-                    Label("打开 Daybreak 链接…", systemImage: "link")
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-            }
-        }
-        ToolbarItem(placement: .topBarTrailing) {
             Button {
                 onShowSearch()
             } label: {
@@ -324,18 +292,28 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
             }
             .accessibilityLabel(Text("搜索"))
         }
-        if model.section == .calendar {
-            ToolbarItem(placement: .topBarTrailing) {
-                TimelineMarketMenu()
-            }
-        } else if model.section == .recap, model.recapScope != .favorites {
-            ToolbarItem(placement: .topBarTrailing) {
-                recapMarketScopeMenu
-            }
-        }
-        contextualCalendarButton
         ToolbarItem(placement: .topBarTrailing) {
-            todayButton
+            Menu {
+                Section {
+                    contextualCalendarButton
+                    todayButton
+                }
+                if model.section == .calendar {
+                    TimelineMarketMenu()
+                } else if model.section == .recap, model.recapScope != .favorites {
+                    recapMarketScopeMenu
+                }
+                Section {
+                    Button {
+                        isLinkSheetPresented = true
+                    } label: {
+                        Label("打开 Daybreak 链接…", systemImage: "link")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .accessibilityLabel(Text("更多操作"))
         }
     }
 
@@ -347,84 +325,58 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
             .padding(.bottom, 4)
     }
 
-    /// The previous icon-only `arrow.uturn.backward` control was read as a back
-    /// button and did nothing when today was already selected. A labelled
-    /// "今天" action that disables itself at the root state is unambiguous.
-    ///
-    /// No button style is applied here: both the compact and split layouts
-    /// host this control in the navigation toolbar, which already provides
-    /// the system's Liquid Glass container. Applying `.bordered` inside a
-    /// toolbar nests a second capsule in the system glass background.
-    @ToolbarContentBuilder
-    private var contextualCalendarButton: some ToolbarContent {
+    @ViewBuilder
+    private var contextualCalendarButton: some View {
         switch model.section {
         case .recap:
             if model.recapScope == .month {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        model.setSection(.calendar)
-                        model.goToMonth(year: model.monthKey.year, month: model.monthKey.month)
-                    } label: {
-                        Label("月历", systemImage: "calendar")
-                    }
-                    .accessibilityLabel(Text("打开当前回顾月份的月历"))
+                Button {
+                    model.setSection(.calendar)
+                    model.goToMonth(year: model.monthKey.year, month: model.monthKey.month)
+                } label: {
+                    Label("月历", systemImage: "calendar")
                 }
+                .accessibilityLabel(Text("打开当前回顾月份的月历"))
             } else if model.recapScope == .year {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        model.setSection(.calendar)
-                        model.goToYear(model.displayYear)
-                    } label: {
-                        Label("年历", systemImage: "square.grid.3x3")
-                    }
-                    .accessibilityLabel(Text("打开当前回顾年份的年历"))
+                Button {
+                    model.setSection(.calendar)
+                    model.goToYear(model.displayYear)
+                } label: {
+                    Label("年历", systemImage: "square.grid.3x3")
                 }
+                .accessibilityLabel(Text("打开当前回顾年份的年历"))
             }
         case .gallery:
             if let selectedDate = model.selectedGalleryDate {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        model.setSection(.calendar)
-                        model.goToMonth(year: selectedDate.year, month: selectedDate.month)
-                    } label: {
-                        Label("月历", systemImage: "calendar")
-                    }
-                    .accessibilityLabel(Text("打开当前记录月份的月历"))
+                Button {
+                    model.setSection(.calendar)
+                    model.goToMonth(year: selectedDate.year, month: selectedDate.month)
+                } label: {
+                    Label("月历", systemImage: "calendar")
                 }
+                .accessibilityLabel(Text("打开当前记录月份的月历"))
             }
         case .calendar:
             if model.display == .month {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        model.setDisplay(.year)
-                    } label: {
-                        Label("年历", systemImage: "square.grid.3x3")
-                    }
-                    .accessibilityLabel(Text("打开年历"))
+                Button {
+                    model.setDisplay(.year)
+                } label: {
+                    Label("年历", systemImage: "square.grid.3x3")
                 }
+                .accessibilityLabel(Text("打开年历"))
             } else {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        let year = model.displayYear
-                        let lastMonth = year == model.asOf.year ? model.asOf.month : 12
-                        model.goToMonth(year: year, month: min(model.monthKey.month, lastMonth))
-                    } label: {
-                        Label("月历", systemImage: "calendar")
-                    }
-                    .accessibilityLabel(Text("切换到月视图"))
+                Button {
+                    let year = model.displayYear
+                    let lastMonth = year == model.asOf.year ? model.asOf.month : 12
+                    model.goToMonth(year: year, month: min(model.monthKey.month, lastMonth))
+                } label: {
+                    Label("月历", systemImage: "calendar")
                 }
+                .accessibilityLabel(Text("切换到月视图"))
             }
         }
     }
 
-    /// The previous icon-only `arrow.uturn.backward` control was read as a back
-    /// button and did nothing when today was already selected. A labelled
-    /// "今天" action that disables itself at the root state is unambiguous.
-    ///
-    /// No button style is applied here: both the compact and split layouts
-    /// host this control in the navigation toolbar, which already provides
-    /// the system's Liquid Glass container. Applying `.bordered` inside a
-    /// toolbar nests a second capsule in the system glass background.
     private var todayButton: some View {
         Button {
             navigation.cancelPendingNavigation()
@@ -645,7 +597,7 @@ struct TimelineScreen<Store: TimelineDataStore>: View {
         else { return }
         activatePendingFullPhoto(for: detail)
         showsSelectedDetail = true
-        guard !TimelineLayout.isWide(currentWindowSize) || model.section == .recap else { return }
+        guard !MobileSplitLayout.fits(currentWindowSize) || model.section == .recap else { return }
         path = [.occurrence(detail.key)]
     }
 

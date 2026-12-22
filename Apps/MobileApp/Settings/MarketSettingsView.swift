@@ -64,7 +64,6 @@ struct MarketSettingsView: View {
             }
         }
         .navigationTitle("内容地区", locale: locale)
-        .wideShellTabBarInset()
         .searchable(text: $searchText, prompt: Text("搜索地区或代码"))
         .disabled(isUpdating)
         .overlay {

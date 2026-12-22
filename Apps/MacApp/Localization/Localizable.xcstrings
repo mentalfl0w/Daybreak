@@ -1,6 +1,72 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "快速查看": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Quick Look" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "クイックルック" } }
+      }
+    },
+    "照片": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Photo" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "写真" } }
+      }
+    },
+    "通用": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "General" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "一般" } }
+      }
+    },
+    "选择界面语言、内容地区与系统行为。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Choose the interface language, content region, and system preferences." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "表示言語、コンテンツの地域、システム連携を設定します。" } }
+      }
+    },
+    "壁纸设置": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Wallpaper Settings" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "壁紙設定" } }
+      }
+    },
+    "壁纸需要处理": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Wallpaper needs attention" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "壁紙の設定を確認してください" } }
+      }
+    },
+    "在菜单栏中显示 Daybreak": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Show Daybreak in the menu bar" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "メニューバーに Daybreak を表示" } }
+      }
+    },
+    "Dock 图标和菜单栏图标至少保留一个，以便打开 Daybreak 和设置。隐藏 Dock 图标后，Daybreak 不再显示在 Command-Tab 与应用菜单栏中。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Keep at least one icon visible to open Daybreak and its settings. Hiding the Dock icon also hides the app menus and removes Daybreak from Command-Tab." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "Daybreak と設定を開けるように、少なくとも一方のアイコンを表示してください。Dock アイコンを非表示にすると、アプリのメニューが非表示になり、Command-Tab にも表示されなくなります。" } }
+      }
+    },
+    "无法更改 Dock 图标显示，当前状态未改变。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Couldn’t change Dock icon visibility. The previous setting is still in effect." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "Dock アイコンの表示を変更できませんでした。設定は変わっていません。" } }
+      }
+    },
+    "图片、图片信息与来源介绍默认保存在本机。iCloud 同步默认关闭；开启后，Daybreak 只读写所选 iCloud Drive 文件夹中的 Daybreak 同步文件。Daybreak 不上传浏览记录，也没有账号系统或后台服务。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Images, metadata, and stories stay on this Mac by default. When you turn on folder sync, Daybreak reads and writes only its own sync files in the iCloud Drive folder you choose. Daybreak doesn’t upload browsing history or run an account service or backend." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "画像、画像情報、紹介文は標準ではこの Mac に保存されます。同期を有効にすると、選択した iCloud Drive フォルダ内の Daybreak 用の同期ファイルのみを読み書きします。Daybreak は閲覧履歴を送信せず、アカウントや独自サーバも使用しません。" } }
+      }
+    },
+    "删除 %@ 的%@，%@": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Delete %2$@ for %1$@, %3$@" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "%1$@ の%2$@を削除、%3$@" } }
+      }
+    },
     "更多": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "More" } },

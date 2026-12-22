@@ -1,6 +1,104 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "调整构图焦点": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "调整构图焦点" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Adjust crop focus" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "切り抜きの焦点を調整" } }
+      }
+    },
+    "焦点向左": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "焦点向左" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Move focus left" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "焦点を左に移動" } }
+      }
+    },
+    "焦点向右": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "焦点向右" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Move focus right" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "焦点を右に移動" } }
+      }
+    },
+    "焦点向上": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "焦点向上" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Move focus up" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "焦点を上に移動" } }
+      }
+    },
+    "焦点向下": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "焦点向下" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Move focus down" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "焦点を下に移動" } }
+      }
+    },
+    "拖动或使用焦点菜单调整构图，捏合或使用滑块缩放。": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "拖动或使用焦点菜单调整构图，捏合或使用滑块缩放。" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Drag or use the focus menu to adjust the crop. Pinch or use the slider to zoom." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "ドラッグまたは焦点メニューで構図を調整し、ピンチまたはスライダで拡大・縮小します。" } }
+      }
+    },
+    "使用操作菜单缩放照片或显示和隐藏控制按钮；上下轻扫切换照片。": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "使用操作菜单缩放照片或显示和隐藏控制按钮；上下轻扫切换照片。" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Use the actions menu to zoom or show and hide controls; swipe up or down to change photos." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "アクションメニューで写真を拡大したり、コントロールを表示または非表示にしたりできます。上下にスワイプして写真を切り替えます。" } }
+      }
+    },
+    "使用操作菜单缩放照片或显示和隐藏控制按钮。": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "使用操作菜单缩放照片或显示和隐藏控制按钮。" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Use the actions menu to zoom or show and hide controls." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "アクションメニューで写真を拡大したり、コントロールを表示または非表示にしたりできます。" } }
+      }
+    },
+    "重置缩放": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "重置缩放" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Reset zoom" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "拡大率をリセット" } }
+      }
+    },
+    "放大照片": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "放大照片" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Zoom in" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "写真を拡大" } }
+      }
+    },
+    "隐藏控制按钮": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "隐藏控制按钮" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Hide controls" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "コントロールを非表示" } }
+      }
+    },
+    "显示控制按钮": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "显示控制按钮" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Show controls" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "コントロールを表示" } }
+      }
+    },
+    "配置壁纸快捷指令…": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "配置壁纸快捷指令…" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Set Up Wallpaper Shortcut…" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "壁紙ショートカットを設定…" } }
+      }
+    },
+    "更多操作": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "更多操作" } },
+        "en": { "stringUnit": { "state": "translated", "value": "More Actions" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "その他の操作" } }
+      }
+    },
     "%lld / %lld, 已收藏": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "%1$lld of %2$lld, Favorited" } },
@@ -225,6 +323,7 @@
     },
     "已请求运行 Daybreak Apply。运行结果未知，Daybreak 无法确认系统壁纸是否更换。": {
       "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已请求运行 Daybreak Apply。运行结果未知，Daybreak 无法确认系统壁纸是否更换。" } },
         "en": { "stringUnit": { "state": "translated", "value": "Daybreak Apply was requested. The result is unknown; Daybreak cannot confirm whether the system wallpaper changed." } },
         "ja": { "stringUnit": { "state": "translated", "value": "Daybreak Apply の実行をリクエストしました。結果は不明です。Daybreak は壁紙が変更されたか確認できません。" } }
       }

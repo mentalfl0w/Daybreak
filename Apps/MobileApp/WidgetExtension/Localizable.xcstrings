@@ -1,6 +1,13 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "缩略图不可用": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Thumbnail unavailable" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "サムネイルを表示できません" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "缩略图不可用" } }
+      }
+    },
     "Today's wallpaper" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Today's wallpaper" } },

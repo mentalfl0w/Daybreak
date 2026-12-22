@@ -7,17 +7,15 @@ import SwiftUI
 /// Compact widths use a native drill-down list; wide widths use a split view.
 /// The breakpoint is measured from the available container, never from a
 /// device identifier or orientation. Every value and mutation comes from the
-/// shared `MobileStore`. The window shell owns the drill-down path and split
-/// selection; this screen owns only transient operation state.
+/// shared `MobileStore`. The window shell owns the selected category; this
+/// screen owns only transient operation state.
 struct SettingsScreen: View {
     let store: MobileStore
     let navigation: MobileNavigationState
 
     @Environment(\.locale) private var locale
-    /// Owned by the window shell so the drill-down survives a compact/wide
-    /// chrome change.
-    @Binding private var path: [SettingsCategory]
-    @Binding private var selectedCategory: SettingsCategory?
+    /// Shared by both layouts so resizing preserves explicit navigation.
+    @Binding private var selection: SettingsCategory?
     @State private var isChangingLanguage = false
     @State private var isChangingQuality = false
     @State private var isReadingCache = false
@@ -30,19 +28,17 @@ struct SettingsScreen: View {
     init(
         store: MobileStore,
         navigation: MobileNavigationState,
-        path: Binding<[SettingsCategory]>,
-        selectedCategory: Binding<SettingsCategory?>
+        selection: Binding<SettingsCategory?>
     ) {
         self.store = store
         self.navigation = navigation
-        _path = path
-        _selectedCategory = selectedCategory
+        _selection = selection
     }
 
     var body: some View {
         GeometryReader { proxy in
             Group {
-                if proxy.size.width >= 760 {
+                if MobileSplitLayout.fits(proxy.size) {
                     splitLayout
                 } else {
                     compactLayout
@@ -79,7 +75,10 @@ struct SettingsScreen: View {
     // MARK: Layouts
 
     private var compactLayout: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: Binding(
+            get: { SettingsNavigationMapping.path(for: selection) },
+            set: { selection = SettingsNavigationMapping.selection(for: $0) }
+        )) {
             rootList
                 .navigationTitle("设置", locale: locale)
                 .toolbarTitleDisplayMode(.inlineLarge)
@@ -90,19 +89,27 @@ struct SettingsScreen: View {
     }
 
     private var splitLayout: some View {
-        NavigationSplitView {
-            List(SettingsCategory.allCases, selection: $selectedCategory) { category in
+        // Highlight the displayed default without pushing it when the window narrows.
+        let sidebarSelection = Binding<SettingsCategory?>(
+            get: { SettingsNavigationMapping.detail(for: selection) },
+            set: { selection = $0 }
+        )
+        return NavigationSplitView {
+            List(SettingsCategory.allCases, selection: sidebarSelection) { category in
                 Label(category.title, systemImage: category.systemImage)
                     .tag(category)
             }
             .navigationTitle("设置", locale: locale)
             .toolbarTitleDisplayMode(.inlineLarge)
             .listStyle(.sidebar)
-            .wideShellTabBarInset()
         } detail: {
             NavigationStack {
-                destination(for: selectedCategory ?? .language)
+                destination(for: SettingsNavigationMapping.detail(for: selection))
+                    .toolbarTitleDisplayMode(.inlineLarge)
             }
+            // Discard a pushed subpage (such as the capacity picker) when
+            // the sidebar or a sync link selects a different category.
+            .id(SettingsNavigationMapping.detail(for: selection))
             .background {
                 Color(uiColor: .systemGroupedBackground)
                     .ignoresSafeArea()
@@ -183,7 +190,6 @@ struct SettingsScreen: View {
             }
         }
         .listStyle(.insetGrouped)
-        .wideShellTabBarInset()
     }
 
     // MARK: Destinations
@@ -487,6 +493,20 @@ struct SettingsScreen: View {
 
 // MARK: - Categories
 
+enum SettingsNavigationMapping {
+    static func path(for selection: SettingsCategory?) -> [SettingsCategory] {
+        selection.map { [$0] } ?? []
+    }
+
+    static func selection(for path: [SettingsCategory]) -> SettingsCategory? {
+        path.last
+    }
+
+    static func detail(for selection: SettingsCategory?) -> SettingsCategory {
+        selection ?? .language
+    }
+}
+
 enum SettingsCategory: String, CaseIterable, Identifiable, Hashable, Sendable {
     case language
     case market
@@ -529,20 +549,27 @@ private struct SettingsRootRow: View {
     let value: String?
 
     var body: some View {
-        HStack(spacing: 12) {
-            Label(title, systemImage: systemImage)
-                .labelStyle(.titleAndIcon)
-
-            Spacer(minLength: 8)
-
-            if let value {
-                Text(verbatim: value)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                Label(title, systemImage: systemImage)
+                Spacer(minLength: 8)
+                valueText
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Label(title, systemImage: systemImage)
+                valueText
             }
         }
-        .frame(minHeight: 36)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var valueText: some View {
+        if let value {
+            Text(verbatim: value)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

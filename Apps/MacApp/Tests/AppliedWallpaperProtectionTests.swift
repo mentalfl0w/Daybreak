@@ -950,6 +950,44 @@ struct DockIconVisibilityTests {
         #expect(DockIconVisibility.isEnabled(in: defaults))
     }
 
+    @Test("Menu bar visibility defaults to visible and persists")
+    @MainActor
+    func menuBarChoicePersists() throws {
+        let defaults = try makeDefaults()
+        let model = AppModel(defaults: defaults, wallpaper: FakeAutomaticWallpaperIntegration())
+        #expect(model.showsMenuBarIcon)
+        model.setShowsMenuBarIcon(false)
+        #expect(!model.showsMenuBarIcon)
+        #expect(!MenuBarIconVisibility.isEnabled(in: defaults))
+        let reloaded = AppModel(defaults: defaults, wallpaper: FakeAutomaticWallpaperIntegration())
+        #expect(!reloaded.showsMenuBarIcon)
+        reloaded.setShowsMenuBarIcon(true)
+        #expect(MenuBarIconVisibility.isEnabled(in: defaults))
+    }
+
+    @Test("A hidden Dock prevents removal of the menu bar entry")
+    @MainActor
+    func keepsMenuBarWhenDockHidden() throws {
+        let defaults = try makeDefaults()
+        DockIconVisibility.store(false, in: defaults)
+        let model = AppModel(defaults: defaults, wallpaper: FakeAutomaticWallpaperIntegration())
+        model.setShowsMenuBarIcon(false)
+        #expect(model.showsMenuBarIcon)
+        #expect(MenuBarIconVisibility.isEnabled(in: defaults))
+    }
+
+    @Test("Conflicting saved preferences restore and persist the menu bar entry")
+    @MainActor
+    func repairsBothHiddenAtStartup() throws {
+        let defaults = try makeDefaults()
+        DockIconVisibility.store(false, in: defaults)
+        MenuBarIconVisibility.store(false, in: defaults)
+        let model = AppModel(defaults: defaults, wallpaper: FakeAutomaticWallpaperIntegration())
+        #expect(!model.showsDockIcon)
+        #expect(model.showsMenuBarIcon)
+        #expect(MenuBarIconVisibility.isEnabled(in: defaults))
+    }
+
     @Test("Visibility maps to the documented activation policies")
     func activationPolicyMapping() {
         #expect(

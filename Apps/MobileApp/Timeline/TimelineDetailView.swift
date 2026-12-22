@@ -53,7 +53,6 @@ struct TimelineDetailView: View {
         .refreshable {
             await model.refresh()
         }
-        .wideShellTabBarInset()
         .onChange(of: navigation.viewerFocusRestoreToken) { _, _ in
             guard navigation.selectedSection == .timeline else { return }
             heroAccessibilityFocused = true
@@ -552,6 +551,8 @@ struct TimelineHeroImage: View {
     let isWide: Bool
 
     @Environment(TimelineModel.self) private var model
+    @Environment(MobileNavigationState.self) private var navigation
+    @Environment(\.scenePhase) private var scenePhase
     @State private var image: TimelineDetailImage?
     @State private var displayedIdentity: String?
     @State private var loadedKey: String?
@@ -585,7 +586,8 @@ struct TimelineHeroImage: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .task(id: taskID) {
+            .task(id: "\(taskID)-\(navigation.selectedSection == .timeline)-\(scenePhase == .active)") {
+                guard navigation.selectedSection == .timeline, scenePhase == .active else { return }
                 await load()
             }
             .accessibilityHidden(true)

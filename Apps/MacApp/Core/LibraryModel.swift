@@ -6,28 +6,22 @@ import Observation
 
 // MARK: - Image decoding
 
-/// Bounded thumbnail decoder for the history grid and calendar.
-///
-/// `ImageAssetLoader` is tuned for one hero image and keeps only four decoded
-/// entries. A gallery can show dozens of thumbnails at once, so this loader
-/// uses the same ImageIO downsampling rules with a larger bounded cache.
+/// Bounded thumbnail and detail decoder for the library.
 actor LibraryImageLoader {
-    private var cache: [String: DecodedImage] = [:]
-    private var costs: [String: Int] = [:]
-    private var totalCost = 0
-    private var insertionOrder: [String] = []
-    private let maximumEntries: Int
-    private let maximumBytes: Int
-
-    init(maximumEntries: Int = 64, maximumBytes: Int = 128 * 1024 * 1024) {
-        self.maximumEntries = max(8, maximumEntries)
-        self.maximumBytes = max(0, maximumBytes)
-    }
-
     func image(at url: URL, maxPixelSize: Int) throws -> DecodedImage {
-        let boundedSize = max(64, min(maxPixelSize, 8_192))
-        let key = "\(url.path)#\(boundedSize)"
-        if let cached = cache[key] {
+        try Task.checkCancellation()
+        let boundedSize = max(64, min(maxPixelSize, 6_144))
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let key = MacDecodedImageCache.Key(
+            path: url.path,
+            maxPixelSize: boundedSize,
+            modifiedAt: attributes?[.modificationDate] as? Date,
+            fileNumber: (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value,
+            fileSize: (attributes?[.size] as? NSNumber)?.uint64Value,
+            category: boundedSize <= 1_024 ? .gallery : .hero
+        )
+        let (cached, generation) = MacDecodedImageCache.shared.lookup(key)
+        if attributes != nil, let cached {
             return cached
         }
 
@@ -59,6 +53,7 @@ actor LibraryImageLoader {
             throw ImageDecodeError.unsupportedImage
         }
 
+        try Task.checkCancellation()
         let decoded = DecodedImage(
             image: NSImage(
                 cgImage: cgImage,
@@ -67,21 +62,12 @@ actor LibraryImageLoader {
             pixelWidth: cgImage.width,
             pixelHeight: cgImage.height
         )
-        insert(decoded, for: key, cost: cgImage.bytesPerRow * cgImage.height)
-        return decoded
-    }
-
-    private func insert(_ image: DecodedImage, for key: String, cost: Int) {
-        guard cost <= maximumBytes else { return }
-        insertionOrder.append(key)
-        cache[key] = image
-        costs[key] = cost
-        totalCost += cost
-        while insertionOrder.count > maximumEntries || totalCost > maximumBytes {
-            let oldest = insertionOrder.removeFirst()
-            cache[oldest] = nil
-            totalCost -= costs.removeValue(forKey: oldest) ?? 0
+        if attributes != nil {
+            MacDecodedImageCache.shared.insert(
+                decoded, cost: cgImage.bytesPerRow * cgImage.height, for: key, generation: generation
+            )
         }
+        return decoded
     }
 }
 

@@ -57,6 +57,7 @@ public actor MobileDataStore: RepositorySnapshotProviding {
     var inFlightImages: [ImageRequestKey: InFlightImageRequest] = [:]
     var automaticCacheEvictionTask: Task<Void, Never>?
     var automaticCacheEvictionRequested = false
+    var evictionRevision: UInt64 = 0
 
     public init(
         directory: URL = MobileDataStore.defaultDirectory,

@@ -483,6 +483,10 @@ public final class MobileStore {
         await setMarketSelection(.market(market))
     }
 
+    var timelineEvictionRevision: UInt64 {
+        get async { await dataStore.evictionRevision }
+    }
+
     public func timelineSnapshot() async throws -> RepositorySnapshot {
         try await dataStore.repositorySnapshot()
     }

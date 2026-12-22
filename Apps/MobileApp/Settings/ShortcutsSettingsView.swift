@@ -16,6 +16,5 @@ struct ShortcutsSettingsView: View {
                 .frame(maxWidth: .infinity)
         }
         .navigationTitle("快捷指令", locale: locale)
-        .wideShellTabBarInset()
     }
 }

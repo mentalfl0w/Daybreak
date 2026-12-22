@@ -28,6 +28,8 @@ public struct WallpaperPreviewView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.openURL) private var openURL
+    @AppStorage(DaybreakShortcutGuideStorage.applyConfigured) private var applyConfigured = false
 
     @State private var loader = WallpaperPreviewImageLoader()
     @State private var loadedImage: WallpaperPreviewImage?
@@ -43,6 +45,7 @@ public struct WallpaperPreviewView: View {
     @State private var exportState: ExportState = .idle
     @State private var shareItem: WallpaperShareItem?
     @State private var alert: WallpaperPreviewAlert?
+    @State private var photoSaved = false
     @State private var dragStart: WallpaperCropFocus?
     @State private var zoomStart: Double?
     @State private var exportTask: Task<Void, Never>?
@@ -68,6 +71,9 @@ public struct WallpaperPreviewView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .onChange(of: settings) { photoSaved = false }
+        .onChange(of: exportFormat) { photoSaved = false }
+        .onChange(of: request.id) { photoSaved = false }
         .task(id: request.displayImageURL) {
             imageLoadTask?.cancel()
             let task = Task { await loadImage() }
@@ -87,21 +93,22 @@ public struct WallpaperPreviewView: View {
                 }
             }
         }
-        .alert(item: $alert) { value in
-            switch value {
-            case .photoSaved:
-                return Alert(
-                    title: Text("已保存到照片"),
-                    message: Text("图片已添加到照片图库。Daybreak 不会直接设置系统壁纸。"),
-                    dismissButton: .default(Text("好"))
-                )
-            case .error(let message):
-                return Alert(
-                    title: Text("操作未完成"),
-                    message: Text(verbatim: message),
-                    dismissButton: .default(Text("好"))
-                )
+        .alert("操作未完成", isPresented: Binding(
+            get: { alert != nil },
+            set: { if !$0 { alert = nil } }
+        ), presenting: alert) { failure in
+            if failure.permissionDenied {
+                Button("打开设置") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        openURL(url)
+                    }
+                }
+            } else {
+                Button("重试") { startExport(failure.destination) }
             }
+            Button("取消", role: .cancel) {}
+        } message: { failure in
+            Text(verbatim: failure.message)
         }
         .sheet(item: $shareItem) { item in
             WallpaperShareSheet(fileURL: item.url)
@@ -245,10 +252,11 @@ public struct WallpaperPreviewView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(settings.preset.localizedTitleKey))
         .accessibilityValue(Text(verbatim: "\(settings.preset.ratioLabel) · \(zoomPercentText)"))
-        .accessibilityHint(Text("拖动调整焦点，捏合调整缩放"))
+        .accessibilityHint(Text("拖动或使用焦点菜单调整构图，捏合或使用滑块缩放。"))
         .accessibilityAdjustableAction { direction in
             adjustZoom(direction)
         }
+        .accessibilityActions { focusActions }
         .accessibilityAction(named: Text("重置构图")) {
             resetComposition()
         }
@@ -344,6 +352,14 @@ public struct WallpaperPreviewView: View {
 
     private var zoomRow: some View {
         HStack(spacing: 10) {
+            Menu {
+                focusActions
+            } label: {
+                Image(systemName: "scope")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("调整构图焦点")
             Image(systemName: "minus.magnifyingglass")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -365,6 +381,24 @@ public struct WallpaperPreviewView: View {
                 .frame(width: 44, alignment: .trailing)
         }
         .disabled(loadedImage == nil || isLoadingImage)
+    }
+
+    @ViewBuilder
+    private var focusActions: some View {
+        Button("焦点向左", systemImage: "arrow.left") { moveFocus(x: -1, y: 0) }
+        Button("焦点向右", systemImage: "arrow.right") { moveFocus(x: 1, y: 0) }
+        Button("焦点向上", systemImage: "arrow.up") { moveFocus(x: 0, y: -1) }
+        Button("焦点向下", systemImage: "arrow.down") { moveFocus(x: 0, y: 1) }
+    }
+
+    private func moveFocus(x: Double, y: Double) {
+        updateGeometry { geometry in
+            let step = geometry.normalizedCropSize
+            geometry.setFocalPoint(WallpaperCropFocus(
+                x: geometry.focalPoint.x + x * step.width / 10,
+                y: geometry.focalPoint.y + y * step.height / 10
+            ))
+        }
     }
 
     private var actionRow: some View {
@@ -441,6 +475,23 @@ public struct WallpaperPreviewView: View {
     @ViewBuilder
     private var statusRow: some View {
         VStack(spacing: 6) {
+            if photoSaved {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle")
+                        .accessibilityHidden(true)
+                    Text("图片已添加到照片图库。Daybreak 不会直接设置系统壁纸。")
+                        .font(.caption)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        photoSaved = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("关闭")
+                }
+            }
             HStack(spacing: 8) {
                 if case .exporting(let destination) = exportState {
                     ProgressView()
@@ -481,9 +532,15 @@ public struct WallpaperPreviewView: View {
                     onSetWallpaperRequested()
                     dismiss()
                 } label: {
-                    Label("用快捷指令设置壁纸…", systemImage: "wand.and.stars")
-                        .font(.callout)
-                        .frame(maxWidth: .infinity)
+                    Group {
+                        if applyConfigured {
+                            Label("用快捷指令设置壁纸…", systemImage: "wand.and.stars")
+                        } else {
+                            Label("配置壁纸快捷指令…", systemImage: "wand.and.stars")
+                        }
+                    }
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.bordered)
                 .tint(.white)
@@ -593,6 +650,7 @@ public struct WallpaperPreviewView: View {
 
         let currentSettings = settings
         let currentFormat = exportFormat
+        photoSaved = false
         exportState = .exporting(destination)
         exportTask = Task { @MainActor in
             defer {
@@ -611,16 +669,34 @@ public struct WallpaperPreviewView: View {
                 switch destination {
                 case .photos:
                     try await WallpaperPhotoSaver.saveToPhotos(fileURL: result.fileURL)
-                    alert = .photoSaved
+                    guard !Task.isCancelled else { return }
+                    photoSaved = settings == currentSettings && exportFormat == currentFormat
+                    UIAccessibility.post(
+                        notification: .announcement,
+                        argument: MobileLocalizedString.resolve(
+                            "图片已添加到照片图库。Daybreak 不会直接设置系统壁纸。",
+                            locale: locale
+                        )
+                    )
                 case .share:
                     shareItem = WallpaperShareItem(url: result.fileURL)
                 }
             } catch is CancellationError {
                 // Dismissal cancels the task; no user-facing error.
             } catch let error as WallpaperPreviewError {
-                alert = .error(error.description(in: locale))
+                guard !Task.isCancelled else { return }
+                alert = WallpaperPreviewAlert(
+                    message: error.description(in: locale),
+                    destination: destination,
+                    permissionDenied: error == .photosPermissionDenied
+                )
             } catch {
-                alert = .error(error.localizedDescription)
+                guard !Task.isCancelled else { return }
+                alert = WallpaperPreviewAlert(
+                    message: error.localizedDescription,
+                    destination: destination,
+                    permissionDenied: false
+                )
             }
         }
     }
@@ -774,16 +850,10 @@ private struct WallpaperShareItem: Identifiable {
     let url: URL
 }
 
-private enum WallpaperPreviewAlert: Identifiable {
-    case photoSaved
-    case error(String)
-
-    var id: String {
-        switch self {
-        case .photoSaved: return "photo-saved"
-        case .error(let message): return "error-\(message)"
-        }
-    }
+private struct WallpaperPreviewAlert {
+    let message: String
+    let destination: ExportDestination
+    let permissionDenied: Bool
 }
 
 private extension WallpaperCropPreset {

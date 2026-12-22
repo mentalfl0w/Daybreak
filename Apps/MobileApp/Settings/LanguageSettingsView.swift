@@ -19,14 +19,11 @@ struct LanguageSettingsView: View {
                 ForEach(SettingsLanguage.allCases) { language in
                     languageRow(language)
                 }
-            } header: {
-                Text("界面语言")
             } footer: {
                 Text("界面语言独立于内容地区；更改后 Daybreak 的界面文字立即使用所选语言。Bing 来源介绍不会被自动翻译。系统弹出的面板与部分系统控件仍跟随系统语言。")
             }
         }
         .navigationTitle("界面语言", locale: locale)
-        .wideShellTabBarInset()
         .disabled(isUpdating)
         .overlay {
             if isUpdating {

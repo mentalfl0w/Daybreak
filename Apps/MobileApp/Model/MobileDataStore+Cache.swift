@@ -154,7 +154,9 @@ extension MobileDataStore {
     public func evict(limits: CacheLimits) async throws -> CacheEvictionResult {
         let repository = try await repositoryOrThrow()
         do {
-            return try await repository.evictLeastRecentlyUsed(limits: limits)
+            let result = try await repository.evictLeastRecentlyUsed(limits: limits)
+            if !result.evictedAssets.isEmpty { evictionRevision &+= 1 }
+            return result
         } catch {
             throw MobileStoreError.cacheOperationFailed(
                 MobileErrorText.describe(error)
@@ -184,8 +186,7 @@ extension MobileDataStore {
         while automaticCacheEvictionRequested {
             automaticCacheEvictionRequested = false
             let limits = settingsStore.load().cacheLimits
-            guard let repository = try? await repositoryOrThrow() else { continue }
-            _ = try? await repository.evictLeastRecentlyUsed(limits: limits)
+            _ = try? await evict(limits: limits)
         }
         automaticCacheEvictionTask = nil
     }

@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import UIKit
 
 /// A decoded image that can cross actor boundaries safely.
 ///
@@ -27,7 +28,17 @@ enum TimelineImageError: Error, Equatable, Sendable {
 /// keyed by file path, target pixel size and modification date so a refreshed
 /// file is not served from a stale cache.
 actor TimelineImageLoader {
-    static let shared = TimelineImageLoader()
+    static let shared: TimelineImageLoader = {
+        let loader = TimelineImageLoader()
+        _ = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            Task { await loader.removeAll() }
+        }
+        return loader
+    }()
 
     private struct Key: Hashable {
         let path: String

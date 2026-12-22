@@ -2,6 +2,14 @@ import DaybreakCore
 import Foundation
 import Observation
 
+/// Both master/detail surfaces need room for the list and its detail.
+/// A wide but short window still uses a single navigation stack.
+enum MobileSplitLayout {
+    static func fits(_ size: CGSize) -> Bool {
+        size.width >= 760 && size.height >= 500
+    }
+}
+
 // MARK: - Interface-language lookup
 
 /// Resolves Daybreak string-catalog keys in an explicit interface language.

@@ -13,9 +13,6 @@ import SwiftUI
 /// list. Its content column matches the Settings form column so the tab reads
 /// like the other settings pages. The cached-file list is paginated over the
 /// model's stable order rather than rendering every row.
-///
-/// `AppShell` supplies the main window's frosted backdrop, so panels here keep
-/// opaque semantic fills and text never sits on two stacked blurs.
 struct StorageView: View {
     let model: StorageScreenModel
     @Environment(\.locale) private var locale
@@ -790,6 +787,7 @@ struct StorageView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .accessibilityLabel("删除 \(row.title ?? MacLocalizedString.resolve("来源未提供标题", locale: locale)) 的\(RecapCopy.assetKindLabel(row.asset.kind))，\(row.asset.wallpaperID.description)")
             .disabled(row.isProtected || model.isPerformingAction || model.isLoading)
             .help(
                 row.isProtected

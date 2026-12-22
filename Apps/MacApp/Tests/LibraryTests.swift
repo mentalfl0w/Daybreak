@@ -158,6 +158,30 @@ struct LibraryTests {
         #expect(model.market == .enUS)
     }
 
+    @Test("returning to library preserves selection and imports hidden changes")
+    @MainActor
+    func appearanceReloadPreservesSelectionAndImportsChanges() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DaybreakLibraryRevisit-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now: @Sendable () -> Date = { Self.fixedNow }
+        let service = try TodayService(directory: directory, now: now)
+        let selected = occurrence("2027-01-14", imageID: "selected")
+        let imported = occurrence("2027-01-13", imageID: "imported")
+        _ = try await service.repository.upsertOccurrences([selected])
+        let model = LibraryModel(service: service, market: .zhCN, now: now)
+        await model.load()
+        await model.reveal(key: selected.id, wallpaperID: selected.wallpaperID)
+
+        await model.load(onAppearance: true)
+        #expect(model.selection?.payload?.wallpaperID == selected.wallpaperID)
+
+        _ = try await service.repository.upsertOccurrences([imported])
+        await model.load(onAppearance: true)
+        #expect(model.selection?.payload?.wallpaperID == selected.wallpaperID)
+        #expect(model.galleryItems.contains { $0.wallpaperID == imported.wallpaperID })
+    }
+
     @Test("legacy dated link resolves the requested market without switching the preference")
     @MainActor
     func legacyDatedLinkIsReadOnly() async throws {

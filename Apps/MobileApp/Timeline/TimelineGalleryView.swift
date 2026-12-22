@@ -35,7 +35,6 @@ struct TimelineGalleryView: View {
         .refreshable {
             await model.refresh()
         }
-        .wideShellTabBarInset()
     }
 
     private var header: some View {

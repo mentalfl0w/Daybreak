@@ -37,7 +37,7 @@ struct SourceLink<Label: View>: View {
     }
 }
 
-/// Attach to the stable MobileRootView, above its compact/wide shell switch.
+/// Present source links above the tabs so resizing preserves the reading position.
 @MainActor
 extension View {
     func sourceBrowserHost() -> some View {

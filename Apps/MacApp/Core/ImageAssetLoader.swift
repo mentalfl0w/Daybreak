@@ -27,43 +27,128 @@ enum ImageDecodeError: Error, LocalizedError {
     }
 }
 
-/// Reads and downsamples cached images away from the main actor.
-///
-/// ImageIO is asked for a bounded thumbnail instead of decoding a full UHD
-/// bitmap for the window preview.
-actor ImageAssetLoader {
-    private struct Key: Hashable {
+/// Process-wide budgets prevent multiple windows and image loaders from
+/// independently retaining full-sized decoded images.
+final class MacDecodedImageCache: @unchecked Sendable {
+    enum Category: Hashable {
+        case gallery, hero
+
+        var byteLimit: Int {
+            switch self {
+            case .gallery: 32 * 1_024 * 1_024
+            case .hero: 64 * 1_024 * 1_024
+            }
+        }
+
+        var entryLimit: Int {
+            switch self {
+            case .gallery: 128
+            case .hero: 4
+            }
+        }
+    }
+
+    struct Key: Hashable {
         let path: String
         let maxPixelSize: Int
         let modifiedAt: Date?
         let fileNumber: UInt64?
         let fileSize: UInt64?
+        let category: Category
     }
 
-    private struct CacheEntry {
+    private struct Entry {
         let image: DecodedImage
         let cost: Int
     }
 
-    private var cache: [Key: CacheEntry] = [:]
-    private var insertionOrder: [Key] = []
-    private let maximumEntries = 4
-    private let maximumBytes = 128 * 1_024 * 1_024
-    private var cachedBytes = 0
+    static let shared = MacDecodedImageCache()
+
+    private let lock = NSLock()
+    private var entries: [Key: Entry] = [:]
+    private var order: [Key] = []
+    private var costs: [Category: Int] = [:]
+    private var generation = 0
+    private var pressureSource: DispatchSourceMemoryPressure?
+    private var closeObserver: NSObjectProtocol?
+
+    init() {
+        let source = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.warning, .critical], queue: .global(qos: .utility)
+        )
+        source.setEventHandler { [weak self] in self?.removeAll() }
+        source.resume()
+        pressureSource = source
+        closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: nil, queue: nil
+        ) { [weak self] _ in self?.removeAll() }
+    }
+
+    deinit {
+        pressureSource?.cancel()
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+    }
+
+    func lookup(_ key: Key) -> (DecodedImage?, Int) {
+        lock.withLock {
+            (entries[key]?.image, generation)
+        }
+    }
+
+    func insert(_ image: DecodedImage, cost: Int, for key: Key, generation: Int) {
+        lock.withLock {
+            guard generation == self.generation, cost <= key.category.byteLimit else { return }
+            if let previous = entries.removeValue(forKey: key) {
+                costs[key.category, default: 0] -= previous.cost
+                order.removeAll { $0 == key }
+            }
+            entries[key] = Entry(image: image, cost: cost)
+            order.append(key)
+            costs[key.category, default: 0] += cost
+            while (costs[key.category, default: 0] > key.category.byteLimit
+                   || order.lazy.filter({ $0.category == key.category }).count > key.category.entryLimit),
+                  let index = order.firstIndex(where: { $0.category == key.category }) {
+                let oldest = order.remove(at: index)
+                if let removed = entries.removeValue(forKey: oldest) {
+                    costs[key.category, default: 0] -= removed.cost
+                }
+            }
+        }
+    }
+
+    func removeAll() {
+        lock.withLock {
+            generation &+= 1
+            entries.removeAll()
+            order.removeAll()
+            costs.removeAll()
+        }
+    }
+}
+
+/// Reads and downsamples cached images away from the main actor.
+actor ImageAssetLoader {
+    private let category: MacDecodedImageCache.Category
+
+    init(category: MacDecodedImageCache.Category = .hero) {
+        self.category = category
+    }
 
     func image(at url: URL, maxPixelSize: Int) throws -> DecodedImage {
         try Task.checkCancellation()
-        let boundedSize = max(128, min(maxPixelSize, 8_192))
+        let boundedSize = max(128, min(maxPixelSize, 6_144))
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-        let key = Key(
+        let key = MacDecodedImageCache.Key(
             path: url.path,
             maxPixelSize: boundedSize,
             modifiedAt: attributes?[.modificationDate] as? Date,
             fileNumber: (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value,
-            fileSize: (attributes?[.size] as? NSNumber)?.uint64Value
+            fileSize: (attributes?[.size] as? NSNumber)?.uint64Value,
+            category: category
         )
-        if attributes != nil, let cached = cache[key] {
-            return cached.image
+        let (cached, generation) = MacDecodedImageCache.shared.lookup(key)
+        if attributes != nil, let cached {
+            return cached
         }
 
         let data: Data
@@ -104,31 +189,14 @@ actor ImageAssetLoader {
             pixelHeight: cgImage.height
         )
         if attributes != nil {
-            insert(decoded, cost: cgImage.bytesPerRow * cgImage.height, for: key)
+            MacDecodedImageCache.shared.insert(
+                decoded, cost: cgImage.bytesPerRow * cgImage.height, for: key, generation: generation
+            )
         }
         return decoded
     }
 
     func removeAll() {
-        cache.removeAll()
-        insertionOrder.removeAll()
-        cachedBytes = 0
-    }
-
-    private func insert(_ image: DecodedImage, cost: Int, for key: Key) {
-        guard cost <= maximumBytes else { return }
-        if let previous = cache[key] {
-            cachedBytes -= previous.cost
-            insertionOrder.removeAll { $0 == key }
-        }
-        insertionOrder.append(key)
-        cache[key] = CacheEntry(image: image, cost: cost)
-        cachedBytes += cost
-        while insertionOrder.count > maximumEntries || cachedBytes > maximumBytes {
-            let oldest = insertionOrder.removeFirst()
-            if let removed = cache.removeValue(forKey: oldest) {
-                cachedBytes -= removed.cost
-            }
-        }
+        MacDecodedImageCache.shared.removeAll()
     }
 }

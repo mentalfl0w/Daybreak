@@ -280,7 +280,6 @@ struct TimelineCalendarView: View {
         .refreshable {
             await model.refresh()
         }
-        .wideShellTabBarInset()
         .sheet(isPresented: $showsPicker) {
             TimelineMonthYearPicker(
                 initialYear: model.display == .year ? model.displayYear : model.monthKey.year

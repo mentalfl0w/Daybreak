@@ -39,6 +39,51 @@ enum LibraryBrowseMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Only the active Timeline installs search and its Find command. Keep native
+/// focus changes local to the field rather than invalidating the whole page.
+private struct LibrarySearchToolbar: View {
+    let model: LibraryModel
+    @Binding var isPresented: Bool
+    let openSearch: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let host = Color.clear
+            .frame(width: 0, height: 0)
+            .searchable(
+                text: Binding(get: { model.searchQuery }, set: model.setSearchQuery),
+                isPresented: $isPresented,
+                placement: .toolbar,
+                prompt: Text("搜索标题、故事和日期")
+            )
+            .focusedSceneValue(\.findInLibrary, find)
+        if #available(macOS 15, *) {
+            host.searchFocused($focused)
+        } else {
+            host
+        }
+    }
+
+    private func find() {
+        openSearch()
+        focused = true
+    }
+}
+
+extension LibraryModel {
+    func windowSubtitle(in locale: Locale) -> String {
+        var parts = [
+            MacLocalizedString.resolve("本机离线记录", locale: locale),
+            LocalePresentation.marketName(for: market, in: locale)
+        ]
+        if let asOf {
+            let date = LibraryDateFormat.longDate(asOf, locale: locale)
+            parts.append(MacLocalizedString.resolve("截至 \(date)", locale: locale))
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
 // MARK: - Library
 /// Offline 时光 page: an image-led gallery, a complete monthly calendar with
 /// explicit per-date state, a dedicated recap mode, and one selected-day detail
@@ -49,6 +94,7 @@ struct LibraryView: View {
     /// The recap engine powers the dedicated recap mode.
     let recap: RecapScreenModel
     let appModel: AppModel
+    let isActive: Bool
     @Binding private var favoritePhoto: WallpaperID?
     @Binding private var pendingFullPhoto: DaybreakWidgetDestination?
     @Binding private var pendingRecapDetail: Bool
@@ -88,11 +134,17 @@ struct LibraryView: View {
     }
     @State private var previousSearches: [SearchLevel] = []
     @State private var restoreGalleryFocus = false
+    @State private var keyboardSelectionID: OccurrenceKey?
+    @State private var retainsGalleryThumbnails = false
+    @State private var galleryFocusRequest: OccurrenceKey?
+    @State private var galleryPreviewOrigin: OccurrenceKey?
+    @FocusState private var galleryFocus: OccurrenceKey?
 
     init(
         model: LibraryModel,
         recap: RecapScreenModel,
         appModel: AppModel,
+        isActive: Bool = true,
         favoritePhoto: Binding<WallpaperID?> = .constant(nil),
         pendingFullPhoto: Binding<DaybreakWidgetDestination?> = .constant(nil),
         pendingRecapDetail: Binding<Bool> = .constant(false),
@@ -116,6 +168,7 @@ struct LibraryView: View {
         self.model = model
         self.recap = recap
         self.appModel = appModel
+        self.isActive = isActive
         self._favoritePhoto = favoritePhoto
         self._pendingFullPhoto = pendingFullPhoto
         self._pendingRecapDetail = pendingRecapDetail
@@ -139,107 +192,48 @@ struct LibraryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !showsRecap {
-                header
-                Divider()
-            }
+            header
+            Divider()
             if hasNotices {
                 notices
             }
+            // Only the browser and the separate recap sheet load artwork or
+            // restore focus. Keep activation out of the native header controls.
             content
+                .environment(\.daybreakLibraryActive, isActive)
         }
-        // All three root pages put their root title in the native window
-        // toolbar so hierarchy, type size and placement stay consistent.
-        // Timeline no longer draws a second, larger title in the content
-        // area; Today and Timeline also put their supporting line there.
-        .navigationTitle("时光")
-        .navigationSubtitle(Text(subtitle))
-        // The app shell owns the frosted window backdrop; keep this page free
-        // of an opaque fill so the backdrop remains visible.
-        // Browsing controls live in the native window toolbar, so macOS 26
-        // supplies its own Liquid Glass treatment. Content below stays
-        // flat rather than stacking additional glass cards.
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                IconSegmentedControl(
-                    selection: toolbarModeBinding,
-                    segments: LibraryBrowseMode.allCases.map {
-                        IconSegmentedControl<LibraryBrowseMode>.Segment(
-                            value: $0,
-                            title: $0.title(in: locale),
-                            systemImage: $0.systemImage
-                        )
-                    },
-                    locale: locale
+        .overlay {
+            if isActive {
+                LibrarySearchToolbar(
+                    model: model, isPresented: searchPresentationBinding, openSearch: openLibrarySearch
                 )
-                .help("在照片图库、整月日历与回顾之间切换")
-                .accessibilityLabel("图库、日历或回顾")
-
-                marketMenu
-
-                Button {
-                    isLinkSheetPresented = true
-                } label: {
-                    Label("打开 Daybreak 链接…", systemImage: "link")
-                }
-
-                Button {
-                    revealSourceToday()
-                } label: {
-                    Image(systemName: "calendar.badge.clock")
-                }
-                .disabled(model.asOf == nil || model.loadState == .loading)
-                .help(
-                    model.asOf.map {
-                        MacLocalizedString.resolve("跳到来源今天（\(libraryLongDate($0))）", locale: WallpaperInterfaceLocale.current)
-                    } ?? MacLocalizedString.resolve("来源日期未知", locale: WallpaperInterfaceLocale.current)
-                )
-                .accessibilityLabel("跳到来源今天")
-
-                Button {
-                    refreshLocalLibrary()
-                } label: {
-                    Group {
-                        if model.loadState == .loading || recap.isLoading {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                    }
-                    .frame(width: 16, height: 16)
-                }
-                .disabled(model.loadState == .loading || recap.isLoading)
-                .help("刷新本地记录")
-                .accessibilityLabel("刷新本地记录")
             }
         }
-        .searchable(
-            text: searchQueryBinding,
-            isPresented: searchPresentationBinding,
-            placement: .toolbar,
-            prompt: Text("搜索标题、故事和日期")
-        )
-        .task {
+        .task(id: isActive) {
+            guard isActive else { return }
             await model.load(onAppearance: true)
             guard !Task.isCancelled else { return }
-            await refreshRecap()
+            await browseCommands.refreshRecap()
         }
         .onChange(of: modeBinding.wrappedValue) { _, mode in
-            guard mode == .recap, model.snapshot != nil else { return }
-            Task { await refreshRecap() }
+            keyboardSelectionID = nil
+            guard isActive, mode == .recap, model.snapshot != nil else { return }
+            Task { await browseCommands.refreshRecap() }
         }
         .onChange(of: isSearchPresented) { _, presented in
             if !presented { previousSearches.removeAll() }
         }
         .onChange(of: model.monthKey) { _, _ in
-            guard modeBinding.wrappedValue != .recap else { return }
-            Task { await syncRecapMonth() }
+            guard isActive, modeBinding.wrappedValue != .recap else { return }
+            Task { await browseCommands.syncRecapMonth() }
         }
         .onChange(of: model.selection) { old, new in
             guard let new else { return }
             if old?.day.id != new.day.id || old?.payload?.wallpaperID != new.payload?.wallpaperID {
-                showCompactDetail = true
+                if keyboardSelectionID == nil || new.payload?.key != keyboardSelectionID {
+                    keyboardSelectionID = nil
+                    showCompactDetail = true
+                }
             }
         }
         .onChange(of: navigationVersion) {
@@ -252,14 +246,21 @@ struct LibraryView: View {
             pendingRecapDetail = false
             isRecapDetailPresented = true
         }
-        .sheet(isPresented: $isLinkSheetPresented) {
+        .sheet(isPresented: Binding(
+            get: { isActive && isLinkSheetPresented },
+            set: { if isActive { isLinkSheetPresented = $0 } }
+        )) {
             OpenDaybreakLinkSheet(onOpen: onOpenDestination)
         }
         .photoViewerOverlay(item: viewerBinding(inRecap: false), content: fullPhotoViewer)
-        .sheet(isPresented: $isRecapDetailPresented) {
+        .sheet(isPresented: Binding(
+            get: { isActive && isRecapDetailPresented },
+            set: { if isActive { isRecapDetailPresented = $0 } }
+        )) {
             NavigationStack {
                 ScrollView {
                     detailRail
+                        .environment(\.daybreakLibraryActive, isActive)
                         .scrollTargetLayout()
                         .padding(28)
                 }
@@ -286,9 +287,18 @@ struct LibraryView: View {
             .photoViewerOverlay(item: viewerBinding(inRecap: true), content: fullPhotoViewer)
         }
         .onChange(of: isRecapDetailPresented) { viewedPhoto = nil }
+        .onChange(of: viewedPhoto) { _, photo in
+            if photo == nil, let origin = galleryPreviewOrigin {
+                galleryPreviewOrigin = nil
+                galleryFocusRequest = origin
+            }
+        }
+        .onChange(of: isActive) { _, active in
+            if !active { isLinkSheetPresented = false }
+        }
         .alert("这张照片的记录已变更", isPresented: Binding(
-            get: { model.changedPhoto != nil },
-            set: { if !$0 { model.dismissChangedPhoto() } }
+            get: { isActive && model.changedPhoto != nil },
+            set: { if isActive && !$0 { model.dismissChangedPhoto() } }
         )) {
             Button("取消", role: .cancel) { model.dismissChangedPhoto() }
             Button("查看新版") {
@@ -303,15 +313,19 @@ struct LibraryView: View {
                 }
             }
         }
-        .focusedSceneValue(\.refreshLocalLibrary, refreshLocalLibrary)
+        .focusedSceneValue(\.refreshLocalLibrary, isActive ? browseCommands.refreshLocalLibrary : nil)
+        .focusedSceneValue(\.jumpToSourceDate,
+                           isActive && model.asOf != nil && model.loadState != .loading ? browseCommands.revealSourceToday : nil)
+        .focusedSceneValue(\.libraryBrowseMode, isActive && !isSearchPresented ? browseCommands.toolbarModeBinding : nil)
+        .focusedSceneValue(\.libraryPhotoActions, libraryPhotoActions)
         // A completed apply may have downloaded a previously missing original;
         // re-read the local snapshot so the cache badges and detail image stop
         // showing stale state. This never fetches Today's image.
         .onChange(of: appModel.applyingPayloadKey) { oldValue, newValue in
-            guard oldValue != nil, newValue == nil else { return }
+            guard isActive, oldValue != nil, newValue == nil else { return }
             Task {
                 await model.load()
-                await refreshRecap()
+                await browseCommands.refreshRecap()
             }
         }
         .alert(
@@ -333,71 +347,154 @@ struct LibraryView: View {
         } message: { action in
             Text(action.message)
         }
-        .environment(\.daybreakActivitySuppressed,
-                     isLinkSheetPresented || model.changedPhoto != nil || recap.pendingCleanup != nil
-                     || appModel.isPreparingConsent || appModel.pendingWallpaperConfirmation != nil
-                     || appModel.isApplyingWallpaper)
+    }
+
+    private var suppressesPhotoActivity: Bool {
+        !isActive || isLinkSheetPresented || model.changedPhoto != nil || recap.pendingCleanup != nil
+            || appModel.isPreparingConsent || appModel.pendingWallpaperConfirmation != nil
+            || appModel.isApplyingWallpaper
     }
 
     private var recapCleanupBinding: Binding<Bool> {
         Binding(
-            get: { recap.pendingCleanup != nil },
+            get: { isActive && recap.pendingCleanup != nil },
             set: { newValue in
-                if !newValue { recap.cancelPendingCleanup() }
+                if isActive && !newValue { recap.cancelPendingCleanup() }
             }
         )
     }
 
-    private func refreshLocalLibrary() {
-        guard model.loadState != .loading, !recap.isLoading else { return }
-        Task {
-            await model.load()
-            await refreshRecap()
-        }
+    private func openLibrarySearch() {
+        guard isActive, !isSearchPresented else { return }
+        searchOrigin = model.selection?.payload?.occurrence
+        searchOriginMarket = model.market
+        searchReadingAnchor = readingAnchor
+        returnToRecapAfterSearch = isRecapDetailPresented
+        returnToDetailAfterSearch = showCompactDetail
+        isRecapDetailPresented = false
+        showCompactDetail = false
+        isSearchPresented = true
     }
 
-    private func refreshRecap() async {
-        // RecapView resolves pending favorite links from a fresh repository read.
-        guard favoritePhoto == nil else { return }
-        if modeBinding.wrappedValue != .recap && !recapMonthMatchesSelection {
-            await syncRecapMonth()
-        } else {
-            await recap.reload(using: model.snapshot, includeYear: modeBinding.wrappedValue == .recap)
+    private var libraryPhotoActions: MacPhotoActions? {
+        guard isActive, !isSearchPresented, !showsRecap, !isRecapDetailPresented,
+              !isLinkSheetPresented, viewedPhoto == nil, !model.isLoadingSelection,
+              model.changedPhoto == nil, recap.pendingCleanup == nil,
+              let selection = model.selection, let payload = selection.payload else { return nil }
+        if modeBinding.wrappedValue == .gallery {
+            guard keyboardSelectionID == nil || keyboardSelectionID == payload.key,
+                  model.visibleGalleryItems.contains(where: {
+                      $0.id == payload.key && $0.wallpaperID == payload.wallpaperID
+                  }) else { return nil }
         }
-    }
-
-    private func syncRecapMonth() async {
-        let key = model.monthKey
-        if recap.selectedYear != key.year || recap.selectedMonth != key.month || recap.monthlyRecap == nil {
-            await recap.openMonth(year: key.year, month: key.month, using: model.snapshot, includeYear: false)
+        let item = recapPhotoItem(payload.occurrence)
+        let busy = appModel.applyingPayloadKey != nil || appModel.isPreparingConsent
+            || appModel.isApplyingWallpaper || appModel.isDownloadingOriginal
+            || appModel.pendingWallpaperConfirmation != nil
+        let download: @MainActor () -> Void = {
+            Task {
+                if await model.downloadOriginal(for: payload) {
+                    await recap.reload()
+                }
+            }
         }
-    }
-
-    private var recapMonthMatchesSelection: Bool {
-        recap.selectedYear == model.monthKey.year
-            && recap.selectedMonth == model.monthKey.month
+        let apply: @MainActor () -> Void = { appModel.beginApplyWallpaper(for: payload) }
+        return MacPhotoActions(
+            preview: {
+                if modeBinding.wrappedValue == .gallery {
+                    galleryPreviewOrigin = payload.key
+                }
+                let items = model.visibleGalleryItems.map { recapPhotoItem($0.occurrence) }
+                viewerItems = items.contains(where: { $0.id == item.id }) ? items : [item]
+                viewedPhoto = item
+            },
+            favorite: { Task { await model.toggleFavorite(payload.wallpaperID) } },
+            isFavorite: selection.day.content?.isFavorite == true,
+            download: payload.hasOriginal || model.isDownloadingOriginal(for: payload) ? nil : download,
+            apply: busy || appModel.displays.isEmpty ? nil : apply
+        )
     }
 
     // MARK: Header
 
+    private var browseCommands: LibraryBrowseCommands {
+        let dismissSearch: (@MainActor () -> Void)? = isSearchPresented ? dismissSearchForToday : nil
+        return LibraryBrowseCommands(
+            model: model, recap: recap, mode: modeBinding, favoritePhoto: $favoritePhoto,
+            isRecapDetailPresented: $isRecapDetailPresented, keyboardSelectionID: $keyboardSelectionID,
+            dismissSearch: dismissSearch
+        )
+    }
+
+    private func dismissSearchForToday() {
+        isSearchPresented = false
+        searchOrigin = nil
+        searchOriginMarket = nil
+        searchReadingAnchor = nil
+        returnToDetailAfterSearch = false
+        returnToRecapAfterSearch = false
+    }
+
+    // Keep the browsing controls with the retained content. Rebuilding the
+    // window toolbar for every visit also forces AppKit to remeasure its tabs.
     private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 20) {
-                browserTitle
-                Spacer(minLength: 12)
-                browserControls
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .center, spacing: 20) {
-                    browserTitle
+        Group {
+            if showsRecap {
+                HStack(spacing: 12) {
+                    recapSectionMenu
+                    if recap.section == .favorites, let count = recap.favoriteRecap?.favoriteImageCount {
+                        Text("\(count) 张")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
                     Spacer(minLength: 12)
+                    browseActions
                 }
-                browserControls
+            } else {
+                LibraryHeaderLayout {
+                    HStack { browserTitle }
+                    HStack { browserControls }
+                    browseActions
+                }
             }
         }
         .padding(.horizontal, 28)
-        .padding(.top, 24)
-        .padding(.bottom, 20)
+        .padding(.vertical, showsRecap ? 10 : 16)
+    }
+
+    private var recapSectionMenu: some View {
+        Menu {
+            Picker("回顾视图", selection: Binding(
+                get: { recap.section },
+                set: { recap.selectSection($0) }
+            )) {
+                ForEach(RecapSection.allCases) { section in
+                    Text(verbatim: section.title(in: locale)).tag(section)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            if recap.section == .favorites {
+                Text("收藏图片")
+            } else {
+                Text(verbatim: recap.section.title(in: locale))
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.visible)
+        .font(.title2.weight(.semibold))
+        .fixedSize()
+        .frame(minHeight: 32)
+        .accessibilityLabel("回顾视图")
+        .accessibilityValue(Text(verbatim: recap.section.title(in: locale)))
+        .help("回顾视图")
+    }
+
+    private var browseActions: some View {
+        LibraryBrowseActions(
+            commands: browseCommands, appModel: appModel, isLinkSheetPresented: $isLinkSheetPresented
+        )
     }
 
     @ViewBuilder
@@ -424,7 +521,7 @@ struct LibraryView: View {
             searchFilterPicker
         } else {
             switch modeBinding.wrappedValue {
-            case .gallery: scopePicker
+            case .gallery: LibraryScopePicker(model: model)
             case .calendar: calendarControls
             case .recap: EmptyView()
             }
@@ -456,69 +553,6 @@ struct LibraryView: View {
             }
             .frame(width: 120)
         }
-    }
-
-    private var subtitle: String {
-        var parts = [MacLocalizedString.resolve("本机离线记录", locale: WallpaperInterfaceLocale.current), marketLabel]
-        if let asOf = model.asOf {
-            parts.append(MacLocalizedString.resolve("截至 \(libraryLongDate(asOf))", locale: WallpaperInterfaceLocale.current))
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private var marketLabel: String {
-        LocalePresentation.marketName(for: model.market, in: locale)
-    }
-
-    private var marketMenuOptions: [Market] {
-        if model.market != appModel.market && !model.availableMarkets.contains(appModel.market) {
-            return [appModel.market] + model.availableMarkets
-        }
-        return model.availableMarkets
-    }
-
-    private var marketMenu: some View {
-        Menu {
-            if marketMenuOptions.isEmpty {
-                Text("没有已缓存图片的地区")
-                    .disabled(true)
-            } else {
-                ForEach(marketMenuOptions, id: \.self) { market in
-                    Button {
-                        model.updateMarket(market)
-                    } label: {
-                        let name = LocalePresentation.marketName(for: market, in: locale)
-                        if market == model.market {
-                            Label(name, systemImage: "checkmark")
-                        } else {
-                            Text(verbatim: name)
-                        }
-                    }
-                }
-            }
-            Divider()
-            Button("将当前地区设为每日来源") {
-                appModel.selectMarket(.explicit(model.market))
-            }
-        } label: {
-            Label("地区", systemImage: "globe")
-        }
-        .accessibilityValue(Text(verbatim: marketLabel))
-        .disabled(appModel.isApplyingWallpaper)
-    }
-
-
-    private var scopeBinding: Binding<LibraryScope> {
-        Binding(
-            get: { model.scope },
-            set: { model.setScope($0) }
-        )
-    }
-    private var searchQueryBinding: Binding<String> {
-        Binding(
-            get: { model.searchQuery },
-            set: { model.setSearchQuery($0) }
-        )
     }
 
     private var searchFilterBinding: Binding<LibrarySearchFilter> {
@@ -556,6 +590,7 @@ struct LibraryView: View {
         Binding(
             get: { isSearchPresented },
             set: { isPresented in
+                guard isActive else { return }
                 if !isPresented && !previousSearches.isEmpty {
                     restorePreviousSearch()
                     return
@@ -589,26 +624,6 @@ struct LibraryView: View {
         externalMode ?? $internalMode
     }
 
-    /// Toolbar switches inherit the recap month; direct navigation such as
-    /// "today" and opening a specific occurrence keeps its own target.
-    private var toolbarModeBinding: Binding<LibraryBrowseMode> {
-        Binding(
-            get: { modeBinding.wrappedValue },
-            set: { newMode in
-                if modeBinding.wrappedValue == .recap && newMode != .recap {
-                    model.goToMonth(year: recap.selectedYear, month: recap.selectedMonth)
-                }
-                modeBinding.wrappedValue = newMode
-            }
-        )
-    }
-
-    private func revealSourceToday() {
-        guard let asOf = model.asOf else { return }
-        modeBinding.wrappedValue = .calendar
-        model.goToCurrentMonth()
-        Task { await model.selectDate(asOf) }
-    }
 
     // MARK: Notices
 
@@ -791,6 +806,7 @@ struct LibraryView: View {
                     _ = await model.downloadOriginal(for: payload)
                 }
             )
+            .environment(\.daybreakActivitySuppressed, suppressesPhotoActivity)
         } else if !isSearchPresented && model.month == nil {
             if model.selection != nil || model.isLoadingSelection {
                 ScrollView {
@@ -809,11 +825,23 @@ struct LibraryView: View {
                 }
             }
         } else {
-            GeometryReader { proxy in
-                if proxy.size.width >= 900 {
-                    wideLayout
-                } else {
-                    compactLayout
+            ScrollViewReader { scrollProxy in
+                GeometryReader { proxy in
+                    if proxy.size.width >= 900 {
+                        wideLayout(detailWidth: 332)
+                    } else {
+                        compactLayout
+                    }
+                }
+                .onChange(of: galleryFocusRequest) { _, focused in
+                    guard let focused else { return }
+                    scrollProxy.scrollTo(focused, anchor: .center)
+                    Task { @MainActor in
+                        await Task.yield()
+                        guard galleryFocusRequest == focused else { return }
+                        galleryFocus = focused
+                        galleryFocusRequest = nil
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -822,7 +850,7 @@ struct LibraryView: View {
 
     /// Wide windows keep the selected-day detail in a stable trailing rail so
     /// choosing a photo or calendar day never hides the result below the fold.
-    private var wideLayout: some View {
+    private func wideLayout(detailWidth: CGFloat) -> some View {
         HStack(alignment: .top, spacing: 0) {
             ScrollView {
                 browserColumn
@@ -830,7 +858,7 @@ struct LibraryView: View {
                     .padding(.top, 24)
                     .padding(.bottom, 36)
             }
-            .frame(minWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if showsDetailRail {
                 Divider()
@@ -843,7 +871,7 @@ struct LibraryView: View {
                         .padding(.bottom, 36)
                 }
                 .scrollPosition(id: $readingAnchor)
-                .frame(width: 332)
+                .frame(width: detailWidth)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -860,8 +888,16 @@ struct LibraryView: View {
                         Label("返回列表", systemImage: "chevron.left")
                     }
                     .buttonStyle(.borderless)
+                    .onExitCommand {
+                        restoreGalleryFocus = true
+                        showCompactDetail = false
+                    }
                     detailRail
                         .frame(maxWidth: 640, alignment: .leading)
+                        .onExitCommand {
+                            restoreGalleryFocus = true
+                            showCompactDetail = false
+                        }
                 } else {
                     browserColumn
                 }
@@ -916,25 +952,17 @@ struct LibraryView: View {
     }
 
     private func recapPhotoItem(_ occurrence: WallpaperOccurrence) -> MemoryGalleryItem {
-        MemoryGalleryItem(
-            id: occurrence.id.description,
-            occurrenceID: occurrence.id,
-            wallpaperID: occurrence.wallpaperID,
-            dateText: occurrence.localDate.iso8601,
-            title: recap.title(for: occurrence),
-            sourceText: LocalePresentation.marketName(for: occurrence.market, in: locale),
-            isFavorite: recap.isFavorite(occurrence.wallpaperID)
-        )
+        recap.photoItem(occurrence, locale: locale)
     }
 
     private func viewerBinding(inRecap: Bool) -> Binding<MemoryGalleryItem?> {
         Binding(
-            get: { isRecapDetailPresented == inRecap ? viewedPhoto : nil },
-            set: { viewedPhoto = $0 }
+            get: { isActive && isRecapDetailPresented == inRecap ? viewedPhoto : nil },
+            set: { if isActive { viewedPhoto = $0 } }
         )
     }
 
-    private func fullPhotoViewer(_ item: MemoryGalleryItem, close: @escaping () -> Void) -> FullPhotoViewer {
+    private func fullPhotoViewer(_ item: MemoryGalleryItem, close: @escaping () -> Void) -> some View {
         FullPhotoViewer(
             items: viewerItems,
             initial: item,
@@ -950,11 +978,14 @@ struct LibraryView: View {
                 _ = await model.downloadOriginal(for: payload)
             },
             onSelect: { item in
-                guard let key = item.occurrenceID else { return }
+                // A gallery preview must leave the original grid and selection
+                // mounted. Only paging from a detail view changes that detail.
+                guard galleryPreviewOrigin == nil, let key = item.occurrenceID else { return }
                 Task { await model.reveal(key: key, wallpaperID: item.wallpaperID) }
             },
             onClose: close
         )
+        .environment(\.daybreakActivitySuppressed, suppressesPhotoActivity)
     }
 
     private var detailRail: some View {
@@ -993,10 +1024,7 @@ struct LibraryView: View {
                 collection: isRecapDetailPresented ? recapDetailItems : nil,
                 viewedPhoto: $viewedPhoto,
                 viewerItems: $viewerItems,
-                activityEnabled: !isSearchPresented && !isLinkSheetPresented
-                    && model.changedPhoto == nil && recap.pendingCleanup == nil
-                    && !appModel.isPreparingConsent && appModel.pendingWallpaperConfirmation == nil
-                    && !appModel.isApplyingWallpaper,
+                activityEnabled: !isSearchPresented && !suppressesPhotoActivity,
                 onOpenHistory: { occurrence in
                     if let current = model.selection?.payload?.occurrence {
                         detailHistory.append((occurrence: current, anchor: readingAnchor))
@@ -1135,46 +1163,30 @@ struct LibraryView: View {
             } else if model.visibleGalleryItems.isEmpty {
                 emptyFavorites
             } else {
-                LazyVStack(alignment: .leading, spacing: 26) {
-                    ForEach(model.gallerySections) { section in
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(verbatim: LibraryDateFormat.monthTitle(
-                                    year: section.key.year,
-                                    month: section.key.month
-                                ))
-                                    .font(.headline.weight(.semibold))
-                                Spacer(minLength: 8)
-                                Text("\(section.items.count) 天")
-                                    .font(.caption)
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                            }
-                            Divider()
-                            LazyVGrid(columns: galleryColumns, alignment: .leading, spacing: 16) {
-                                ForEach(section.items) { item in
-                                    LibraryGalleryCell(
-                                        model: model,
-                                        item: item,
-                                        isSelected: isSelected(item),
-                                        restoreFocus: $restoreGalleryFocus,
-                                        onSelect: {
-                                            detailHistory = []
-                                            showCompactDetail = true
-                                            Task { await model.selectGalleryItem(item.occurrence) }
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                LibraryGalleryGrid(
+                    model: model, recap: recap,
+                    showsThumbnails: isActive || retainsGalleryThumbnails,
+                    galleryFocus: $galleryFocus, restoreGalleryFocus: $restoreGalleryFocus,
+                    keyboardSelectionID: $keyboardSelectionID, galleryFocusRequest: $galleryFocusRequest,
+                    showCompactDetail: $showCompactDetail, detailHistory: $detailHistory,
+                    galleryPreviewOrigin: $galleryPreviewOrigin, viewerItems: $viewerItems, viewedPhoto: $viewedPhoto
+                )
             }
 
             coverageNote
         }
+        // Keep the existing image layers across a quick round trip. Stop
+        // loading immediately, then release the hidden grid's images together.
+        .task(id: isActive) {
+            if isActive {
+                retainsGalleryThumbnails = true
+            } else if retainsGalleryThumbnails {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                retainsGalleryThumbnails = false
+            }
+        }
     }
-
 
     private var galleryTitleBlock: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -1233,34 +1245,6 @@ struct LibraryView: View {
                 }
             }
         }
-    }
-
-    private var scopePicker: some View {
-        HStack {
-            Picker("范围", selection: scopeBinding) {
-                Text("全部").tag(LibraryScope.all)
-                Text("收藏").tag(LibraryScope.favorites)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 136)
-            .help("显示全部记录或只显示收藏图片")
-            .accessibilityLabel("图库范围")
-            Toggle("本机有原图", isOn: Binding(
-                get: { model.originalsOnly },
-                set: { model.setOriginalsOnly($0) }
-            ))
-            .toggleStyle(.button)
-        }
-    }
-
-    private var galleryColumns: [GridItem] {
-        [GridItem(.adaptive(minimum: 158, maximum: 240), spacing: 16, alignment: .top)]
-    }
-
-    private func isSelected(_ item: LibraryGalleryItem) -> Bool {
-        model.selection?.payload?.key == item.occurrence.id
-            && model.selection?.payload?.wallpaperID == item.wallpaperID
     }
 
     private var emptyGallery: some View {
@@ -1548,11 +1532,236 @@ struct LibraryView: View {
 }
 
 
+/// Menu commands and the native controls act on the same live bindings.
+/// Avoid capturing the whole page (including its activation and focus state)
+/// in every button and segment on each window section switch.
+@MainActor
+private struct LibraryBrowseCommands: DynamicProperty {
+    let model: LibraryModel
+    let recap: RecapScreenModel
+    @Binding var mode: LibraryBrowseMode
+    @Binding var favoritePhoto: WallpaperID?
+    @Binding var isRecapDetailPresented: Bool
+    @Binding var keyboardSelectionID: OccurrenceKey?
+    let dismissSearch: (@MainActor () -> Void)?
+
+    /// Toolbar switches inherit the recap month; direct navigation to a date does not.
+    var toolbarModeBinding: Binding<LibraryBrowseMode> {
+        Binding(
+            get: { mode },
+            set: { newMode in
+                if mode == .recap && newMode != .recap {
+                    model.goToMonth(year: recap.selectedYear, month: recap.selectedMonth)
+                }
+                mode = newMode
+            }
+        )
+    }
+
+    func revealSourceToday() {
+        guard let asOf = model.asOf else { return }
+        dismissSearch?()
+        isRecapDetailPresented = false
+        keyboardSelectionID = nil
+        mode = .calendar
+        model.goToCurrentMonth()
+        Task { await model.selectDate(asOf) }
+    }
+
+    func refreshLocalLibrary() {
+        guard model.loadState != .loading, !recap.isLoading else { return }
+        Task {
+            await model.load()
+            await refreshRecap()
+        }
+    }
+
+    func refreshRecap() async {
+        // RecapView resolves pending favorite links from a fresh repository read.
+        guard favoritePhoto == nil else { return }
+        if mode != .recap && (recap.selectedYear != model.monthKey.year || recap.selectedMonth != model.monthKey.month) {
+            await syncRecapMonth()
+        } else {
+            await recap.reload(using: model.snapshot, includeYear: mode == .recap)
+        }
+    }
+
+    func syncRecapMonth() async {
+        let key = model.monthKey
+        if recap.selectedYear != key.year || recap.selectedMonth != key.month || recap.monthlyRecap == nil {
+            await recap.openMonth(year: key.year, month: key.month, using: model.snapshot, includeYear: false)
+        }
+    }
+}
+
+private struct LibraryBrowseActions: View {
+    var commands: LibraryBrowseCommands
+    let appModel: AppModel
+    @Binding var isLinkSheetPresented: Bool
+    @Environment(\.locale) private var locale
+
+    private var model: LibraryModel { commands.model }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            IconSegmentedControl(
+                selection: commands.toolbarModeBinding,
+                segments: LibraryBrowseMode.allCases.map {
+                    IconSegmentedControl<LibraryBrowseMode>.Segment(
+                        value: $0, title: $0.title(in: locale), systemImage: $0.systemImage
+                    )
+                },
+                locale: locale
+            )
+            .fixedSize()
+            .help("在照片图库、整月日历与回顾之间切换")
+            .accessibilityLabel("图库、日历或回顾")
+
+            ControlGroup {
+                marketMenu
+                Button(action: commands.revealSourceToday) {
+                    Label("跳到来源今天", systemImage: "calendar.badge.clock")
+                }
+                .disabled(model.asOf == nil || model.loadState == .loading)
+                .help(
+                    model.asOf.map {
+                        MacLocalizedString.resolve("跳到来源今天（\(libraryLongDate($0))）", locale: WallpaperInterfaceLocale.current)
+                    } ?? MacLocalizedString.resolve("来源日期未知", locale: WallpaperInterfaceLocale.current)
+                )
+
+                Menu {
+                    Button {
+                        isLinkSheetPresented = true
+                    } label: {
+                        Label("打开 Daybreak 链接…", systemImage: "link")
+                            .labelStyle(.titleAndIcon)
+                    }
+                    Button(action: commands.refreshLocalLibrary) {
+                        Label("刷新本地记录", systemImage: "arrow.clockwise")
+                            .labelStyle(.titleAndIcon)
+                    }
+                    .disabled(model.loadState == .loading || commands.recap.isLoading)
+                } label: {
+                    Label("更多", systemImage: "ellipsis.circle")
+                }
+                .help("更多")
+            }
+            .labelStyle(.iconOnly)
+            .fixedSize()
+        }
+    }
+
+    private var marketMenuOptions: [Market] {
+        if model.market != appModel.market && !model.availableMarkets.contains(appModel.market) {
+            return [appModel.market] + model.availableMarkets
+        }
+        return model.availableMarkets
+    }
+
+    private var marketMenu: some View {
+        Menu {
+            if marketMenuOptions.isEmpty {
+                Text("没有已缓存图片的地区")
+                    .disabled(true)
+            } else {
+                ForEach(marketMenuOptions, id: \.self) { market in
+                    Button {
+                        model.updateMarket(market)
+                    } label: {
+                        let name = LocalePresentation.marketName(for: market, in: locale)
+                        if market == model.market {
+                            Label(name, systemImage: "checkmark")
+                        } else {
+                            Text(verbatim: name)
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("将当前地区设为每日来源") {
+                appModel.selectMarket(.explicit(model.market))
+            }
+        } label: {
+            Label("地区", systemImage: "globe")
+        }
+        .accessibilityValue(Text(verbatim: LocalePresentation.marketName(for: model.market, in: locale)))
+        .disabled(appModel.isApplyingWallpaper)
+    }
+}
+
+private struct LibraryScopePicker: View {
+    let model: LibraryModel
+
+    var body: some View {
+        HStack {
+            Picker("范围", selection: Binding(get: { model.scope }, set: model.setScope)) {
+                Text("全部").tag(LibraryScope.all)
+                Text("收藏").tag(LibraryScope.favorites)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 136)
+            .help("显示全部记录或只显示收藏图片")
+            .accessibilityLabel("图库范围")
+            Toggle("本机有原图", isOn: Binding(get: { model.originalsOnly }, set: model.setOriginalsOnly))
+                .toggleStyle(.button)
+        }
+    }
+}
+
+/// Measure the same native controls we display. Trying two complete headers
+/// in ViewThatFits creates a second set of AppKit controls during layout.
+private struct LibraryHeaderLayout: Layout {
+    private struct Metrics {
+        let width: CGFloat
+        let title: CGSize
+        let filters: CGSize
+        let actions: CGSize
+        let wraps: Bool
+        let firstHeight: CGFloat
+
+        init(width proposedWidth: CGFloat?, subviews: LayoutSubviews) {
+            let idealTitle = subviews[0].sizeThatFits(.unspecified)
+            filters = subviews[1].sizeThatFits(.unspecified)
+            actions = subviews[2].sizeThatFits(.unspecified)
+            let idealWidth = idealTitle.width + 44 + filters.width + 16 + actions.width
+            width = proposedWidth.flatMap { $0.isFinite ? $0 : nil } ?? idealWidth
+            wraps = width < idealWidth
+            title = wraps ? subviews[0].sizeThatFits(
+                ProposedViewSize(width: max(0, width - actions.width - 44), height: nil)
+            ) : idealTitle
+            firstHeight = max(title.height, actions.height, wraps ? 0 : filters.height)
+        }
+
+        var size: CGSize {
+            CGSize(width: width, height: firstHeight + (wraps ? 12 + filters.height : 0))
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        Metrics(width: proposal.width, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let m = Metrics(width: bounds.width, subviews: subviews)
+        let centerY = bounds.minY + m.firstHeight / 2
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: centerY),
+                          anchor: .leading, proposal: ProposedViewSize(m.title))
+        subviews[2].place(at: CGPoint(x: bounds.maxX, y: centerY),
+                          anchor: .trailing, proposal: ProposedViewSize(m.actions))
+        let filtersOrigin = m.wraps
+            ? CGPoint(x: bounds.minX, y: bounds.minY + m.firstHeight + 12 + m.filters.height / 2)
+            : CGPoint(x: bounds.maxX - m.actions.width - 16 - m.filters.width, y: centerY)
+        subviews[1].place(at: filtersOrigin, anchor: .leading, proposal: ProposedViewSize(m.filters))
+    }
+}
+
 private struct LibraryMemoryArtwork: View {
     let model: LibraryModel
     let item: LibraryGalleryItem?
     let maxPixelSize: CGFloat
 
+    @Environment(\.daybreakLibraryActive) private var isActive
     @State private var image: NSImage?
 
     var body: some View {
@@ -1575,31 +1784,201 @@ private struct LibraryMemoryArtwork: View {
                 }
             }
         }
-        .task(id: item?.id) {
+        .task(id: "\(String(describing: item?.id))|\(isActive)") {
+            guard !Task.isCancelled else { return }
             image = nil
-            guard let item else { return }
-            image = await model.galleryImage(
+            guard isActive, let item else { return }
+            let loaded = await model.galleryImage(
                 for: item,
                 maxPixelSize: max(Int(maxPixelSize.rounded()), 1)
             )
+            guard !Task.isCancelled else { return }
+            image = loaded
         }
     }
 }
 
 
 
+private extension RecapScreenModel {
+    func photoItem(_ occurrence: WallpaperOccurrence, locale: Locale) -> MemoryGalleryItem {
+        MemoryGalleryItem(
+            id: occurrence.id.description,
+            occurrenceID: occurrence.id,
+            wallpaperID: occurrence.wallpaperID,
+            dateText: occurrence.localDate.iso8601,
+            title: self.title(for: occurrence),
+            sourceText: LocalePresentation.marketName(for: occurrence.market, in: locale),
+            isFavorite: self.isFavorite(occurrence.wallpaperID)
+        )
+    }
+}
+
+/// Keep the page's toolbar, search and presentation changes out of the lazy
+/// grid. Pass the state used by its actions, not closures capturing LibraryView.
+private struct LibraryGalleryGrid: View {
+    let model: LibraryModel
+    let recap: RecapScreenModel
+    let showsThumbnails: Bool
+    var galleryFocus: FocusState<OccurrenceKey?>.Binding
+    @Binding var restoreGalleryFocus: Bool
+    @Binding var keyboardSelectionID: OccurrenceKey?
+    @Binding var galleryFocusRequest: OccurrenceKey?
+    @Binding var showCompactDetail: Bool
+    @Binding var detailHistory: [(occurrence: WallpaperOccurrence, anchor: String?)]
+    @Binding var galleryPreviewOrigin: OccurrenceKey?
+    @Binding var viewerItems: [MemoryGalleryItem]
+    @Binding var viewedPhoto: MemoryGalleryItem?
+    @Environment(\.locale) private var locale
+    @State private var galleryWidth: CGFloat = 0
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 26) {
+            ForEach(model.gallerySections) { section in
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(verbatim: LibraryDateFormat.monthTitle(
+                            year: section.key.year,
+                            month: section.key.month
+                        ))
+                            .font(.headline.weight(.semibold))
+                        Spacer(minLength: 8)
+                        Text("\(section.items.count) 天")
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Divider()
+                    LazyVGrid(columns: galleryColumns, alignment: .leading, spacing: 16) {
+                        ForEach(section.items) { item in
+                            LibraryGalleryCell(
+                                model: model,
+                                item: item,
+                                isSelected: isSelected(item),
+                                showsThumbnail: showsThumbnails,
+                                restoreFocus: $restoreGalleryFocus,
+                                galleryFocus: galleryFocus,
+                                onMove: { direction in moveGalleryFocus(from: item, direction: direction) },
+                                onPreview: { previewGalleryItem(item) },
+                                onSelect: {
+                                    keyboardSelectionID = nil
+                                    detailHistory = []
+                                    showCompactDetail = true
+                                    Task { await model.selectGalleryItem(item.occurrence) }
+                                }
+                            )
+                            .id(item.id)
+                        }
+                    }
+                }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { galleryWidth = $0 }
+    }
+
+    private var galleryColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: 158, maximum: 240), spacing: 16, alignment: .top)]
+    }
+
+    private func isSelected(_ item: LibraryGalleryItem) -> Bool {
+        model.selection?.payload?.key == item.occurrence.id
+            && model.selection?.payload?.wallpaperID == item.wallpaperID
+    }
+
+    private func previewGalleryItem(_ item: LibraryGalleryItem) {
+        galleryPreviewOrigin = item.id
+        let items = model.visibleGalleryItems.map { recap.photoItem($0.occurrence, locale: locale) }
+        viewerItems = items
+        viewedPhoto = items.first { $0.occurrenceID == item.id } ?? recap.photoItem(item.occurrence, locale: locale)
+    }
+
+    private func moveGalleryFocus(from item: LibraryGalleryItem, direction: MoveCommandDirection) {
+        let sections = model.gallerySections
+        guard let sectionIndex = sections.firstIndex(where: { $0.items.contains(where: { $0.id == item.id }) }),
+              let itemIndex = sections[sectionIndex].items.firstIndex(where: { $0.id == item.id }) else { return }
+        let columns = max(1, Int((galleryWidth + 16) / 174))
+        let column = itemIndex % columns
+        var targetSection = sectionIndex
+        var targetIndex = itemIndex
+        switch direction {
+        case .left:
+            targetIndex -= 1
+            if targetIndex < 0, targetSection > 0 {
+                targetSection -= 1
+                targetIndex = sections[targetSection].items.count - 1
+            }
+        case .right:
+            targetIndex += 1
+            if targetIndex >= sections[targetSection].items.count, targetSection + 1 < sections.count {
+                targetSection += 1
+                targetIndex = 0
+            }
+        case .up:
+            targetIndex -= columns
+            if targetIndex < 0, targetSection > 0 {
+                targetSection -= 1
+                let count = sections[targetSection].items.count
+                targetIndex = min(((count - 1) / columns) * columns + column, count - 1)
+            }
+        case .down:
+            targetIndex += columns
+            let count = sections[targetSection].items.count
+            if targetIndex >= count {
+                if itemIndex / columns < (count - 1) / columns {
+                    targetIndex = count - 1
+                } else if targetSection + 1 < sections.count {
+                    targetSection += 1
+                    targetIndex = min(column, sections[targetSection].items.count - 1)
+                }
+            }
+        @unknown default:
+            return
+        }
+        guard sections[targetSection].items.indices.contains(targetIndex) else { return }
+        let target = sections[targetSection].items[targetIndex]
+        keyboardSelectionID = target.id
+        galleryFocusRequest = target.id
+        detailHistory = []
+        Task { await model.selectGalleryItem(target.occurrence) }
+    }
+}
+
+/// Only the focus hook needs the page's activation state, not the cell's
+/// caption, accessibility description or context menu.
+private struct GalleryFocusRestoration: ViewModifier {
+    let id: OccurrenceKey
+    let isSelected: Bool
+    @Binding var restoreFocus: Bool
+    var galleryFocus: FocusState<OccurrenceKey?>.Binding
+    @AccessibilityFocusState private var accessibilityFocused: Bool
+    @Environment(\.daybreakLibraryActive) private var isActive
+
+    func body(content: Content) -> some View {
+        content
+            .focused(galleryFocus, equals: id)
+            .accessibilityFocused($accessibilityFocused)
+            .onAppear {
+                if isActive && restoreFocus && isSelected {
+                    galleryFocus.wrappedValue = id
+                    accessibilityFocused = true
+                    restoreFocus = false
+                }
+            }
+    }
+}
+
 // MARK: - Gallery cell
 private struct LibraryGalleryCell: View {
     let model: LibraryModel
     let item: LibraryGalleryItem
     let isSelected: Bool
+    let showsThumbnail: Bool
     @Binding var restoreFocus: Bool
+    var galleryFocus: FocusState<OccurrenceKey?>.Binding
+    let onMove: (MoveCommandDirection) -> Void
+    let onPreview: () -> Void
     let onSelect: () -> Void
 
-    @FocusState private var focused: Bool
-    @AccessibilityFocusState private var accessibilityFocused: Bool
-    @State private var image: NSImage?
-    @State private var didAttempt = false
     @State private var isHovering = false
 
     var body: some View {
@@ -1611,20 +1990,23 @@ private struct LibraryGalleryCell: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .focused($focused)
-        .accessibilityFocused($accessibilityFocused)
-        .onAppear {
-            if restoreFocus && isSelected {
-                focused = true
-                accessibilityFocused = true
-                restoreFocus = false
-            }
+        .focusable()
+        .modifier(GalleryFocusRestoration(
+            id: item.id, isSelected: isSelected, restoreFocus: $restoreFocus, galleryFocus: galleryFocus
+        ))
+        .onMoveCommand(perform: onMove)
+        .onKeyPress(.return) {
+            onSelect()
+            return .handled
+        }
+        .onKeyPress(.space) {
+            onPreview()
+            return .handled
         }
         .onHover { hovering in
             isHovering = hovering
         }
         .help(MacLocalizedString.resolve("\(libraryLongDate(item.date)) · \(displayTitle)", locale: WallpaperInterfaceLocale.current))
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityHint("打开这一天的图片和介绍")
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
@@ -1639,33 +2021,18 @@ private struct LibraryGalleryCell: View {
             }
             Button("查看这一天", action: onSelect)
         }
-        .task(id: imageTaskID) {
-            image = nil
-            didAttempt = false
-            image = await model.galleryImage(for: item)
-            didAttempt = true
-        }
     }
 
     private var cover: some View {
-        ZStack {
-            Rectangle()
-                .fill(Color(nsColor: .quaternaryLabelColor).opacity(0.10))
-
-            if let image {
-                GeometryReader { proxy in
-                    Image(nsImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                        .clipped()
-                        .accessibilityHidden(true)
-                }
-            } else {
-                placeholder
+        Rectangle()
+        .fill(Color(nsColor: .quaternaryLabelColor).opacity(0.10))
+        .aspectRatio(3.0 / 2.0, contentMode: .fit)
+        .overlay {
+            if showsThumbnail {
+                LibraryGalleryThumbnail(model: model, item: item)
+                    .id(item.hasThumbnail ? item.wallpaperID : nil)
             }
         }
-        .aspectRatio(3.0 / 2.0, contentMode: .fit)
         .overlay(alignment: .topLeading) {
             if isHovering {
                 coverBadges
@@ -1761,37 +2128,6 @@ private struct LibraryGalleryCell: View {
         item.title ?? MacLocalizedString.resolve("来源未提供标题", locale: WallpaperInterfaceLocale.current)
     }
 
-    private var placeholder: some View {
-        VStack(spacing: 6) {
-            if item.hasThumbnail && !didAttempt {
-                ProgressView()
-                    .controlSize(.small)
-                Text("载入缩略图…")
-                    .font(.caption2)
-            } else {
-                Image(systemName: item.hasThumbnail ? "photo.badge.exclamationmark" : "photo")
-                    .font(.system(size: 20, weight: .light))
-                Text(placeholderText)
-                    .font(.caption2)
-                    .multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.85)
-            }
-        }
-        .foregroundStyle(.secondary)
-        .padding(10)
-    }
-
-    private var placeholderText: LocalizedStringKey {
-        if !item.hasThumbnail {
-            return "缩略图未缓存"
-        }
-        return "缓存图片不可读"
-    }
-
-    private var imageTaskID: String {
-        "\(item.id)|\(item.hasThumbnail)"
-    }
-
     private var borderColor: Color {
         if isSelected { return .accentColor }
         return Color(nsColor: .secondaryLabelColor).opacity(0.55)
@@ -1826,6 +2162,60 @@ private struct LibraryGalleryCell: View {
     }
 }
 
+/// Loading and discarding a thumbnail must not lay out its caption, rebuild
+/// its context menu or start a spinner while the gallery is hidden.
+private struct LibraryGalleryThumbnail: View {
+    let model: LibraryModel
+    let item: LibraryGalleryItem
+    @Environment(\.daybreakLibraryActive) private var isActive
+    @State private var image: NSImage?
+    @State private var didAttempt = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .accessibilityHidden(true)
+            } else if isActive {
+                placeholder
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .task(id: isActive) {
+            guard isActive, item.hasThumbnail, !Task.isCancelled else { return }
+            // Revalidate the file without flashing a placeholder on cache hits.
+            let loaded = await model.galleryImage(for: item)
+            guard !Task.isCancelled else { return }
+            if image !== loaded { image = loaded }
+            if !didAttempt { didAttempt = true }
+        }
+    }
+
+    private var placeholder: some View {
+        VStack(spacing: 6) {
+            if item.hasThumbnail && !didAttempt {
+                ProgressView()
+                    .controlSize(.small)
+                Text("载入缩略图…")
+                    .font(.caption2)
+            } else {
+                Image(systemName: item.hasThumbnail ? "photo.badge.exclamationmark" : "photo")
+                    .font(.system(size: 20, weight: .light))
+                let message: LocalizedStringKey = item.hasThumbnail ? "缓存图片不可读" : "缩略图未缓存"
+                Text(message)
+                    .font(.caption2)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.85)
+            }
+        }
+        .foregroundStyle(.secondary)
+        .padding(10)
+    }
+}
+
 // MARK: - Calendar day cell
 
 private struct LibraryCalendarDayCell: View {
@@ -1834,6 +2224,7 @@ private struct LibraryCalendarDayCell: View {
     let isSelected: Bool
     let onSelect: () -> Void
 
+    @Environment(\.daybreakLibraryActive) private var isActive
     @State private var image: NSImage?
 
     var body: some View {
@@ -1924,13 +2315,16 @@ private struct LibraryCalendarDayCell: View {
         .buttonStyle(.plain)
         .disabled(day.state == .future)
         .help(helpText)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityHint(day.state == .future ? "" : "查看这一天的详情")
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-        .task(id: imageTaskID) {
+        .task(id: "\(imageTaskID)|\(isActive)") {
+            guard !Task.isCancelled else { return }
             image = nil
-            image = await model.calendarImage(for: day)
+            guard isActive else { return }
+            let loaded = await model.calendarImage(for: day)
+            guard !Task.isCancelled else { return }
+            image = loaded
         }
     }
 
@@ -2066,6 +2460,7 @@ private struct LibraryDetailPanel: View {
     @FocusState private var photoFocused: Bool
     @AccessibilityFocusState private var photoAccessibilityFocused: Bool
     @Environment(\.locale) private var locale
+    @Environment(\.daybreakLibraryActive) private var isActive
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -2119,13 +2514,13 @@ private struct LibraryDetailPanel: View {
         .accessibilityElement(children: .contain)
         .daybreakActivity(occurrence: model.selection?.payload?.occurrence, active: activityEnabled && viewedPhoto == nil)
         .onChange(of: viewedPhoto) { _, item in
-            if item == nil {
+            if isActive && item == nil {
                 photoFocused = true
                 photoAccessibilityFocused = true
             }
         }
-        .task(id: "\(String(describing: pendingFullPhoto))-\(String(describing: model.selection?.payload?.wallpaperID))") {
-            guard case let .photo(key, wallpaperID, _) = pendingFullPhoto,
+        .task(id: "\(String(describing: pendingFullPhoto))-\(String(describing: model.selection?.payload?.wallpaperID))-\(isActive)") {
+            guard isActive, case let .photo(key, wallpaperID, _) = pendingFullPhoto,
                   let payload = model.selection?.payload,
                   payload.key == key,
                   payload.wallpaperID == wallpaperID else { return }
@@ -2724,6 +3119,7 @@ private struct LibraryDetailImage: View {
     let model: LibraryModel
     let payload: TodayPayload
 
+    @Environment(\.daybreakLibraryActive) private var isActive
     @State private var image: NSImage?
     @State private var didAttempt = false
 
@@ -2765,10 +3161,14 @@ private struct LibraryDetailImage: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color(nsColor: .separatorColor).opacity(0.50))
         }
-        .task(id: imageTaskID) {
+        .task(id: "\(imageTaskID)|\(isActive)") {
+            guard !Task.isCancelled else { return }
             image = nil
             didAttempt = false
-            image = await model.detailImage(for: payload)
+            guard isActive else { return }
+            let loaded = await model.detailImage(for: payload)
+            guard !Task.isCancelled else { return }
+            image = loaded
             didAttempt = true
         }
     }

@@ -121,6 +121,45 @@ private enum FullPhotoImageLoader {
     }
 }
 
+private struct ViewerGlass<S: Shape>: ViewModifier {
+    let shape: S
+    let opaque: Bool
+
+    func body(content: Content) -> some View {
+        if opaque {
+            content.background(Color(white: 0.15), in: shape)
+        } else {
+            if #available(macOS 26, *) {
+                content.glassEffect(.regular, in: shape)
+            } else {
+                content.background(.regularMaterial, in: shape)
+            }
+        }
+    }
+}
+
+#if os(macOS)
+private struct ViewerButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(width: 38, height: 38)
+            .background {
+                if isEnabled && (hovering || configuration.isPressed) {
+                    Circle()
+                        .fill(.white.opacity(configuration.isPressed ? 0.24 : 0.14))
+                        .padding(3)
+                }
+            }
+            .contentShape(Circle())
+            .onHover { hovering = $0 }
+            .opacity(isEnabled ? 1 : 0.34)
+    }
+}
+#endif
+
 struct FullPhotoViewer: View {
     let items: [MemoryGalleryItem]
     let urls: (WallpaperID) async -> (thumbnail: URL?, original: URL?)
@@ -143,6 +182,8 @@ struct FullPhotoViewer: View {
     @State private var downloadRequest: FullPhotoRequestID?
     #if os(iOS)
     @State private var displayedLease: MobileAssetUseLease?
+    @State private var displayedFile: URL?
+    @Environment(WindowWallpaperPreview.self) private var preview
     #endif
     @State private var controlsVisible = true
     @State private var showingInfo = false
@@ -197,21 +238,24 @@ struct FullPhotoViewer: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let pixels = FullPhotoGeometry.decodePixels(viewport: geometry.size, displayScale: displayScale, zoom: scale)
-            ZStack {
-                Color.black.ignoresSafeArea()
-                photo(in: geometry.size)
-                if controlsVisible {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            #if os(iOS)
+            // The system status area can be on just one side. Fit the image
+            // to the whole window, but leave controls in the safe rectangle.
+            photoViewport.ignoresSafeArea(.container)
+            #else
+            photoViewport
+            #endif
+        }
+        .overlay {
+            if controlsVisible {
+                GeometryReader { geometry in
                     VStack(spacing: 0) {
                         #if os(macOS)
                         macControls
                         #else
-                        ViewThatFits(in: .horizontal) {
-                            toolbar.fixedSize(horizontal: true, vertical: false)
-                            ScrollView(.horizontal) { toolbar }.scrollIndicators(.hidden)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                        mobileControls
                         #endif
                         Spacer(minLength: 8)
                         if showingInfo {
@@ -219,22 +263,22 @@ struct FullPhotoViewer: View {
                                 .frame(maxHeight: geometry.size.height * 0.55)
                                 .defaultScrollAnchor(.bottom)
                         }
+                        if items.count > 1, let index {
+                            paging(index: index)
+                                .padding(.top, 8)
+                        }
                     }
                     .padding()
                 }
             }
-            .onAppear { keyboardFocus = true }
-            .onChange(of: geometry.size) { old, new in
-                offset = FullPhotoGeometry.resized(offset, from: old, to: new, image: imageSize, scale: scale)
-            }
-            .task(id: PhotoDecodeRequest(photo: requestID, pixels: pixels)) {
-                guard let pixels else { return }
-                await loadCurrent(pixels: pixels)
-            }
         }
+        .onAppear { keyboardFocus = true }
         .focusable()
         .focused($keyboardFocus)
         .onKeyPress(.escape) { close(); return .handled }
+        #if os(macOS)
+        .onKeyPress(.space) { close(); return .handled }
+        #endif
         .onKeyPress(.leftArrow) { move(-1); return .handled }
         .onKeyPress(.rightArrow) { move(1); return .handled }
         .daybreakActivity(
@@ -254,8 +298,26 @@ struct FullPhotoViewer: View {
         }
         .onChange(of: requestID) { downloadRequest = nil }
         #if os(iOS)
-        .onDisappear { displayedLease = nil }
+        .onDisappear {
+            displayedLease = nil
+            displayedFile = nil
+        }
         #endif
+    }
+
+    private var photoViewport: some View {
+        GeometryReader { geometry in
+            let pixels = FullPhotoGeometry.decodePixels(viewport: geometry.size, displayScale: displayScale, zoom: scale)
+            photo(in: geometry.size)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .onChange(of: geometry.size) { old, new in
+                    offset = FullPhotoGeometry.resized(offset, from: old, to: new, image: imageSize, scale: scale)
+                }
+                .task(id: PhotoDecodeRequest(photo: requestID, pixels: pixels)) {
+                    guard let pixels else { return }
+                    await loadCurrent(pixels: pixels)
+                }
+        }
     }
 
     @ViewBuilder private func photo(in size: CGSize) -> some View {
@@ -275,8 +337,7 @@ struct FullPhotoViewer: View {
                 .gesture(TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { result in
                     switch result {
                     case .first:
-                        let update = { scale = scale > 1 ? 1 : 2.5; offset = .zero }
-                        if reduceMotion { update() } else { withAnimation(.easeInOut(duration: 0.2), update) }
+                        toggleZoom()
                     case .second:
                         controlsVisible.toggle()
                     }
@@ -298,6 +359,24 @@ struct FullPhotoViewer: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(verbatim: accessibilityDescription))
                 .accessibilityAddTraits(.isImage)
+                #if os(iOS)
+                .accessibilityHint(Text(text(items.count > 1
+                    ? "使用操作菜单缩放照片或显示和隐藏控制按钮；上下轻扫切换照片。"
+                    : "使用操作菜单缩放照片或显示和隐藏控制按钮。")))
+                .accessibilityAction(named: Text(text(scale > 1 ? "重置缩放" : "放大照片"))) {
+                    toggleZoom()
+                }
+                .accessibilityAction(named: Text(text(controlsVisible ? "隐藏控制按钮" : "显示控制按钮"))) {
+                    controlsVisible.toggle()
+                }
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: move(1)
+                    case .decrement: move(-1)
+                    @unknown default: break
+                    }
+                }
+                #endif
         } else {
             VStack(spacing: 16) {
                 if loading { ProgressView().tint(.white) }
@@ -305,6 +384,12 @@ struct FullPhotoViewer: View {
                     Text(text("照片暂不可用")).foregroundStyle(.white)
                     Button(text("重试")) { reload += 1 }.buttonStyle(.bordered)
                 }
+                #if os(iOS)
+                if !controlsVisible {
+                    Button(text("显示控制按钮")) { controlsVisible = true }
+                        .buttonStyle(.bordered)
+                }
+                #endif
             }
         }
     }
@@ -313,58 +398,112 @@ struct FullPhotoViewer: View {
     private var macControls: some View {
         HStack {
             Button(action: close) {
-                Label(text("关闭"), systemImage: "xmark")
-                    .frame(width: 34, height: 34)
-                    .contentShape(Circle())
+                toolbarLabel("关闭", systemImage: "xmark")
             }
-            .background(chromeBackground, in: Circle())
             .keyboardShortcut(.cancelAction)
+            .modifier(ViewerGlass(shape: Circle(), opaque: reduceTransparency || contrast == .increased))
             Spacer()
             toolbar
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ViewerButtonStyle())
         .labelStyle(.iconOnly)
-        .font(.system(size: 15, weight: .medium))
+        .font(.system(size: 16, weight: .medium))
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
     }
+    #else
+    private var mobileControls: some View {
+        HStack(spacing: 12) {
+            Button(action: close) {
+                toolbarLabel("关闭", systemImage: "xmark")
+            }
+            .labelStyle(.iconOnly)
+            .modifier(ViewerGlass(shape: Circle(), opaque: reduceTransparency || contrast == .increased))
+            Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                toolbar.fixedSize()
+                ScrollView(.horizontal) { toolbar }
+                    .scrollIndicators(.hidden)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 18, weight: .medium))
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+    }
+
     #endif
 
+    private func paging(index: Int) -> some View {
+        HStack(spacing: 4) {
+            Button { move(-1) } label: { toolbarLabel("上一张", systemImage: "chevron.backward") }
+                .disabled(index == 0)
+            Text(verbatim: "\(index + 1) / \(items.count)")
+                .font(.subheadline.monospacedDigit())
+                .lineLimit(1)
+            Button { move(1) } label: { toolbarLabel("下一张", systemImage: "chevron.forward") }
+                .disabled(index == items.count - 1)
+        }
+        #if os(macOS)
+        .font(.system(size: 14, weight: .semibold))
+        .buttonStyle(ViewerButtonStyle())
+        #else
+        .buttonStyle(.plain)
+        #endif
+        .labelStyle(.iconOnly)
+        .foregroundStyle(.white)
+        .modifier(ViewerGlass(shape: Capsule(), opaque: reduceTransparency || contrast == .increased))
+        .environment(\.colorScheme, .dark)
+    }
+
     private var toolbar: some View {
-        HStack(spacing: 16) {
-            #if !os(macOS)
-            Button(action: close) { Label(text("关闭"), systemImage: "xmark") }
-            #endif
-            if let index, index > 0 {
-                Button { move(-1) } label: { Label(text("上一张"), systemImage: "chevron.left") }
-            }
-            if let index, index + 1 < items.count {
-                Button { move(1) } label: { Label(text("下一张"), systemImage: "chevron.right") }
-            }
+        HStack(spacing: 4) {
             Button { toggleFavorite(selected.wallpaperID) } label: {
-                Label(isFavorite(selected.wallpaperID) ? text("取消收藏") : text("收藏"),
-                      systemImage: isFavorite(selected.wallpaperID) ? "heart.fill" : "heart")
+                toolbarLabel(isFavorite(selected.wallpaperID) ? "取消收藏" : "收藏",
+                             systemImage: isFavorite(selected.wallpaperID) ? "heart.fill" : "heart")
             }
-            Button { showingInfo.toggle() } label: { Label(text("照片信息"), systemImage: "info.circle") }
+            Button { showingInfo.toggle() } label: {
+                toolbarLabel("照片信息", systemImage: showingInfo ? "info.circle.fill" : "info.circle")
+            }
+            .accessibilityAddTraits(showingInfo ? .isSelected : [])
+            #if os(iOS)
+            Button {
+                guard let displayedFile, let displayedLease, loadedPhoto == requestID else { return }
+                preview.queueFromViewer(selected, file: displayedFile, isOriginal: originalAvailable, lease: displayedLease)
+                close()
+            } label: {
+                toolbarLabel("预览与分享", systemImage: "square.and.arrow.up")
+            }
+            .disabled(displayedFile == nil || displayedLease == nil || loadedPhoto != requestID)
+            #endif
             if !originalAvailable, download != nil {
                 Button { downloadRequest = requestID } label: {
-                    Label(text("下载原图"), systemImage: "arrow.down.circle")
+                    toolbarLabel("下载原图", systemImage: "arrow.down.circle")
                 }
                 .disabled(downloadRequest != nil)
             }
         }
         .labelStyle(.iconOnly)
+        .padding(.horizontal, 4)
+        .modifier(ViewerGlass(shape: Capsule(), opaque: reduceTransparency || contrast == .increased))
+    }
+
+    @ViewBuilder private func toolbarLabel(_ key: String.LocalizationValue, systemImage: String) -> some View {
         #if os(macOS)
-        .buttonStyle(.plain)
-        .padding(.horizontal, 13)
-        .frame(minHeight: 34)
+        let title = text(key)
+        Label(title, systemImage: systemImage)
+            .help(title)
         #else
-        .buttonStyle(.bordered)
-        .padding(8)
+        Label(text(key), systemImage: systemImage)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         #endif
-        .foregroundStyle(.white)
-        .background(chromeBackground, in: Capsule())
-        .environment(\.colorScheme, .dark)
+    }
+
+    private func toggleZoom() {
+        let update = { scale = scale > 1 ? 1 : 2.5; offset = .zero }
+        if reduceMotion { update() } else { withAnimation(.easeInOut(duration: 0.2), update) }
     }
 
     private var chromeBackground: some ShapeStyle {
@@ -425,6 +564,7 @@ struct FullPhotoViewer: View {
             loadedPhoto = request
             #if os(iOS)
             displayedLease = nil
+            displayedFile = nil
             #endif
         } else if loadedPixels >= pixels {
             return
@@ -441,9 +581,15 @@ struct FullPhotoViewer: View {
             if (image == nil || (!originalAvailable && paths.original == nil)),
                let thumbnail = paths.thumbnail, let preview = await FullPhotoImageLoader.load(thumbnail, maxPixels: pixels), isCurrent() {
                 image = preview; loading = false
+                #if os(iOS)
+                displayedFile = thumbnail
+                #endif
             }
             if isCurrent(), let original = paths.original, let full = await FullPhotoImageLoader.load(original, maxPixels: pixels), isCurrent() {
                 image = full; originalAvailable = true
+                #if os(iOS)
+                displayedFile = original
+                #endif
             }
             if isCurrent() {
                 loadedPixels = pixels

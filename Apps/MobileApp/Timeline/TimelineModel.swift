@@ -158,6 +158,7 @@ final class TimelineModel {
     @ObservationIgnored private var selectionTask: Task<Void, Never>?
     @ObservationIgnored private var changedPhotoOrigin: DaybreakPhotoOrigin?
     @ObservationIgnored private var lastObservedRevision = -1
+    @ObservationIgnored private var lastEvictionRevision: UInt64 = 0
     @ObservationIgnored private var favoriteOverrides: [WallpaperID: Bool] = [:]
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
     @ObservationIgnored private var originalsTask: Task<Void, Never>?
@@ -296,11 +297,18 @@ final class TimelineModel {
         await reload(pinnedMarket: nil, initial: false)
     }
 
-    /// Called when the shared store reports a mutation from another surface or
-    /// window. A revision already applied by this scene is ignored.
-    func storeDidChange(_ revision: Int) async {
-        guard revision != lastObservedRevision else { return }
-        await reload(pinnedMarket: nil, initial: false)
+    /// Reuse the current snapshot on revisits, but recheck resource versions
+    /// when returning to the visible timeline.
+    func synchronize(refreshImages: Bool = false) async {
+        let profile = BingMarketProfile.profile(for: store.selectedMarket)
+        let today = profile.flatMap { LocalDate(date: now(), timeZone: $0.timeZone) }
+        guard hasLoadedOnce, lastObservedRevision == store.dataRevision,
+              snapshotMarket == profile?.market, market == profile?.market,
+              asOf == today, await store.timelineEvictionRevision == lastEvictionRevision else {
+            await reload(pinnedMarket: nil, initial: !hasLoadedOnce)
+            return
+        }
+        if refreshImages { imageRevision &+= 1 }
     }
 
     private func reload(pinnedMarket: Market?, initial: Bool) async {
@@ -326,6 +334,7 @@ final class TimelineModel {
 
         do {
             let revisionAtStart = store.dataRevision
+            let evictionAtStart = await store.timelineEvictionRevision
             let fresh = try await store.timelineSnapshot()
             try Task.checkCancellation()
             guard token == reloadGeneration else { return }
@@ -374,6 +383,7 @@ final class TimelineModel {
             try Task.checkCancellation()
             guard token == reloadGeneration else { return }
             lastObservedRevision = revisionAtStart
+            lastEvictionRevision = evictionAtStart
             let navigationUnchanged = capturedMonth == monthKey && capturedYear == displayYear
                 && capturedScope == galleryScope && capturedRecapScope == recapMarketScope
                 && currentMarket == market && currentAsOf == asOf

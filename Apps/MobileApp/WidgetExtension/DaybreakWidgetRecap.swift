@@ -157,8 +157,7 @@ private struct MonthlyRecapPhotoTile: View {
                 .padding(12)
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: accessibilityText))
+        .photoDescription(accessibilityText)
         .widgetPhotoLink(WidgetPhotoTarget.photo(
             occurrence: photo.occurrence,
             wallpaperID: photo.wallpaperID,

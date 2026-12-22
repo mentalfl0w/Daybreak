@@ -2,7 +2,7 @@ import DaybreakCore
 import Observation
 import SwiftUI
 
-/// A preview session is scoped to one window, not to either navigation shell.
+/// A preview session is scoped to one window, not to an individual tab.
 @MainActor
 @Observable
 final class WindowWallpaperPreview {
@@ -11,6 +11,24 @@ final class WindowWallpaperPreview {
     private(set) var isPreparing = false
     private var preparation: Task<Void, Never>?
     private var queuedShortcut: DaybreakWallpaperReference?
+    private var viewerRequest: WallpaperPreviewRequest?
+
+    /// Transfer the displayed file's lease before the viewer disappears. Wait
+    /// for the first cover to dismiss before presenting a second one.
+    func queueFromViewer(_ item: MemoryGalleryItem, file: URL, isOriginal: Bool, lease: MobileAssetUseLease) {
+        let key = item.occurrenceID
+        viewerRequest = WallpaperPreviewRequest(
+            id: item.id, displayImageURL: file, originalImageURL: isOriginal ? file : nil,
+            wallpaperID: item.wallpaperID, market: key?.market, sourceDate: key?.localDate,
+            title: item.title, assetUseLease: lease
+        )
+    }
+
+    func viewerDidDismiss() {
+        guard let request = viewerRequest else { return }
+        viewerRequest = nil
+        present(request)
+    }
 
     func start(store: MobileStore, locale: Locale) {
         guard !isPreparing, presentation == nil, alert == nil else { return }
@@ -100,6 +118,7 @@ final class WindowWallpaperPreview {
 
     func cancel() {
         preparation?.cancel()
+        viewerRequest = nil
         if case .originalUnavailable(let request) = alert {
             Task { await request.assetUseLease?.release() }
         }

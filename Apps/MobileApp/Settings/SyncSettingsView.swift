@@ -53,7 +53,6 @@ struct SyncSettingsView: View {
             diagnosticsSection
         }
         .navigationTitle("同步", locale: locale)
-        .wideShellTabBarInset()
         .sheet(isPresented: $isImporterPresented) {
             FolderPickerView { result in
                 // Start the security scope before the picker's sheet is
@@ -134,8 +133,8 @@ struct SyncSettingsView: View {
                 if let folderName = syncController.folderName {
                     Text(verbatim: folderName)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("尚未选择")
                         .foregroundStyle(.secondary)

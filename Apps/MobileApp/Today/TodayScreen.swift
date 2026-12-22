@@ -42,7 +42,7 @@ struct TodayScreen: View {
                             image: heroImageKey == content.key ? heroImage : nil,
                             isLoadingImage: isLoadingHeroImage || store.isDownloadingOriginal,
                             isPreparingPreview: preview.isPreparing,
-                            historyItems: historySourceKey == content.key.description ? historyItems : [],
+                            historyItems: historySourceKey == historyContentIdentity ? historyItems : [],
                             onRefresh: { await store.refreshToday() },
                             onRequestImage: requestImage,
                             onToggleFavorite: {
@@ -124,10 +124,11 @@ struct TodayScreen: View {
             didStart = true
         }
         .task(id: historyTaskIdentity) {
-            guard didStart else { return }
+            guard didStart, navigation.selectedSection == .today, scenePhase == .active else { return }
             await loadHistoryItems()
         }
         .task(id: imageTaskIdentity) {
+            guard navigation.selectedSection == .today, scenePhase == .active else { return }
             await loadHeroImage()
         }
         .onChange(of: store.todayDisplayContent?.key) { _, _ in
@@ -170,11 +171,17 @@ struct TodayScreen: View {
         }
     }
 
+    private var historyContentIdentity: String {
+        "\(store.dataRevision)-\(store.todayDisplayContent?.key.description ?? "none")-\(locale.identifier)"
+    }
+
     private var historyTaskIdentity: String {
-        "\(didStart)-\(store.dataRevision)-\(store.todayDisplayContent?.key.description ?? "none")"
+        "\(didStart)-\(navigation.selectedSection == .today)-\(scenePhase == .active)-\(historyContentIdentity)"
     }
 
     private func loadHistoryItems() async {
+        let identity = historyContentIdentity
+        guard historySourceKey != identity else { return }
         guard let content = store.todayDisplayContent else {
             historyItems = []
             historySourceKey = nil
@@ -183,48 +190,62 @@ struct TodayScreen: View {
 
         do {
             let snapshot = try await store.timelineSnapshot()
-            guard !Task.isCancelled,
+            guard !Task.isCancelled, historyContentIdentity == identity,
                   store.todayDisplayContent?.key == content.key
             else {
                 return
             }
 
-            let timeZone = BingMarketProfile.profile(for: content.market)?.timeZone ?? .current
-            let occurrences = GalleryOccurrenceSelector.onThisDay(
-                snapshot.occurrences,
-                sourceDate: content.sourceDate,
-                preferredMarket: content.market
-            )
-            historyItems = occurrences.map { occurrence in
-                MemoryGalleryItem(
-                    id: occurrence.id.description,
-                    occurrenceID: occurrence.id,
-                    wallpaperID: occurrence.wallpaperID,
-                    dateText: TimelinePresentation.fullDate(
-                        occurrence.localDate,
-                        locale: locale,
-                        timeZone: timeZone
-                    ),
-                    title: snapshot.metadata(for: occurrence.id)?.title
-                        ?? snapshot.wallpapers.first {
-                            $0.wallpaperID == occurrence.wallpaperID
-                        }?.canonicalTitle,
-                    sourceText: TimelinePresentation.marketShortName(
-                        for: occurrence.market,
-                        in: locale
-                    ),
-                    isFavorite: snapshot.favoriteWallpaperIDs.contains(occurrence.wallpaperID)
+            let market = content.market
+            let sourceDate = content.sourceDate
+            let currentLocale = locale
+            let preparation = Task.detached(priority: .userInitiated) { () -> [MemoryGalleryItem] in
+                guard !Task.isCancelled else { return [] }
+                let timeZone = BingMarketProfile.profile(for: market)?.timeZone ?? .current
+                let occurrences = GalleryOccurrenceSelector.onThisDay(
+                    snapshot.occurrences,
+                    sourceDate: sourceDate,
+                    preferredMarket: market
                 )
+                guard !Task.isCancelled else { return [] }
+                let lookup = RepositorySnapshotLookup(snapshot: snapshot)
+                guard !Task.isCancelled else { return [] }
+                return occurrences.map { occurrence in
+                    MemoryGalleryItem(
+                        id: occurrence.id.description,
+                        occurrenceID: occurrence.id,
+                        wallpaperID: occurrence.wallpaperID,
+                        dateText: TimelinePresentation.fullDate(
+                            occurrence.localDate,
+                            locale: currentLocale,
+                            timeZone: timeZone
+                        ),
+                        title: lookup.metadata(for: occurrence.id)?.title
+                            ?? lookup.firstWallpaper(for: occurrence.wallpaperID)?.canonicalTitle,
+                        sourceText: TimelinePresentation.marketShortName(
+                            for: occurrence.market,
+                            in: currentLocale
+                        ),
+                        isFavorite: snapshot.favoriteWallpaperIDs.contains(occurrence.wallpaperID)
+                    )
+                }
             }
-            historySourceKey = content.key.description
+            let items = await withTaskCancellationHandler {
+                await preparation.value
+            } onCancel: {
+                preparation.cancel()
+            }
+            guard !Task.isCancelled, historyContentIdentity == identity else { return }
+            historyItems = items
+            historySourceKey = identity
         } catch {
-            guard !Task.isCancelled,
+            guard !Task.isCancelled, historyContentIdentity == identity,
                   store.todayDisplayContent?.key == content.key
             else {
                 return
             }
             historyItems = []
-            historySourceKey = content.key.description
+            historySourceKey = nil
         }
     }
 
@@ -305,7 +326,9 @@ struct TodayScreen: View {
             snapshot.key.description,
             snapshot.thumbnailURL?.path ?? "",
             snapshot.originalURL?.path ?? "",
-            String(store.dataRevision)
+            String(store.dataRevision),
+            String(navigation.selectedSection == .today),
+            String(scenePhase == .active)
         ].joined(separator: "|")
     }
 
@@ -403,12 +426,15 @@ private struct TodayMemoryStackArtwork: View {
     let wallpaperID: WallpaperID
     let maxPixelSize: CGFloat
 
+    @Environment(MobileNavigationState.self) private var navigation
+    @Environment(\.scenePhase) private var scenePhase
     @State private var image: TimelineDecodedImage?
+    @State private var displayedWallpaperID: WallpaperID?
 
     var body: some View {
         Color.clear
             .overlay {
-                if let image {
+                if let image, displayedWallpaperID == wallpaperID {
                     Image(decorative: image.cgImage, scale: 1)
                         .resizable()
                         .scaledToFill()
@@ -424,6 +450,7 @@ private struct TodayMemoryStackArtwork: View {
             }
             .clipped()
             .task(id: taskIdentity) {
+                guard navigation.selectedSection == .today, scenePhase == .active else { return }
                 var url = await store.timelineAssetURL(
                     kind: .original,
                     wallpaperID: wallpaperID
@@ -445,12 +472,13 @@ private struct TodayMemoryStackArtwork: View {
                 }
                 guard !Task.isCancelled else { return }
                 image = decoded
+                displayedWallpaperID = wallpaperID
             }
             .accessibilityHidden(true)
     }
 
     private var taskIdentity: String {
-        "\(wallpaperID.description)-\(Int(maxPixelSize.rounded(.up)))-\(store.dataRevision)"
+        "\(wallpaperID.description)-\(Int(maxPixelSize.rounded(.up)))-\(store.dataRevision)-\(navigation.selectedSection == .today)-\(scenePhase == .active)"
     }
 }
 

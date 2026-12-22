@@ -9,13 +9,20 @@ import SwiftUI
 /// closed inside the integration.
 struct WallpaperConfirmationDialog: ViewModifier {
     let model: AppModel
+    let inSettings: Bool
+
+    private var request: WallpaperConfirmation? {
+        guard let confirmation = model.pendingWallpaperConfirmation,
+              (confirmation.action == .automaticOverwrite) == inSettings else { return nil }
+        return confirmation
+    }
 
     func body(content: Content) -> some View {
         content.confirmationDialog(
-            model.pendingWallpaperConfirmation?.title ?? "",
+            request?.title ?? "",
             isPresented: presentationBinding,
             titleVisibility: .visible,
-            presenting: model.pendingWallpaperConfirmation
+            presenting: request
         ) { confirmation in
             Button("取消", role: .cancel) {
                 model.cancelPendingWallpaperConfirmation()
@@ -32,13 +39,12 @@ struct WallpaperConfirmationDialog: ViewModifier {
     }
 
     private var presentationBinding: Binding<Bool> {
-        Binding(
-            get: { model.pendingWallpaperConfirmation != nil },
+        let id = request?.id
+        return Binding(
+            get: { request != nil },
             set: { presented in
-                if !presented {
-                    model.schedulePendingWallpaperConfirmationDismissal(
-                        id: model.pendingWallpaperConfirmation?.id
-                    )
+                if !presented, let id {
+                    model.schedulePendingWallpaperConfirmationDismissal(id: id)
                 }
             }
         )
@@ -46,7 +52,7 @@ struct WallpaperConfirmationDialog: ViewModifier {
 }
 
 extension View {
-    func wallpaperConfirmationDialog(model: AppModel) -> some View {
-        modifier(WallpaperConfirmationDialog(model: model))
+    func wallpaperConfirmationDialog(model: AppModel, inSettings: Bool = false) -> some View {
+        modifier(WallpaperConfirmationDialog(model: model, inSettings: inSettings))
     }
 }

@@ -1,6 +1,7 @@
 import DaybreakCore
 import Observation
 import SwiftUI
+import UIKit
 
 /// Presentation and handoff state belongs to the window that initiated it.
 @MainActor
@@ -12,6 +13,8 @@ final class WallpaperShortcutHandoff {
     var showsRequested = false
     var pendingReference: DaybreakWallpaperReference?
     private var currentRequest: UUID?
+
+    var isPresentingModal: Bool { guide != nil || showsFailure }
 
     func run(_ reference: DaybreakWallpaperReference?, configured: Bool, openURL: OpenURLAction) {
         let request = UUID()
@@ -47,6 +50,13 @@ final class WallpaperShortcutHandoff {
                         wallpaperID: reference.text
                     )
                     self.showsRequested = true
+                    UIAccessibility.post(
+                        notification: .announcement,
+                        argument: MobileLocalizedString.resolve(
+                            "已请求运行 Daybreak Apply。运行结果未知，Daybreak 无法确认系统壁纸是否更换。",
+                            locale: DaybreakShortcutLocale.current
+                        )
+                    )
                 } else {
                     self.errorMessage = MobileLocalizedString.resolve("无法运行快捷指令。请确认名称完全一致，并且已安装“快捷指令”App。", locale: DaybreakShortcutLocale.current)
                     self.showsFailure = true
@@ -88,8 +98,6 @@ private struct WallpaperShortcutHandoffHost: ViewModifier {
                     Button("重试") {
                         handoff.run(handoff.pendingReference, configured: true, openURL: openURL)
                     }
-                }
-                if handoff.pendingReference != nil {
                     Button("打开设置指南") {
                         handoff.guide = WallpaperShortcutGuide(reference: handoff.pendingReference)
                     }
@@ -102,10 +110,27 @@ private struct WallpaperShortcutHandoffHost: ViewModifier {
                     Text("请确认已安装并命名为“Daybreak Apply”的快捷指令。Daybreak 不会直接修改系统壁纸。")
                 }
             }
-            .alert("已请求运行", isPresented: $handoff.showsRequested) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text("已请求运行 Daybreak Apply。运行结果未知，Daybreak 无法确认系统壁纸是否更换。")
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if handoff.showsRequested {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: "arrow.up.forward.app")
+                            .accessibilityHidden(true)
+                        Text("已请求运行 Daybreak Apply。运行结果未知，Daybreak 无法确认系统壁纸是否更换。")
+                            .font(.footnote)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button {
+                            handoff.showsRequested = false
+                        } label: {
+                            Image(systemName: "xmark")
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("关闭")
+                    }
+                    .padding(.leading, 16)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial)
+                }
             }
     }
 }

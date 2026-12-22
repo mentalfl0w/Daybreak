@@ -10,6 +10,22 @@ struct WallpaperPreviewImage: @unchecked Sendable {
     let pixelSize: WallpaperPixelSize
 }
 
+private final class PreviewMemoryWarningObserver: @unchecked Sendable {
+    private let token: NSObjectProtocol
+
+    init(onWarning: @escaping @Sendable () -> Void) {
+        token = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { _ in onWarning() }
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(token)
+    }
+}
+
 /// Loads a bounded preview image away from the main actor.
 ///
 /// ImageIO is asked for a transformed thumbnail instead of a full UHD bitmap.
@@ -19,33 +35,48 @@ actor WallpaperPreviewImageLoader {
     private struct CacheKey: Hashable {
         let path: String
         let modifiedAt: Date?
+        let fileNumber: UInt64?
+        let fileSize: UInt64?
         let maximumPixelSize: Int
     }
 
-    private var cache: [CacheKey: WallpaperPreviewImage] = [:]
+    private struct Entry {
+        let image: WallpaperPreviewImage
+        let cost: Int
+    }
+
+    private var cache: [CacheKey: Entry] = [:]
     private var insertionOrder: [CacheKey] = []
+    private var cachedBytes = 0
+    private var memoryWarningObserver: PreviewMemoryWarningObserver?
     private let maximumEntries = 2
+    private let maximumBytes = 32 * 1_024 * 1_024
 
     func load(
         url: URL,
         maximumPixelSize: Int = 3_000
     ) async throws -> WallpaperPreviewImage {
+        if memoryWarningObserver == nil {
+            memoryWarningObserver = PreviewMemoryWarningObserver { [weak self] in
+                Task { await self?.removeAll() }
+            }
+        }
         guard url.isFileURL else { throw WallpaperPreviewError.notAFileURL }
         guard FileManager.default.isReadableFile(atPath: url.path) else {
             throw WallpaperPreviewError.unreadableFile
         }
 
         let boundedSize = min(max(maximumPixelSize, 720), 4_096)
-        let modifiedAt = (try? url.resourceValues(
-            forKeys: [.contentModificationDateKey]
-        ).contentModificationDate) ?? nil
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         let key = CacheKey(
             path: url.path,
-            modifiedAt: modifiedAt,
+            modifiedAt: attributes?[.modificationDate] as? Date,
+            fileNumber: (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value,
+            fileSize: (attributes?[.size] as? NSNumber)?.uint64Value,
             maximumPixelSize: boundedSize
         )
-        if let cached = cache[key] {
-            return cached
+        if attributes != nil, let cached = cache[key] {
+            return cached.image
         }
 
         try Task.checkCancellation()
@@ -77,24 +108,32 @@ actor WallpaperPreviewImageLoader {
             image: UIImage(cgImage: cgImage, scale: 1, orientation: .up),
             pixelSize: WallpaperPixelSize(width: cgImage.width, height: cgImage.height)
         )
-        insert(image, for: key)
+        if attributes != nil {
+            insert(image, cost: cgImage.bytesPerRow * cgImage.height, for: key)
+        }
         return image
     }
 
     func removeAll() {
         cache.removeAll()
         insertionOrder.removeAll()
+        cachedBytes = 0
     }
 
-    private func insert(_ image: WallpaperPreviewImage, for key: CacheKey) {
-        if cache[key] != nil {
+    private func insert(_ image: WallpaperPreviewImage, cost: Int, for key: CacheKey) {
+        guard cost <= maximumBytes else { return }
+        if let previous = cache.removeValue(forKey: key) {
+            cachedBytes -= previous.cost
             insertionOrder.removeAll { $0 == key }
         }
-        cache[key] = image
+        cache[key] = Entry(image: image, cost: cost)
+        cachedBytes += cost
         insertionOrder.append(key)
-        while insertionOrder.count > maximumEntries {
+        while insertionOrder.count > maximumEntries || cachedBytes > maximumBytes {
             let oldest = insertionOrder.removeFirst()
-            cache[oldest] = nil
+            if let removed = cache.removeValue(forKey: oldest) {
+                cachedBytes -= removed.cost
+            }
         }
     }
 }

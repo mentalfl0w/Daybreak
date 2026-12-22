@@ -64,6 +64,7 @@ struct TimelineSearchView: View {
                 .accessibilityHidden(true)
 
             TextField("搜索标题、故事和日期", text: $query)
+                .frame(minHeight: 44)
                 .onChange(of: query) { _, _ in selectedHitID = nil }
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -78,6 +79,8 @@ struct TimelineSearchView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("清除搜索"))
@@ -140,6 +143,8 @@ struct TimelineSearchView: View {
                 systemImage: "globe"
             )
             .font(.subheadline.weight(.medium))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .accessibilityIdentifier("timeline.search.marketScope")
     }
@@ -152,6 +157,8 @@ struct TimelineSearchView: View {
             }
         } label: {
             Label(year.map(String.init) ?? MobileLocalizedString.resolve("所有年份", locale: locale), systemImage: "calendar")
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         }
         .accessibilityLabel(Text("来源年份"))
     }
@@ -391,7 +398,8 @@ private struct TimelineSearchWallpaperGroupView: View {
             HStack(spacing: 12) {
                 TimelineThumbnailView(
                     wallpaperID: group.wallpaperID,
-                    maxPixelSize: 200
+                    maxPixelSize: 200,
+                    allowNonTimelineSection: true
                 )
                 .frame(width: 76, height: 52)
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))

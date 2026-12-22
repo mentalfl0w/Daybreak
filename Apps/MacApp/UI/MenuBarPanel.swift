@@ -7,8 +7,6 @@ import SwiftUI
 /// settings. A saved automatic assignment is not itself a successful write.
 struct DesktopDisplayStatusList: View {
     let model: AppModel
-    let compact: Bool
-    var onSettings: (() -> Void)? = nil
 
     var body: some View {
         if let snapshot = model.desktopSnapshot {
@@ -17,49 +15,31 @@ struct DesktopDisplayStatusList: View {
                     let id = display.displayID
                     let assignment = snapshot.assignments.first { $0.displayID == id }
                     let state = snapshot.coordinatorState?.displayState(for: id)
-                    let block = snapshot.guardBlocks.first { $0.displayID == id }
                     let status = displayStatus(snapshot: snapshot, id: id, source: assignment?.source, state: state)
-                    let healthy = snapshot.displays.count == 1 && assignment?.source == .automatic
-                        && model.autoSyncEnabled && state?.status == .synchronized
-                        && state?.failure == nil
-                        && block == nil && model.displayWallpaperErrors[id] == nil
-                        && !snapshot.displaysAwaitingWriteObservation.contains(id)
-                        && !snapshot.manualProtections.contains(where: { $0.displayID == id })
                     HStack(alignment: .top) {
-                        if compact && healthy {
-                            Text("\(display.localizedName) · \(status)")
-                                .lineLimit(1)
-                        } else {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(display.localizedName)
-                                Text(status)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(display.localizedName)
+                            Text(status)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            if let error = model.displayWallpaperErrors[id] {
+                                Text(error)
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                if let error = model.displayWallpaperErrors[id] {
-                                    Text(error)
-                                        .font(.caption)
-                                        .foregroundStyle(.orange)
-                                } else if let failure = state?.failure {
-                                    Text(MacWallpaperController.describe(failure))
-                                        .font(.caption)
-                                        .foregroundStyle(.orange)
-                                }
+                                    .foregroundStyle(.orange)
+                            } else if let failure = state?.failure {
+                                Text(MacWallpaperController.describe(failure))
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
                             }
                         }
                         Spacer()
-                        if block != nil, let onSettings {
-                            Button("查看原因", action: onSettings)
-                        } else if assignment != nil, assignment?.source != .automatic,
-                                  !model.autoSyncEnabled, let onSettings {
-                            Button("打开设置", action: onSettings)
-                        } else if let assignment, assignment.source != .automatic {
+                        if let assignment, assignment.source != .automatic {
                             Button("恢复每日更新…") { model.resumeDailyUpdates(displayID: id) }
                                 .disabled(model.isApplyingWallpaper)
                         }
                     }
                 }
             }
-            .font(compact ? .caption : .body)
         }
     }
 
@@ -106,6 +86,16 @@ struct DesktopDisplayStatusList: View {
 }
 
 
+/// A failed opt-out needs a retry, not a link to unrelated display settings.
+enum MenuBarIssue: Equatable {
+    case retryDisable, wallpaperSettings
+
+    static func current(requiresDisableRetry: Bool, hasWallpaperIssue: @autoclosure () -> Bool) -> Self? {
+        if requiresDisableRetry { return .retryDisable }
+        return hasWallpaperIssue() ? .wallpaperSettings : nil
+    }
+}
+
 /// Compact menu bar panel for today's wallpaper.
 ///
 /// The write confirmation sheet lives in `TodayView`. This panel therefore
@@ -122,12 +112,13 @@ struct MenuBarPanel: View {
     let onOpen: () -> Void
 
     let onSettings: () -> Void
+    let onWallpaperSettings: () -> Void
     @Environment(\.locale) private var locale
 
     /// Starts at a typical panel height so the menu bar window has a stable
     /// size on its first layout pass; the measured content height replaces it
     /// immediately after.
-    @State private var contentHeight: CGFloat = 520
+    @State private var contentHeight: CGFloat = 280
     private static let panelWidth: CGFloat = 380
     private static let maximumVisibleHeight: CGFloat = 640
 
@@ -157,20 +148,10 @@ struct MenuBarPanel: View {
     private var panelContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             hero
-            storyLine
             statusSection
-            DesktopDisplayStatusList(model: model, compact: true, onSettings: openSettingsPanel)
-
-            if !model.guardBlocks.isEmpty {
-                guardSummary
-            }
             if model.pendingWallpaperConfirmation != nil {
                 pendingConfirmationNotice
             }
-            if model.wallpaperError?.isEmpty == false {
-                issueNotice
-            }
-
             quickActions
         }
         .padding(14)
@@ -327,42 +308,24 @@ struct MenuBarPanel: View {
         return parts.joined(separator: " · ")
     }
 
-    // MARK: Story
-
-    private var storyLine: some View {
-        let text = MenuBarStoryText.line(for: model.storyPanel ?? .notFetched)
-
-        return HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "text.book.closed")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-
-            Text(text)
-                .font(.callout)
-                .lineSpacing(1)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("每日介绍：\(text)")
-    }
-
     // MARK: Status
 
     private var statusSection: some View {
-        HStack(spacing: 8) {
+        let issue = MenuBarIssue.current(requiresDisableRetry: model.requiresDisableRetry, hasWallpaperIssue: hasWallpaperIssue)
+        let automationInfo = automationInfo(for: issue)
+        return HStack(spacing: 8) {
             Image(systemName: automationInfo.systemImage)
                 .font(.callout)
                 .foregroundStyle(automationInfo.color)
                 .accessibilityHidden(true)
 
-            Text(automationInfo.label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.statusTitle)
+                Text(automationInfo.label)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if model.isUpdatingAutomation
                 || model.isPreparingConsent
@@ -370,44 +333,50 @@ struct MenuBarPanel: View {
                 ProgressView()
                     .controlSize(.mini)
                     .accessibilityLabel("正在更新壁纸设置")
-            } else if model.requiresDisableRetry {
-                Button("重试关闭自动同步") {
-                    model.setAutoSync(false)
-                }
-                .controlSize(.small)
-                .disabled(model.isUpdatingAutomation)
+            } else if issue == .retryDisable {
+                Button("重试关闭自动同步") { model.setAutoSync(false) }
+                    .controlSize(.small)
+            } else if issue == .wallpaperSettings {
+                Button("壁纸设置", action: openWallpaperSettings)
+                    .controlSize(.small)
             }
         }
     }
 
-    private var automationInfo: (label: String, systemImage: String, color: Color) {
-        if model.isUpdatingAutomation || model.isPreparingConsent || model.isApplyingWallpaper {
-            return (MacLocalizedString.resolve("正在准备壁纸写入", locale: WallpaperInterfaceLocale.current), "hourglass", .secondary)
-        }
-        if model.requiresDisableRetry {
-            return (MacLocalizedString.resolve("自动写入可能仍在启用", locale: WallpaperInterfaceLocale.current), "exclamationmark.triangle.fill", .orange)
-        }
-        if model.autoSyncEnabled {
-            return (MacLocalizedString.resolve("自动同步已开启", locale: WallpaperInterfaceLocale.current), "checkmark.circle.fill", .green)
-        }
-        return (MacLocalizedString.resolve("自动同步未开启", locale: WallpaperInterfaceLocale.current), "pause.circle", .secondary)
+    private var hasWallpaperIssue: Bool {
+        model.wallpaperError?.isEmpty == false
+            || !model.displayWallpaperErrors.isEmpty
+            || !model.guardBlocks.isEmpty
+            || (model.desktopSnapshot.map { snapshot in
+                !snapshot.manualProtections.isEmpty || snapshot.displays.contains { display in
+                    let state = snapshot.coordinatorState?.displayState(for: display.displayID)
+                    return state?.status == .failed || state?.status == .retrying
+                        || state?.status == .manualProtection || state?.failure != nil
+                }
+            } ?? false)
     }
 
-    private var guardSummary: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.shield")
-                .foregroundStyle(.orange)
-                .accessibilityHidden(true)
-            Text("\(model.guardBlocks.count) 台显示器等待确认")
-                .font(.caption)
+    private func automationInfo(for issue: MenuBarIssue?) -> (label: String, systemImage: String, color: Color) {
+        if model.isUpdatingAutomation || model.isPreparingConsent || model.isApplyingWallpaper {
+            return (MacLocalizedString.resolve("正在准备壁纸写入", locale: locale), "hourglass", .secondary)
         }
+        if issue == .retryDisable {
+            return (MacLocalizedString.resolve("自动写入可能仍在启用", locale: locale), "exclamationmark.triangle.fill", .orange)
+        }
+        if issue == .wallpaperSettings {
+            return (MacLocalizedString.resolve("壁纸需要处理", locale: locale), "exclamationmark.triangle.fill", .orange)
+        }
+        if model.autoSyncEnabled {
+            return (MacLocalizedString.resolve("自动同步已开启", locale: locale), "arrow.triangle.2.circlepath", .secondary)
+        }
+        return (MacLocalizedString.resolve("自动同步未开启", locale: locale), "pause.circle", .secondary)
     }
 
     private var pendingConfirmationNotice: some View {
         HStack(spacing: 6) {
             Text("壁纸操作等待确认")
             Spacer(minLength: 8)
-            Button("打开今日窗口", action: openTodayWindow)
+            Button("打开主窗口", action: openMainWindow)
                 .controlSize(.small)
             Button("取消") {
                 model.cancelPendingWallpaperConfirmation()
@@ -415,19 +384,6 @@ struct MenuBarPanel: View {
             .controlSize(.small)
         }
         .font(.caption2)
-    }
-
-    private var issueNotice: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-                .accessibilityHidden(true)
-            if let error = model.wallpaperError {
-                Text(error)
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
     }
 
     // MARK: Actions
@@ -470,6 +426,16 @@ struct MenuBarPanel: View {
             .accessibilityLabel(Text("设为壁纸"))
 
             Button {
+                model.refreshNow()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .modifier(MenuBarSecondaryActionStyle())
+            .disabled(model.isRefreshing || isLoadingContent)
+            .help("刷新")
+            .accessibilityLabel(Text("刷新"))
+
+            Button {
                 openSettingsPanel()
             } label: {
                 ViewThatFits(in: .horizontal) {
@@ -483,7 +449,7 @@ struct MenuBarPanel: View {
             .help("打开 Daybreak 设置")
             .accessibilityLabel(Text("设置"))
 
-            Button(action: openTodayWindow) {
+            Button(action: openMainWindow) {
                 ViewThatFits(in: .horizontal) {
                     Label("主窗口", systemImage: "macwindow")
                     Image(systemName: "macwindow")
@@ -498,7 +464,7 @@ struct MenuBarPanel: View {
             // Hiding the Dock icon also hides the app menu bar, so the only
             // guaranteed quit affordance sits on the action row. Command-Q
             // still works while the panel is open.
-            Button(role: .destructive) {
+            Button {
                 NSApplication.shared.terminate(nil)
             } label: {
                 ViewThatFits(in: .horizontal) {
@@ -528,7 +494,7 @@ struct MenuBarPanel: View {
         onApply()
     }
 
-    private func openTodayWindow() {
+    private func openMainWindow() {
         NSApp.activate()
         onOpen()
     }
@@ -536,6 +502,11 @@ struct MenuBarPanel: View {
     private func openSettingsPanel() {
         NSApp.activate()
         onSettings()
+    }
+
+    private func openWallpaperSettings() {
+        NSApp.activate()
+        onWallpaperSettings()
     }
 
 }
@@ -550,80 +521,6 @@ private struct MenuBarPanelContentHeightKey: SwiftUI.PreferenceKey {
         value = max(value, nextValue())
     }
 }
-
-// MARK: - Story preview
-
-/// The panel shows source-provided text verbatim, truncated at a sentence
-/// boundary. It never invents copy when a story or headline is unavailable.
-enum MenuBarStoryText {
-    static func line(for panel: StoryPanel) -> String {
-        switch panel {
-        case .available(let story):
-            // Only the quick fact and description carry introduction prose.
-            // Headlines and titles are headings (the hero already shows the
-            // image title), and copyright is metadata, so none of them may
-            // stand in for the introduction. If the source only returned
-            // headings, fall through to the existing "no readable
-            // introduction" state.
-            for candidate in [story.quickFact, story.body] {
-                if let text = candidate, let sentence = firstSentence(in: text) {
-                    return sentence
-                }
-            }
-            return MacLocalizedString.resolve("来源未返回可读的介绍正文。", locale: WallpaperInterfaceLocale.current)
-        case .unavailable(_, _, let headline, _, _):
-            if let headline, let sentence = firstSentence(in: headline) {
-                return sentence
-            }
-            return MacLocalizedString.resolve("该地区暂无可用介绍。", locale: WallpaperInterfaceLocale.current)
-        case .unmatched(let hasCandidates):
-            return hasCandidates
-                ? MacLocalizedString.resolve("无法确认这段介绍属于这张图片，已隐藏。", locale: WallpaperInterfaceLocale.current)
-                : MacLocalizedString.resolve("尚未取得当日介绍。", locale: WallpaperInterfaceLocale.current)
-        case .notFetched:
-            return MacLocalizedString.resolve("尚未获取当日介绍。", locale: WallpaperInterfaceLocale.current)
-        }
-    }
-
-    static func firstSentence(in text: String, limit: Int = 110) -> String? {
-        let collapsed = text
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-            .split(whereSeparator: { $0.isNewline })
-            .joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !collapsed.isEmpty else { return nil }
-
-        var end = collapsed.endIndex
-        for terminator in ["。", "！", "？"] {
-            if let index = collapsed.firstIndex(of: Character(terminator)) {
-                end = min(end, collapsed.index(after: index))
-            }
-        }
-        for token in [". ", "! ", "? ", "; "] {
-            if let range = collapsed.range(of: token) {
-                end = min(end, range.upperBound)
-            }
-        }
-
-        var sentence = String(collapsed[..<end])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if sentence.isEmpty {
-            sentence = collapsed
-        }
-        if sentence.count > limit {
-            sentence = String(sentence.prefix(limit))
-                .trimmingCharacters(in: .whitespacesAndNewlines) + "…"
-        }
-        return sentence
-    }
-}
-
-// MARK: - Panel surfaces
-
-/// Inset card layered on the menu bar window material. Using a light
-/// semantic tint instead of another material avoids stacking translucent
-/// surfaces while still grouping the story and automation status.
 
 // MARK: - Liquid Glass button styles
 

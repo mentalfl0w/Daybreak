@@ -16,10 +16,7 @@ struct AboutSettingsView: View {
     @State private var avatarLoadingFailed = false
     @State private var avatarRetry = 0
 
-    /// Breathing room between the author card and the wide shell's floating
-    /// tab bar. The shell's measured bar height alone ends the scroll content
-    /// flush with the glass; compact windows ignore this gap because their
-    /// system tab bar owns the bottom inset.
+    /// Breathing room below the author card.
     private static let authorCardBottomGap: CGFloat = 12
 
     var body: some View {
@@ -143,6 +140,10 @@ struct AboutSettingsView: View {
                 .padding(.vertical, 4)
             } header: {
                 Text("作者")
+            } footer: {
+                Color.clear
+                    .frame(height: Self.authorCardBottomGap)
+                    .accessibilityHidden(true)
             }
         }
         .listStyle(.insetGrouped)
@@ -151,7 +152,6 @@ struct AboutSettingsView: View {
             Color(uiColor: .systemGroupedBackground)
                 .ignoresSafeArea()
         }
-        .wideShellTabBarInset(extraBottomGap: Self.authorCardBottomGap)
         .navigationTitle("关于", locale: locale)
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)

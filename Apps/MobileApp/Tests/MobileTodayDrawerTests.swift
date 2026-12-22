@@ -5,6 +5,22 @@ import UIKit
 
 @MainActor
 struct MobileTodayDrawerTests {
+    @Test(arguments: ["zh-Hans", "en", "ja"])
+    func toolbarTitleResistsIconWidth(locale: String) throws {
+        for size in [DynamicTypeSize.large, .accessibility1] {
+            let title = TodayToolbarTitle()
+                .environment(\.locale, Locale(identifier: locale))
+                .dynamicTypeSize(size)
+            let renderer = ImageRenderer(content: title)
+            let natural = try #require(renderer.cgImage)
+            renderer.proposedSize = ProposedViewSize(width: 40, height: 44)
+            let constrained = try #require(renderer.cgImage)
+            #expect(constrained.width == natural.width)
+            #expect(constrained.height == natural.height)
+            #expect(constrained.width > 40)
+        }
+    }
+
     private func height(of view: some View, width: CGFloat, available: CGFloat) throws -> CGFloat {
         let renderer = ImageRenderer(content: view)
         renderer.proposedSize = ProposedViewSize(width: width, height: available)
@@ -101,7 +117,8 @@ struct MobileTodayDrawerTests {
 
     @Test(arguments: [
         CGSize(width: 320, height: 230),
-        CGSize(width: 240, height: 154)
+        CGSize(width: 240, height: 154),
+        CGSize(width: 180, height: 110)
     ])
     func expandedDrawerKeepsHandleFixedAndActionsReachable(size: CGSize) throws {
         func viewport(size: CGSize) -> some View {

@@ -126,7 +126,6 @@ struct CacheSettingsView: View {
             recoverySection
         }
         .navigationTitle("缓存", locale: locale)
-        .wideShellTabBarInset()
         .disabled(isBusy && report == nil)
         .onChange(of: capacity) { _, newValue in
             selectedCapacity = newValue
@@ -461,7 +460,6 @@ struct CacheCapacitySelectionView: View {
             }
         }
         .navigationTitle("缓存总上限", locale: locale)
-        .wideShellTabBarInset()
         .navigationBarTitleDisplayMode(.inline)
     }
 }

@@ -8,6 +8,20 @@ import UniformTypeIdentifiers
 
 @Suite("Mobile settings contract")
 struct MobileSettingsContractTests {
+    @Test("settings navigation keeps explicit selections across layouts")
+    func settingsNavigationSelectionMapping() {
+        #expect(SettingsNavigationMapping.path(for: nil).isEmpty)
+        #expect(SettingsNavigationMapping.selection(for: []) == nil)
+        #expect(SettingsNavigationMapping.detail(for: nil) == .language)
+
+        for category in SettingsCategory.allCases {
+            let path = SettingsNavigationMapping.path(for: category)
+            #expect(path == [category])
+            #expect(SettingsNavigationMapping.selection(for: path) == category)
+            #expect(SettingsNavigationMapping.detail(for: category) == category)
+        }
+    }
+
     @Test("defaults are follow-system, high resolution and 1 GB split 20/80")
     func defaults() {
         let settings = MobileSettings()

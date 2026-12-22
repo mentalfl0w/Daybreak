@@ -476,6 +476,20 @@ struct TodayPresentationTests {
 /// suite is isolated from the user's defaults and from other suites.
 @Suite("Core interface locale")
 struct CoreInterfaceLocaleRegressionTests {
+    @Test("Switching interface languages preserves gallery labels and interpolated errors")
+    func switchesCatalogWithoutReusingThePreviousLanguage() {
+        for (language, label, error) in [
+            ("en", "Favorited", "Image unavailable: sample"),
+            ("ja", "お気に入り済み", "画像を利用できません：sample"),
+            ("zh-Hans", "已收藏", "图片不可用：sample"),
+            ("en", "Favorited", "Image unavailable: sample")
+        ] {
+            let locale = Locale(identifier: language)
+            #expect(MacLocalizedString.resolve("已收藏", locale: locale) == label)
+            #expect(TodayServiceError.imageUnavailable("sample").description(in: locale) == error)
+        }
+    }
+
     /// The same catalog lookup the app performs, but pinned to one language.
     private func localized(_ key: String, _ language: String) -> String {
         MacLocalizedString.resolve(String.LocalizationValue(key), locale: Locale(identifier: language))

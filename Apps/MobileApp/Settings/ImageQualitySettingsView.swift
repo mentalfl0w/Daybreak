@@ -30,7 +30,6 @@ struct ImageQualitySettingsView: View {
             }
         }
         .navigationTitle(MobileLocalizedString.resolve("图片质量", locale: locale))
-        .wideShellTabBarInset()
         .disabled(isUpdating)
         .overlay {
             if isUpdating {

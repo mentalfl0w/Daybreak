@@ -65,6 +65,57 @@ struct ShortcutIntentTests {
         #expect(preview.takeShortcutRequest() == nil)
     }
 
+    @Test("Viewer dismissal hands the displayed asset to the same window, not a later selection")
+    @MainActor
+    func viewerPreviewTransfer() async throws {
+        let environment = MobileTestDefaults()
+        let directory = MobileSyntheticFixture.temporaryDirectory("ViewerTransfer")
+        defer {
+            environment.cleanUp()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = MobileDataStore(
+            directory: directory,
+            settingsStore: environment.settingsStore,
+            selectionStore: environment.selectionStore
+        )
+        let id = MobileSyntheticFixture.owlID
+        let lease = try await store.acquireAssetUse(for: id)
+        let file = directory.appendingPathComponent("cached.png")
+        let key = OccurrenceKey(source: id.source, market: .jaJP, localDate: try #require(LocalDate(iso8601: "2026-11-25")))
+        let preview = WindowWallpaperPreview()
+        let other = WindowWallpaperPreview()
+        for dated in [true, false] {
+            let item = MemoryGalleryItem(
+                id: "selected", occurrenceID: dated ? key : nil, wallpaperID: id,
+                dateText: "", title: "Selected", sourceText: nil, isFavorite: true
+            )
+            preview.queueFromViewer(item, file: file, isOriginal: dated, lease: lease)
+            #expect(preview.presentation == nil)
+            other.viewerDidDismiss()
+            #expect(other.presentation == nil)
+            preview.viewerDidDismiss()
+            let shown = try #require(preview.presentation)
+            #expect(shown.request.assetUseLease === lease)
+            #expect(shown.request.exportSourceURL == file)
+            #expect(shown.request.exportsAtPreviewResolution == !dated)
+            #expect(preview.takeShortcutRequest() == nil)
+            if dated {
+                let apply = try #require(shown.onSetWallpaperRequested)
+                apply()
+                #expect(preview.takeShortcutRequest()?.occurrenceKey == key)
+            } else {
+                #expect(shown.request.market == nil)
+                #expect(shown.request.sourceDate == nil)
+                #expect(shown.onSetWallpaperRequested == nil)
+            }
+            preview.presentation = nil
+            preview.viewerDidDismiss()
+            #expect(preview.presentation == nil)
+        }
+        await lease.release()
+    }
+
     @Test("Wallpaper reference round-trips its ID, market, and source date")
     func wallpaperReferenceRoundTrip() throws {
         let date = try #require(LocalDate(iso8601: "2026-11-25"))
